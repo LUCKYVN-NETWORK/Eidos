@@ -73,10 +73,12 @@ Every change must use atomic Conventional Commits: one logical change per commit
 All contributors must maintain these baseline budgets and verify them before merging:
 
 ### A. Packet & Netty Budget
-- **Framed Tick Flush Cap:** Any framed multi-system tick (`try (PacketFrame f = eidos.openPacketFrame())`) must emit **`<= 1` connection send per viewer per frame**.
-- **Shared Coalesce Deduplication:** `PacketFrameCoordinator` must run `PlatformBridge.coalesce(...)` **once** per distinct packet sequence across `N` identical viewers.
+- **Framed Tick Flush Cap:** Any framed multi-system tick (`try (PacketFrame f = eidos.openPacketFrame())`) must emit **`<= 1` connection send per viewer per frame** (or `<= ceil(packets / maxBundlePackets)` bounded chunks for mega-payloads).
+- **Bounded Bundle Chunking & Pacing:** `ConnectionTrafficShaper` caps single bundles at `128` packets (`network.max-bundle-packets`), enforces a `24 KiB/tick` per-viewer token bucket (`2x` burst), and paces multi-chunk bursts on the viewer's virtual `SerialPipeline` so `KeepAlive` and combat packets drain without event-loop stalls.
+- **Backpressure Cosmetic Shedding:** Unwritable channels (`!PlatformBridge.isHandleWritable`) and over-budget cosmetic bursts shed `COSMETIC` packets (particles, ambient sounds) while always preserving `CRITICAL` entity lifecycle packets.
+- **Shared Coalesce Deduplication:** `PacketFrameCoordinator`, `PacketSoundDispatcher`, and `PacketParticleDispatcher` must run `PlatformBridge.coalesceBounded(...)` **once** per distinct packet sequence across `N` identical viewers.
 - **Stationary & Identical-State Suppression:** Unchanged entity positions and unchanged metadata fingerprints must emit **`0` packets**.
-- **Sound Saturation Protection:** `PacketSoundDispatcher` enforces `<= 500` aggregated sounds per 50ms flush tick (retaining `CRITICAL`), `50ms` per-sound cooldowns, `0.64 * range^2` soft culling, and a `20`-token/s per-player bucket.
+- **Sound Saturation Protection:** `PacketSoundDispatcher` enforces `<= 500` aggregated sounds per 50ms flush tick (retaining `CRITICAL`), `50ms` per-sound cooldowns, `0.64 * range^2` soft culling, `20`-token/s per-player bucket, and **1 bundled flush per viewer per tick**.
 - **Targeted Despawn:** `VirtualEntityManager.despawnAll()` sends **`1` batched `ClientboundRemoveEntitiesPacket`** per affected viewer (never `O(entities * onlinePlayers)` broadcasts).
 
 ### B. Spatial, Memory & Scheduling Standards

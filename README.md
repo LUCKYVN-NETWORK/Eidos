@@ -135,7 +135,7 @@ Optional properties:
 - `-Dcook.skip=true` skips `cook-nms`; `-Dcook.force=true` forces re-extraction.
 - `-Deidos.nms.1_21_4=...`, `-Deidos.nms.1_21_8=...`, `-Deidos.nms.1_21_11=...` override individual NMS server JAR paths.
 
-The build produces **`global/target/Eidos.jar`** and runs **29 offline JUnit 5 tests** across 8 suites in `core/` covering execution lanes, `SerialPipeline` ordering, chunk-bucketed spatial queries, version fallback resolution, `PacketFrameCoordinator` coalescing, virtual entity culling/cleanup, sound throttling, multi-plugin runtime integration, and baseline performance/stress benchmarks.
+The build produces **`global/target/Eidos.jar`** and runs **34 offline JUnit 5 tests** across 9 suites in `core/` covering execution lanes, `SerialPipeline` ordering, chunk-bucketed spatial queries, version fallback resolution, `PacketFrameCoordinator` coalescing, virtual entity culling/cleanup, sound throttling, multi-plugin runtime integration, connection-quality backpressure/pacing, and baseline performance/stress benchmarks.
 
 ---
 
@@ -216,6 +216,18 @@ effects:
   sound:
     # Global safety cap of aggregated sounds dispatched per 50ms flush tick
     max-per-tick: 500
+
+network:
+  # Maximum raw packets per ClientboundBundlePacket chunk
+  max-bundle-packets: 128
+  # Token-bucket byte budget per viewer per 50ms tick (2x burst capacity)
+  max-bytes-per-viewer-per-tick: 24576
+  # Maximum COSMETIC packets (particles, ambient sounds) per viewer per 50ms tick
+  max-cosmetic-packets-per-viewer-tick: 48
+  # Maximum bundle chunks delivered immediately before virtual-thread pacing yields
+  max-chunks-per-viewer-per-tick: 2
+  # Yield delay (ms) between paced chunks on the viewer's virtual FIFO pipeline
+  pacing-delay-millis: 25
 ```
 
 ---
