@@ -1,0 +1,22 @@
+# Eidos configuration
+
+execution:
+  # 0 = auto-size from available CPU cores (clamped between 4 and 32)
+  async-threads: 0
+  # Execution mode for virtual entity dirty flushes: SYNC, ASYNC, or VIRTUAL
+  entity-mode: VIRTUAL
+  # Execution mode for packet sound/particle dispatch: SYNC, ASYNC, or VIRTUAL
+  effect-mode: VIRTUAL
+
+spatial-index:
+  # How often online player coordinates are snapshotted on the main thread (ms)
+  snapshot-period-millis: 500
+
+virtual-entities:
+  # Maximum non-pinned virtual entities rendered simultaneously per viewer
+  client-view-limit: 50
+
+effects:
+  sound:
+    # Global safety cap of aggregated sounds dispatched per 50ms flush tick
+    max-per-tick: 500
