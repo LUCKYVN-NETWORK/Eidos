@@ -1,0 +1,149 @@
+package me.stella.eidos.effects;
+
+import me.stella.eidos.execution.ExecutionMode;
+import me.stella.eidos.execution.ResilientExecutionEngine;
+import me.stella.eidos.platform.PacketFrame;
+import me.stella.eidos.platform.PacketFrameCoordinator;
+import me.stella.eidos.platform.PlayerSnapshot;
+import me.stella.eidos.platform.PlayerSpatialIndex;
+import me.stella.eidos.testsupport.FakePlatformBridge;
+import me.stella.eidos.testsupport.FakeSyncDispatcher;
+import org.bukkit.Particle;
+import org.bukkit.SoundCategory;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.logging.Logger;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class EffectsDispatcherTest {
+
+    private FakeSyncDispatcher sync;
+    private ResilientExecutionEngine engine;
+    private FakePlatformBridge bridge;
+    private PlayerSpatialIndex spatialIndex;
+    private PacketFrameCoordinator frameCoordinator;
+    private AtomicLong clock;
+    private PacketSoundDispatcher soundDispatcher;
+    private PacketParticleDispatcher particleDispatcher;
+
+    @BeforeEach
+    void setUp() {
+        sync = new FakeSyncDispatcher();
+        engine = new ResilientExecutionEngine(Logger.getLogger("EffectsTest"), sync, 4);
+        bridge = new FakePlatformBridge();
+        spatialIndex = new PlayerSpatialIndex(bridge, engine, Logger.getLogger("EffectsTest"));
+        frameCoordinator = new PacketFrameCoordinator(bridge, engine, spatialIndex, Logger.getLogger("EffectsTest"));
+        clock = new AtomicLong(10_000L);
+        soundDispatcher = new PacketSoundDispatcher(
+                bridge, spatialIndex, engine, Logger.getLogger("EffectsTest"),
+                ExecutionMode.VIRTUAL, 5, clock::get, false
+        );
+        particleDispatcher = new PacketParticleDispatcher(
+                bridge, spatialIndex, engine, frameCoordinator, ExecutionMode.VIRTUAL
+        );
+    }
+
+    @AfterEach
+    void tearDown() {
+        soundDispatcher.shutdown();
+        particleDispatcher.shutdown();
+        frameCoordinator.clearAllPipelines();
+        spatialIndex.shutdown();
+        engine.close();
+        sync.close();
+    }
+
+    @Test
+    void quantizesMergesAndEnforcesCapKeepingCriticalSounds() {
+        UUID world = UUID.randomUUID();
+        UUID viewer = UUID.randomUUID();
+        spatialIndex.setSnapshot(Map.of(viewer, new PlayerSnapshot(viewer, world, 0, 64, 0, bridge.createHandle(viewer))));
+
+        // Two sounds within same 0.5-block quantized cell merge into one
+        soundDispatcher.dispense(world, 0.1, 64.0, 0.1, SoundRequest.ofKey("minecraft:block.note_block.pling", SoundCategory.MASTER, 1.0f, 1.0f, SoundPriority.AMBIENT), 16.0);
+        soundDispatcher.dispense(world, 0.2, 64.0, 0.2, SoundRequest.ofKey("minecraft:block.note_block.pling", SoundCategory.MASTER, 1.0f, 1.0f, SoundPriority.CRITICAL), 32.0);
+        assertEquals(1, soundDispatcher.pendingCount());
+
+        // Add 6 more distinct sounds so total = 7 > cap(5); CRITICAL must survive
+        for (int i = 1; i <= 6; i++) {
+            soundDispatcher.dispense(world, i * 2.0, 64.0, 0.0,
+                    SoundRequest.ofKey("custom:ambient_" + i, SoundCategory.AMBIENT, 1.0f, 1.0f, SoundPriority.AMBIENT), 32.0);
+        }
+        assertEquals(7, soundDispatcher.pendingCount());
+
+        soundDispatcher.flushNow();
+        assertEquals(2L, soundDispatcher.droppedByCap());
+        assertEquals(5L, soundDispatcher.dispatchedPackets());
+        assertTrue(bridge.flattenedPacketsFor(viewer).stream()
+                .anyMatch(p -> "minecraft:block.note_block.pling".equals(p.detail())));
+    }
+
+    @Test
+    void enforcesCooldownTokenBucketAndCriticalBypass() {
+        UUID world = UUID.randomUUID();
+        UUID viewer = UUID.randomUUID();
+        spatialIndex.setSnapshot(Map.of(viewer, new PlayerSnapshot(viewer, world, 0, 64, 0, bridge.createHandle(viewer))));
+
+        // 25 distinct AMBIENT sounds at t=10_000 -> bucket capacity 20 admits 20, drops 5
+        for (int i = 0; i < 25; i++) {
+            // Use higher cap for this sub-check via direct flush batches of 5
+            soundDispatcher.dispense(world, i * 2.0, 64.0, 0.0,
+                    SoundRequest.ofKey("custom:s_" + i, SoundCategory.MASTER, 1.0f, 1.0f, SoundPriority.AMBIENT), 128.0);
+            if ((i + 1) % 5 == 0) {
+                soundDispatcher.flushNow();
+            }
+        }
+        assertEquals(20L, soundDispatcher.dispatchedPackets());
+        assertEquals(5L, soundDispatcher.droppedByBudget());
+
+        // Cooldown check on same sound at t=10_010 (< 50ms)
+        clock.set(10_010L);
+        soundDispatcher.dispense(world, 0.0, 64.0, 0.0,
+                SoundRequest.ofKey("custom:s_0", SoundCategory.MASTER, 1.0f, 1.0f, SoundPriority.AMBIENT), 128.0);
+        soundDispatcher.flushNow();
+        assertEquals(1L, soundDispatcher.droppedByCooldown());
+
+        // CRITICAL bypasses both cooldown and empty bucket
+        soundDispatcher.dispense(world, 0.0, 64.0, 0.0,
+                SoundRequest.ofKey("custom:s_0", SoundCategory.MASTER, 1.0f, 1.0f, SoundPriority.CRITICAL), 128.0);
+        soundDispatcher.flushNow();
+        assertEquals(21L, soundDispatcher.dispatchedPackets());
+
+        // Quit cleanup
+        soundDispatcher.forgetPlayer(viewer);
+    }
+
+    @Test
+    void particleDispatcherRidesInsideOpenPacketFrame() throws Exception {
+        UUID world = UUID.randomUUID();
+        UUID viewer = UUID.randomUUID();
+        spatialIndex.setSnapshot(Map.of(viewer, new PlayerSnapshot(viewer, world, 0, 64, 0, bridge.createHandle(viewer))));
+
+        ParticleRequest valid = new ParticleRequest(Particle.FLAME, 0, 0, 0, 0.01f, 5);
+        ParticleRequest invalid = new ParticleRequest(Particle.DUST, null, 0, 0, 0, 0, 1);
+        assertTrue(valid.isValid());
+        assertFalse(invalid.isValid());
+
+        var future = (java.util.concurrent.CompletableFuture<Integer>) null;
+        try (PacketFrame ignored = frameCoordinator.openFrame()) {
+            future = particleDispatcher.dispenseBatch(world, 0, 64, 0, List.of(valid, invalid), 32.0);
+        }
+        assertEquals(1, future.get(2, TimeUnit.SECONDS));
+
+        long deadline = System.currentTimeMillis() + 2000;
+        while (bridge.packetsFor(viewer).isEmpty() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10);
+        }
+        List<FakePlatformBridge.PacketRecord> records = bridge.flattenedPacketsFor(viewer);
+        assertEquals(1, records.size());
+        assertEquals("PARTICLE", records.get(0).kind());
+    }
+}
