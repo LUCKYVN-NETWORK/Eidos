@@ -4,6 +4,7 @@ import me.stella.eidos.effects.PacketSoundDispatcher;
 import me.stella.eidos.execution.ExecutionMode;
 import me.stella.eidos.execution.ResilientExecutionEngine;
 import me.stella.eidos.platform.PlayerSpatialIndex;
+import me.stella.eidos.platform.TrafficShaperConfig;
 import org.bukkit.configuration.file.FileConfiguration;
 
 import java.util.Locale;
@@ -18,7 +19,8 @@ public record EidosConfig(
         long spatialSnapshotPeriodMillis,
         int maxSoundsPerTick,
         ExecutionMode defaultEntityExecutionMode,
-        ExecutionMode defaultEffectExecutionMode
+        ExecutionMode defaultEffectExecutionMode,
+        TrafficShaperConfig trafficShaper
 ) {
 
     public EidosConfig {
@@ -28,6 +30,17 @@ public record EidosConfig(
         maxSoundsPerTick = Math.max(1, maxSoundsPerTick);
         Objects.requireNonNull(defaultEntityExecutionMode, "defaultEntityExecutionMode cannot be null");
         Objects.requireNonNull(defaultEffectExecutionMode, "defaultEffectExecutionMode cannot be null");
+        trafficShaper = trafficShaper == null ? TrafficShaperConfig.defaults() : trafficShaper;
+    }
+
+    public EidosConfig(int asyncThreads,
+                       int clientViewLimit,
+                       long spatialSnapshotPeriodMillis,
+                       int maxSoundsPerTick,
+                       ExecutionMode defaultEntityExecutionMode,
+                       ExecutionMode defaultEffectExecutionMode) {
+        this(asyncThreads, clientViewLimit, spatialSnapshotPeriodMillis, maxSoundsPerTick,
+                defaultEntityExecutionMode, defaultEffectExecutionMode, TrafficShaperConfig.defaults());
     }
 
     public static EidosConfig defaults() {
@@ -37,7 +50,8 @@ public record EidosConfig(
                 PlayerSpatialIndex.DEFAULT_REFRESH_MILLIS,
                 PacketSoundDispatcher.DEFAULT_MAX_SOUNDS_PER_TICK,
                 ExecutionMode.VIRTUAL,
-                ExecutionMode.VIRTUAL
+                ExecutionMode.VIRTUAL,
+                TrafficShaperConfig.defaults()
         );
     }
 
@@ -54,7 +68,8 @@ public record EidosConfig(
         int maxSounds = yaml.getInt("effects.sound.max-per-tick", PacketSoundDispatcher.DEFAULT_MAX_SOUNDS_PER_TICK);
         ExecutionMode entityMode = parseMode(yaml.getString("execution.entity-mode"), ExecutionMode.VIRTUAL);
         ExecutionMode effectMode = parseMode(yaml.getString("execution.effect-mode"), ExecutionMode.VIRTUAL);
-        return new EidosConfig(asyncThreads, viewLimit, snapshotMs, maxSounds, entityMode, effectMode);
+        return new EidosConfig(asyncThreads, viewLimit, snapshotMs, maxSounds, entityMode, effectMode,
+                TrafficShaperConfig.fromYaml(yaml));
     }
 
     private static ExecutionMode parseMode(String raw, ExecutionMode fallback) {
@@ -79,6 +94,7 @@ public record EidosConfig(
         private int maxSoundsPerTick = PacketSoundDispatcher.DEFAULT_MAX_SOUNDS_PER_TICK;
         private ExecutionMode defaultEntityExecutionMode = ExecutionMode.VIRTUAL;
         private ExecutionMode defaultEffectExecutionMode = ExecutionMode.VIRTUAL;
+        private TrafficShaperConfig trafficShaper = TrafficShaperConfig.defaults();
 
         public Builder asyncThreads(int asyncThreads) {
             this.asyncThreads = asyncThreads;
@@ -110,10 +126,15 @@ public record EidosConfig(
             return this;
         }
 
+        public Builder trafficShaper(TrafficShaperConfig trafficShaper) {
+            this.trafficShaper = Objects.requireNonNull(trafficShaper, "trafficShaper");
+            return this;
+        }
+
         public EidosConfig build() {
             return new EidosConfig(
                     asyncThreads, clientViewLimit, spatialSnapshotPeriodMillis, maxSoundsPerTick,
-                    defaultEntityExecutionMode, defaultEffectExecutionMode
+                    defaultEntityExecutionMode, defaultEffectExecutionMode, trafficShaper
             );
         }
     }

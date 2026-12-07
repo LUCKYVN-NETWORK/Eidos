@@ -10,6 +10,7 @@ import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.UUID;
@@ -23,6 +24,7 @@ public final class BukkitLifecycleBridge implements Listener {
     private final PlayerSpatialIndex spatialIndex;
     private final ClientProtocolGate protocolGate;
     private final PacketFrameCoordinator frameCoordinator;
+    private final @Nullable ConnectionTrafficShaper trafficShaper;
     private final VirtualEntityManager entityManager;
     private final SoundDispatcher soundDispatcher;
 
@@ -31,9 +33,19 @@ public final class BukkitLifecycleBridge implements Listener {
                                  PacketFrameCoordinator frameCoordinator,
                                  VirtualEntityManager entityManager,
                                  SoundDispatcher soundDispatcher) {
+        this(spatialIndex, protocolGate, frameCoordinator, null, entityManager, soundDispatcher);
+    }
+
+    public BukkitLifecycleBridge(PlayerSpatialIndex spatialIndex,
+                                 ClientProtocolGate protocolGate,
+                                 PacketFrameCoordinator frameCoordinator,
+                                 @Nullable ConnectionTrafficShaper trafficShaper,
+                                 VirtualEntityManager entityManager,
+                                 SoundDispatcher soundDispatcher) {
         this.spatialIndex = Objects.requireNonNull(spatialIndex, "spatialIndex cannot be null");
         this.protocolGate = Objects.requireNonNull(protocolGate, "protocolGate cannot be null");
         this.frameCoordinator = Objects.requireNonNull(frameCoordinator, "frameCoordinator cannot be null");
+        this.trafficShaper = trafficShaper;
         this.entityManager = Objects.requireNonNull(entityManager, "entityManager cannot be null");
         this.soundDispatcher = Objects.requireNonNull(soundDispatcher, "soundDispatcher cannot be null");
     }
@@ -51,6 +63,9 @@ public final class BukkitLifecycleBridge implements Listener {
         entityManager.handlePlayerQuit(playerId);
         soundDispatcher.forgetPlayer(playerId);
         frameCoordinator.forgetViewer(playerId);
+        if (trafficShaper != null) {
+            trafficShaper.forgetViewer(playerId);
+        }
         protocolGate.forget(playerId);
         spatialIndex.removePlayer(playerId);
     }

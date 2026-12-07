@@ -4,15 +4,20 @@ import me.stella.eidos.execution.AtomicSlot;
 import me.stella.eidos.execution.EidosExecutor;
 import me.stella.eidos.execution.ExecutionMode;
 import me.stella.eidos.execution.TaskHandle;
+import me.stella.eidos.platform.ConnectionTrafficShaper;
+import me.stella.eidos.platform.PacketPriority;
 import me.stella.eidos.platform.PlatformBridge;
 import me.stella.eidos.platform.PlayerSnapshot;
 import me.stella.eidos.platform.PlayerSpatialIndex;
+import me.stella.eidos.platform.TrafficShaperConfig;
 import org.bukkit.SoundCategory;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -84,6 +89,7 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
     private final PlatformBridge bridge;
     private final PlayerSpatialIndex spatialIndex;
     private final EidosExecutor executor;
+    private final ConnectionTrafficShaper trafficShaper;
     private final Logger logger;
     private final ExecutionMode executionMode;
     private final int maxSoundsPerTick;
@@ -106,7 +112,20 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
                                  Logger logger,
                                  ExecutionMode executionMode,
                                  int maxSoundsPerTick) {
-        this(bridge, spatialIndex, executor, logger, executionMode, maxSoundsPerTick, System::currentTimeMillis, true);
+        this(bridge, spatialIndex, executor,
+                new ConnectionTrafficShaper(bridge, TrafficShaperConfig.defaults()),
+                logger, executionMode, maxSoundsPerTick, System::currentTimeMillis, true);
+    }
+
+    public PacketSoundDispatcher(PlatformBridge bridge,
+                                 PlayerSpatialIndex spatialIndex,
+                                 EidosExecutor executor,
+                                 ConnectionTrafficShaper trafficShaper,
+                                 Logger logger,
+                                 ExecutionMode executionMode,
+                                 int maxSoundsPerTick) {
+        this(bridge, spatialIndex, executor, trafficShaper, logger, executionMode, maxSoundsPerTick,
+                System::currentTimeMillis, true);
     }
 
     public PacketSoundDispatcher(PlatformBridge bridge,
@@ -117,9 +136,24 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
                                  int maxSoundsPerTick,
                                  LongSupplier clockMillis,
                                  boolean startScheduler) {
+        this(bridge, spatialIndex, executor,
+                new ConnectionTrafficShaper(bridge, TrafficShaperConfig.defaults(), clockMillis),
+                logger, executionMode, maxSoundsPerTick, clockMillis, startScheduler);
+    }
+
+    public PacketSoundDispatcher(PlatformBridge bridge,
+                                 PlayerSpatialIndex spatialIndex,
+                                 EidosExecutor executor,
+                                 ConnectionTrafficShaper trafficShaper,
+                                 Logger logger,
+                                 ExecutionMode executionMode,
+                                 int maxSoundsPerTick,
+                                 LongSupplier clockMillis,
+                                 boolean startScheduler) {
         this.bridge = Objects.requireNonNull(bridge, "bridge cannot be null");
         this.spatialIndex = Objects.requireNonNull(spatialIndex, "spatialIndex cannot be null");
         this.executor = Objects.requireNonNull(executor, "executor cannot be null");
+        this.trafficShaper = Objects.requireNonNull(trafficShaper, "trafficShaper cannot be null");
         this.logger = Objects.requireNonNull(logger, "logger cannot be null");
         this.executionMode = Objects.requireNonNull(executionMode, "executionMode cannot be null");
         this.maxSoundsPerTick = Math.max(1, maxSoundsPerTick);
@@ -232,6 +266,9 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
         }
 
         long now = clockMillis.getAsLong();
+        Map<UUID, List<Object>> perViewerPackets = new LinkedHashMap<>();
+        Map<UUID, PacketPriority> perViewerPriority = new HashMap<>();
+
         for (PendingSound pending : batch) {
             List<UUID> viewerIds = snapshot.nearby(
                     pending.worldId(), pending.x(), pending.y(), pending.z(), pending.range()
@@ -258,6 +295,12 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
                         pending.request().priority(), distSq, rangeSq
                 );
 
+                // Shed ambient sounds immediately for backpressured connections
+                if (effectivePriority == SoundPriority.AMBIENT && !bridge.isHandleWritable(pt.connectionHandle())) {
+                    droppedByBudget.increment();
+                    continue;
+                }
+
                 Map<Object, Long> playerLast = lastPlayed.computeIfAbsent(pid, ignored -> new ConcurrentHashMap<>());
                 if (!checkCooldown(playerLast, soundId, now, effectivePriority)) {
                     droppedByCooldown.increment();
@@ -266,12 +309,35 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
                 SoundBudget budget = budgets.computeIfAbsent(pid, ignored -> new SoundBudget(clockMillis));
                 if (budget.consume(1, effectivePriority)) {
                     playerLast.put(soundId, now);
-                    bridge.sendPacketToHandle(pt.connectionHandle(), packet);
+                    perViewerPackets.computeIfAbsent(pid, ignored -> new ArrayList<>(4)).add(packet);
+                    if (effectivePriority == SoundPriority.CRITICAL) {
+                        perViewerPriority.put(pid, PacketPriority.CRITICAL);
+                    } else {
+                        perViewerPriority.putIfAbsent(pid, PacketPriority.NORMAL);
+                    }
                     dispatchedPackets.increment();
                 } else {
                     droppedByBudget.increment();
                 }
             }
+        }
+
+        if (perViewerPackets.isEmpty()) {
+            return;
+        }
+        int maxBundle = trafficShaper.config().maxBundlePackets();
+        Map<List<Object>, List<Object>> coalescedCache = new HashMap<>();
+        for (Map.Entry<UUID, List<Object>> entry : perViewerPackets.entrySet()) {
+            UUID pid = entry.getKey();
+            PlayerSnapshot pt = players.get(pid);
+            if (pt == null || pt.connectionHandle() == null || !bridge.isHandleConnected(pt.connectionHandle())) {
+                continue;
+            }
+            List<Object> sends = coalescedCache.computeIfAbsent(
+                    entry.getValue(), list -> bridge.coalesceBounded(list, maxBundle)
+            );
+            PacketPriority priority = perViewerPriority.getOrDefault(pid, PacketPriority.NORMAL);
+            trafficShaper.deliverPreCoalesced(pid, pt.connectionHandle(), sends, priority);
         }
     }
 

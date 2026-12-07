@@ -11,6 +11,7 @@ import me.stella.eidos.execution.ResilientExecutionEngine;
 import me.stella.eidos.execution.SyncDispatcher;
 import me.stella.eidos.platform.BukkitLifecycleBridge;
 import me.stella.eidos.platform.ClientProtocolGate;
+import me.stella.eidos.platform.ConnectionTrafficShaper;
 import me.stella.eidos.platform.PacketFrame;
 import me.stella.eidos.platform.PacketFrameCoordinator;
 import me.stella.eidos.platform.PlatformBridge;
@@ -44,7 +45,8 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
     private final PacketSoundDispatcher soundDispatcher;
     private final PacketParticleDispatcher particleDispatcher;
     private final ComponentRegistry componentRegistry;
-    private final @Nullable BukkitLifecycleBridge lifecycleBridge;
+    private final BukkitLifecycleBridge lifecycleBridge;
+    private final ConnectionTrafficShaper trafficShaper;
 
     private volatile boolean started;
     private volatile boolean stopped;
@@ -62,23 +64,24 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         this.bridge = Objects.requireNonNull(bridge, "bridge cannot be null");
         this.executor = new ResilientExecutionEngine(logger, syncDispatcher, config.asyncThreads());
         this.protocolGate = new ClientProtocolGate();
+        this.trafficShaper = new ConnectionTrafficShaper(bridge, config.trafficShaper());
         this.spatialIndex = new PlayerSpatialIndex(bridge, executor, logger, config.spatialSnapshotPeriodMillis());
-        this.frameCoordinator = new PacketFrameCoordinator(bridge, executor, spatialIndex, logger);
+        this.frameCoordinator = new PacketFrameCoordinator(bridge, executor, spatialIndex, trafficShaper, logger);
         this.entityManager = new VirtualEntityManager(
                 bridge, executor, spatialIndex, frameCoordinator, protocolGate,
                 config.clientViewLimit(), config.defaultEntityExecutionMode()
         );
         this.soundDispatcher = new PacketSoundDispatcher(
-                bridge, spatialIndex, executor, logger,
+                bridge, spatialIndex, executor, trafficShaper, logger,
                 config.defaultEffectExecutionMode(), config.maxSoundsPerTick()
         );
         this.particleDispatcher = new PacketParticleDispatcher(
-                bridge, spatialIndex, executor, frameCoordinator,
+                bridge, spatialIndex, executor, frameCoordinator, trafficShaper,
                 config.defaultEffectExecutionMode()
         );
         this.componentRegistry = new ComponentRegistry();
         this.lifecycleBridge = registerBukkitLifecycle
-                ? new BukkitLifecycleBridge(spatialIndex, protocolGate, frameCoordinator, entityManager, soundDispatcher)
+                ? new BukkitLifecycleBridge(spatialIndex, protocolGate, frameCoordinator, trafficShaper, entityManager, soundDispatcher)
                 : null;
     }
 
@@ -121,6 +124,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         entityManager.despawnAll();
         spatialIndex.shutdown();
         frameCoordinator.clearAllPipelines();
+        trafficShaper.clear();
         protocolGate.clear();
         if (lifecycleBridge != null) {
             HandlerList.unregisterAll(lifecycleBridge);
@@ -180,6 +184,10 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
 
     public PacketFrameCoordinator frameCoordinator() {
         return frameCoordinator;
+    }
+
+    public ConnectionTrafficShaper trafficShaper() {
+        return trafficShaper;
     }
 
     public PlatformBridge bridge() {

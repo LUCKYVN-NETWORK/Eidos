@@ -2,13 +2,17 @@ package me.stella.eidos.effects;
 
 import me.stella.eidos.execution.EidosExecutor;
 import me.stella.eidos.execution.ExecutionMode;
+import me.stella.eidos.platform.ConnectionTrafficShaper;
 import me.stella.eidos.platform.PacketFrameCoordinator;
+import me.stella.eidos.platform.PacketPriority;
 import me.stella.eidos.platform.PlatformBridge;
 import me.stella.eidos.platform.PlayerSnapshot;
 import me.stella.eidos.platform.PlayerSpatialIndex;
+import me.stella.eidos.platform.TrafficShaperConfig;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +31,7 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
     private final PlayerSpatialIndex spatialIndex;
     private final EidosExecutor executor;
     private final PacketFrameCoordinator frameCoordinator;
+    private final ConnectionTrafficShaper trafficShaper;
     private final ExecutionMode executionMode;
     private final LongAdder dispatchedPackets = new LongAdder();
     private volatile boolean running = true;
@@ -36,10 +41,24 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
                                     EidosExecutor executor,
                                     PacketFrameCoordinator frameCoordinator,
                                     ExecutionMode executionMode) {
+        this(bridge, spatialIndex, executor, frameCoordinator,
+                frameCoordinator != null
+                        ? frameCoordinator.trafficShaper()
+                        : new ConnectionTrafficShaper(bridge, TrafficShaperConfig.defaults()),
+                executionMode);
+    }
+
+    public PacketParticleDispatcher(PlatformBridge bridge,
+                                    PlayerSpatialIndex spatialIndex,
+                                    EidosExecutor executor,
+                                    PacketFrameCoordinator frameCoordinator,
+                                    ConnectionTrafficShaper trafficShaper,
+                                    ExecutionMode executionMode) {
         this.bridge = Objects.requireNonNull(bridge, "bridge cannot be null");
         this.spatialIndex = Objects.requireNonNull(spatialIndex, "spatialIndex cannot be null");
         this.executor = Objects.requireNonNull(executor, "executor cannot be null");
         this.frameCoordinator = frameCoordinator;
+        this.trafficShaper = Objects.requireNonNull(trafficShaper, "trafficShaper cannot be null");
         this.executionMode = Objects.requireNonNull(executionMode, "executionMode cannot be null");
     }
 
@@ -104,12 +123,16 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
             if (packets.isEmpty()) {
                 return 0;
             }
-            List<Object> sends = bridge.coalesce(packets);
+            List<Object> sends = bridge.coalesceBounded(packets, trafficShaper.config().maxBundlePackets());
+            int estBytes = trafficShaper.estimateListBytes(packets);
             int sentPlayers = 0;
             for (UUID pid : viewers) {
                 PlayerSnapshot pt = snapshot.point(pid);
                 if (pt != null && pt.connectionHandle() != null && bridge.isHandleConnected(pt.connectionHandle())) {
-                    bridge.sendPacketsToHandle(pt.connectionHandle(), sends);
+                    if (!trafficShaper.allowCosmetic(pid, pt.connectionHandle(), packets.size(), estBytes)) {
+                        continue;
+                    }
+                    trafficShaper.deliverPreCoalesced(pid, pt.connectionHandle(), sends, PacketPriority.COSMETIC);
                     dispatchedPackets.add(packets.size());
                     sentPlayers++;
                 }
@@ -149,9 +172,7 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
             if (viewers.isEmpty()) {
                 return 0;
             }
-            record WorldPacket(UUID worldId, Object packet) {
-            }
-            List<WorldPacket> built = new ArrayList<>(itemsCopy.size());
+            Map<UUID, List<Object>> rawByWorld = new HashMap<>();
             for (PositionedParticle item : itemsCopy) {
                 if (!item.request().isValid()) {
                     continue;
@@ -162,23 +183,33 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
                         item.x(), item.y(), item.z(), r.dx(), r.dy(), r.dz(), r.speed(), r.count()
                 );
                 if (pkt != null) {
-                    built.add(new WorldPacket(item.worldId(), pkt));
+                    rawByWorld.computeIfAbsent(item.worldId(), ignored -> new ArrayList<>()).add(pkt);
                 }
             }
-            if (built.isEmpty()) {
+            if (rawByWorld.isEmpty()) {
                 return 0;
+            }
+            int maxBundle = trafficShaper.config().maxBundlePackets();
+            Map<UUID, List<Object>> coalescedByWorld = new HashMap<>(rawByWorld.size() * 2);
+            Map<UUID, Integer> rawCountByWorld = new HashMap<>(rawByWorld.size() * 2);
+            Map<UUID, Integer> bytesByWorld = new HashMap<>(rawByWorld.size() * 2);
+            for (Map.Entry<UUID, List<Object>> entry : rawByWorld.entrySet()) {
+                List<Object> worldPackets = entry.getValue();
+                coalescedByWorld.put(entry.getKey(), bridge.coalesceBounded(worldPackets, maxBundle));
+                rawCountByWorld.put(entry.getKey(), worldPackets.size());
+                bytesByWorld.put(entry.getKey(), trafficShaper.estimateListBytes(worldPackets));
             }
             int sentPlayers = 0;
             for (PlayerSnapshot viewer : viewers) {
-                List<Object> own = new ArrayList<>(built.size());
-                for (WorldPacket wp : built) {
-                    if (viewer.worldId().equals(wp.worldId())) {
-                        own.add(wp.packet());
+                List<Object> sends = coalescedByWorld.get(viewer.worldId());
+                if (sends != null && !sends.isEmpty()) {
+                    int rawCount = rawCountByWorld.get(viewer.worldId());
+                    int estBytes = bytesByWorld.get(viewer.worldId());
+                    if (!trafficShaper.allowCosmetic(viewer.playerId(), viewer.connectionHandle(), rawCount, estBytes)) {
+                        continue;
                     }
-                }
-                if (!own.isEmpty()) {
-                    bridge.sendPacketsToHandle(viewer.connectionHandle(), bridge.coalesce(own));
-                    dispatchedPackets.add(own.size());
+                    trafficShaper.deliverPreCoalesced(viewer.playerId(), viewer.connectionHandle(), sends, PacketPriority.COSMETIC);
+                    dispatchedPackets.add(rawCount);
                     sentPlayers++;
                 }
             }

@@ -63,6 +63,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -166,6 +167,9 @@ public abstract class AbstractPaper21Bridge implements PlatformBridge {
             SynchedEntityData.DataValue.create(ITEM_DISPLAY_CONTEXT, ItemDisplayContext.FIXED.getId());
 
     private static final Constructor<ClientboundUpdateAttributesPacket> ATTRIBUTE_PACKET_CONSTRUCTOR;
+    private static final @Nullable Field CONNECTION_FIELD = resolveField(ServerCommonPacketListenerImpl.class, "connection");
+    private static final @Nullable Field CHANNEL_FIELD = resolveChannelField();
+    private static final @Nullable Method CHANNEL_IS_WRITABLE = resolveChannelWritableMethod();
 
     static {
         try {
@@ -204,6 +208,65 @@ public abstract class AbstractPaper21Bridge implements PlatformBridge {
     }
 
     @Override
+    public boolean isHandleWritable(@Nullable Object handle) {
+        if (!(handle instanceof ServerCommonPacketListenerImpl conn) || conn.processedDisconnect) {
+            return false;
+        }
+        if (CONNECTION_FIELD == null || CHANNEL_FIELD == null || CHANNEL_IS_WRITABLE == null) {
+            return true;
+        }
+        try {
+            Object nmsConn = CONNECTION_FIELD.get(conn);
+            if (nmsConn == null) {
+                return false;
+            }
+            Object channel = CHANNEL_FIELD.get(nmsConn);
+            if (channel == null) {
+                return false;
+            }
+            return Boolean.TRUE.equals(CHANNEL_IS_WRITABLE.invoke(channel));
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    @Override
+    public int estimatePacketBytes(@Nullable Object packet) {
+        if (packet == null) {
+            return 0;
+        }
+        if (packet instanceof ClientboundBundlePacket bundle) {
+            int sum = 8;
+            for (Packet<? super ClientGamePacketListener> inner : bundle.subPackets()) {
+                sum += estimatePacketBytes(inner);
+            }
+            return sum;
+        }
+        if (packet instanceof ClientboundSetEntityDataPacket dataPacket) {
+            return 16 + (dataPacket.packedItems().size() * 14);
+        }
+        if (packet instanceof ClientboundAddEntityPacket) {
+            return 56;
+        }
+        if (packet instanceof ClientboundEntityPositionSyncPacket) {
+            return 48;
+        }
+        if (packet instanceof ClientboundMoveEntityPacket) {
+            return 16;
+        }
+        if (packet instanceof ClientboundLevelParticlesPacket) {
+            return 56;
+        }
+        if (packet instanceof ClientboundSoundPacket) {
+            return 40;
+        }
+        if (packet instanceof ClientboundRemoveEntitiesPacket) {
+            return 24;
+        }
+        return 48;
+    }
+
+    @Override
     public void sendPacket(Player viewer, Object packet) {
         if (packet != null && viewer != null && viewer.isOnline()) {
             ((CraftPlayer) viewer).getHandle().connection.send((Packet<?>) packet);
@@ -218,11 +281,17 @@ public abstract class AbstractPaper21Bridge implements PlatformBridge {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public List<Object> coalesce(List<Object> packets) {
+        return coalesceBounded(packets, MAX_BUNDLE_PACKETS);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public List<Object> coalesceBounded(List<Object> packets, int maxPacketsPerBundle) {
         if (packets == null || packets.size() <= 1) {
             return packets == null ? List.of() : packets;
         }
+        int limit = Math.max(1, Math.min(MAX_BUNDLE_PACKETS, maxPacketsPerBundle));
         List<Packet<? super ClientGamePacketListener>> flat = new ArrayList<>(packets.size() * 2);
         for (Object packet : packets) {
             if (packet instanceof ClientboundBundlePacket bundle) {
@@ -231,7 +300,7 @@ public abstract class AbstractPaper21Bridge implements PlatformBridge {
                 flat.add((Packet<? super ClientGamePacketListener>) packet);
             }
         }
-        return chunkBundles(flat);
+        return chunkBundles(flat, limit);
     }
 
     @Override
@@ -295,8 +364,12 @@ public abstract class AbstractPaper21Bridge implements PlatformBridge {
     public List<Object> createArmorStandMetadataPackets(int entityId, ArmorStandState state) {
         List<Object> packets = new ArrayList<>(4);
         packets.add(new ClientboundSetEntityDataPacket(entityId, buildArmorStandData(state)));
-        packets.add(createArmorStandScalePacket(entityId, state.scale()));
-        packets.add(createPassengersPacket(entityId, state.passengers()));
+        if (Math.abs(state.scale() - 1.0d) > 1.0E-6) {
+            packets.add(createArmorStandScalePacket(entityId, state.scale()));
+        }
+        if (state.passengers().length > 0) {
+            packets.add(createPassengersPacket(entityId, state.passengers()));
+        }
         if (!state.equipment().isEmpty()) {
             packets.add(createEquipmentPacket(entityId, state.equipment()));
         }
@@ -639,6 +712,10 @@ public abstract class AbstractPaper21Bridge implements PlatformBridge {
     }
 
     static List<Object> chunkBundles(List<Packet<? super ClientGamePacketListener>> packets) {
+        return chunkBundles(packets, MAX_BUNDLE_PACKETS);
+    }
+
+    static List<Object> chunkBundles(List<Packet<? super ClientGamePacketListener>> packets, int maxPerBundle) {
         int size = packets.size();
         if (size == 0) {
             return List.of();
@@ -646,17 +723,54 @@ public abstract class AbstractPaper21Bridge implements PlatformBridge {
         if (size == 1) {
             return List.of(packets.get(0));
         }
-        if (size <= MAX_BUNDLE_PACKETS) {
+        if (size <= maxPerBundle) {
             return List.of(new ClientboundBundlePacket(packets));
         }
-        int bundleCount = (size + MAX_BUNDLE_PACKETS - 1) / MAX_BUNDLE_PACKETS;
+        int bundleCount = (size + maxPerBundle - 1) / maxPerBundle;
         List<Object> bundles = new ArrayList<>(bundleCount);
-        for (int start = 0; start < size; start += MAX_BUNDLE_PACKETS) {
-            int end = Math.min(size, start + MAX_BUNDLE_PACKETS);
+        for (int start = 0; start < size; start += maxPerBundle) {
+            int end = Math.min(size, start + maxPerBundle);
             List<Packet<? super ClientGamePacketListener>> slice = packets.subList(start, end);
             bundles.add(slice.size() == 1 ? slice.get(0) : new ClientboundBundlePacket(new ArrayList<>(slice)));
         }
         return bundles;
+    }
+
+    @Nullable
+    private static Field resolveField(Class<?> owner, String name) {
+        Class<?> current = owner;
+        while (current != null) {
+            try {
+                Field field = current.getDeclaredField(name);
+                field.setAccessible(true);
+                return field;
+            } catch (NoSuchFieldException ignored) {
+                current = current.getSuperclass();
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static Field resolveChannelField() {
+        try {
+            Class<?> connClass = Class.forName("net.minecraft.network.Connection");
+            Field field = connClass.getDeclaredField("channel");
+            field.setAccessible(true);
+            return field;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    @Nullable
+    private static Method resolveChannelWritableMethod() {
+        try {
+            Class<?> channelClass = Class.forName("io.netty.channel.Channel");
+            return channelClass.getMethod("isWritable");
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     @SuppressWarnings("unchecked")

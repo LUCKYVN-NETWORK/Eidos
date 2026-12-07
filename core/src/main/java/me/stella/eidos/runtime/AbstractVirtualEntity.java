@@ -3,11 +3,13 @@ package me.stella.eidos.runtime;
 import me.stella.eidos.execution.EidosExecutor;
 import me.stella.eidos.execution.ExecutionMode;
 import me.stella.eidos.platform.PacketFrameCoordinator;
+import me.stella.eidos.platform.PacketPriority;
 import me.stella.eidos.platform.PlatformBridge;
 import me.stella.eidos.platform.PlayerSnapshot;
 import me.stella.eidos.platform.PlayerSpatialIndex;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -247,9 +249,9 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         if (!affectedRendered.isEmpty()) {
             Object removePacket = bridge.createRemoveEntitiesPacket(new int[]{entityId});
             List<Object> packets = List.of(removePacket);
-            if (!frameCoordinator.addOrdered(affectedRendered, () -> packets)) {
+            if (!frameCoordinator.addOrdered(affectedRendered, PacketPriority.CRITICAL, () -> packets)) {
                 for (UUID viewerId : affectedRendered) {
-                    frameCoordinator.pipelineFor(viewerId).schedule(() -> sendToViewer(viewerId, packets));
+                    frameCoordinator.pipelineFor(viewerId).schedule(() -> sendToViewer(viewerId, packets, PacketPriority.CRITICAL));
                 }
             }
         }
@@ -277,13 +279,15 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             if (!renderedViewers.add(viewerId)) {
                 return;
             }
-            List<Object> spawnPackets = bridge.coalesce(buildSpawnPackets());
-            sendToViewer(viewerId, spawnPackets);
+            List<Object> spawnPackets = bridge.coalesceBounded(
+                    buildSpawnPackets(), frameCoordinator.trafficShaper().config().maxBundlePackets()
+            );
+            sendToViewer(viewerId, spawnPackets, PacketPriority.CRITICAL);
             lastPositionHashByViewer.put(viewerId, position.hashCode());
             lastMetadataHashByViewer.put(viewerId, metadataFingerprint());
         };
         if (frameCoordinator.isFrameOpen()) {
-            frameCoordinator.addOrdered(List.of(viewerId), () -> {
+            frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.CRITICAL, () -> {
                 if (destroyed || !desiredRenderedViewers.contains(viewerId) || !renderedViewers.add(viewerId)) {
                     return List.of();
                 }
@@ -305,7 +309,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             return;
         }
         if (frameCoordinator.isFrameOpen()) {
-            frameCoordinator.addOrdered(List.of(viewerId), () -> {
+            frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.CRITICAL, () -> {
                 if (!renderedViewers.remove(viewerId)) {
                     return List.of();
                 }
@@ -320,7 +324,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
                 }
                 lastPositionHashByViewer.remove(viewerId);
                 lastMetadataHashByViewer.remove(viewerId);
-                sendToViewer(viewerId, List.of(bridge.createRemoveEntitiesPacket(new int[]{entityId})));
+                sendToViewer(viewerId, List.of(bridge.createRemoveEntitiesPacket(new int[]{entityId})), PacketPriority.CRITICAL);
             });
         }
     }
@@ -348,6 +352,12 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
 
     private void scheduleFlush() {
         if (destroyed || renderedViewers.isEmpty()) {
+            return;
+        }
+        // Preserve PacketFrame affinity: if caller opened a PacketFrame on this thread, record
+        // directly into the frame so entity updates coalesce with particles in 1 bundle/viewer.
+        if (frameCoordinator.isFrameOpen()) {
+            flushDirty();
             return;
         }
         if (flushScheduled.compareAndSet(false, true)) {
@@ -380,6 +390,10 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         Object movePacket = flushPos ? moveTracker.buildMovePacket(bridge, entityId, posSnapshot) : null;
         List<Object> metaPackets = flushMeta ? buildDirtyMetadataPackets() : List.of();
 
+        boolean framed = frameCoordinator.isFrameOpen();
+        int maxBundle = frameCoordinator.trafficShaper().config().maxBundlePackets();
+        Map<List<Object>, List<Object>> coalescedCache = framed ? null : new HashMap<>(4);
+
         for (UUID viewerId : activeViewers) {
             List<Object> viewerPackets = new ArrayList<>(4);
             if (movePacket != null) {
@@ -399,21 +413,27 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             if (viewerPackets.isEmpty()) {
                 continue;
             }
-            if (!frameCoordinator.addOrdered(List.of(viewerId), () -> viewerPackets)) {
-                List<Object> coalesced = bridge.coalesce(viewerPackets);
-                frameCoordinator.pipelineFor(viewerId).schedule(() -> sendToViewer(viewerId, coalesced));
+            if (framed) {
+                frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.NORMAL, () -> viewerPackets);
+            } else {
+                List<Object> coalesced = coalescedCache.computeIfAbsent(
+                        viewerPackets, list -> bridge.coalesceBounded(list, maxBundle)
+                );
+                frameCoordinator.pipelineFor(viewerId).schedule(
+                        () -> sendToViewer(viewerId, coalesced, PacketPriority.NORMAL)
+                );
             }
         }
     }
 
-    private void sendToViewer(UUID viewerId, List<Object> packets) {
+    private void sendToViewer(UUID viewerId, List<Object> packets, PacketPriority priority) {
         if (packets == null || packets.isEmpty()) {
             return;
         }
         PlayerSnapshot snapshot = spatialIndex.point(viewerId);
         Object handle = snapshot == null ? null : snapshot.connectionHandle();
         if (handle != null && bridge.isHandleConnected(handle)) {
-            bridge.sendPacketsToHandle(handle, packets);
+            frameCoordinator.trafficShaper().deliverPreCoalesced(viewerId, handle, packets, priority);
         }
     }
 

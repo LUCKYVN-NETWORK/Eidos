@@ -44,6 +44,20 @@ public interface PlatformBridge {
 
     boolean isHandleConnected(@Nullable Object handle);
 
+    /**
+     * Returns whether the underlying network channel is writable (not experiencing write-buffer backpressure).
+     */
+    default boolean isHandleWritable(@Nullable Object handle) {
+        return isHandleConnected(handle);
+    }
+
+    /**
+     * Lightweight wire-byte estimate for traffic shaping and burst pacing.
+     */
+    default int estimatePacketBytes(@Nullable Object packet) {
+        return packet == null ? 0 : 64;
+    }
+
     void sendPacket(Player viewer, Object packet);
 
     default void sendPackets(Player viewer, List<Object> packets) {
@@ -68,6 +82,10 @@ public interface PlatformBridge {
 
     default List<Object> coalesce(List<Object> packets) {
         return packets == null ? List.of() : packets;
+    }
+
+    default List<Object> coalesceBounded(List<Object> packets, int maxPacketsPerBundle) {
+        return coalesce(packets);
     }
 
     Object createAddEntityPacket(int entityId, UUID entityUuid, VirtualEntityType type,

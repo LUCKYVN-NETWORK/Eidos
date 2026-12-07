@@ -25,8 +25,9 @@ import java.util.logging.Logger;
 
 /**
  * Tick-scoped packet coalescing coordinator. Collects packets across multiple subsystems inside
- * a {@link PacketFrame}, coalesces each viewer's sequence into minimal {@code ClientboundBundlePacket}s
- * on a virtual thread, and preserves strict per-viewer FIFO ordering via {@link SerialPipeline}.
+ * a {@link PacketFrame}, coalesces each viewer's sequence into bounded {@code ClientboundBundlePacket}s
+ * on a virtual thread, sheds cosmetic bursts on backpressured connections, and preserves strict
+ * per-viewer FIFO ordering via {@link SerialPipeline}.
  */
 public final class PacketFrameCoordinator {
 
@@ -40,17 +41,42 @@ public final class PacketFrameCoordinator {
             double z,
             double radius,
             boolean ordered,
+            PacketPriority priority,
             Supplier<List<Object>> build,
             CompletableFuture<Integer> reached
     ) {
     }
 
-    private record Delivery(List<Object> sends, int rawPacketCount) {
+    private record ViewerBuffers(List<Object> core, List<Object> cosmetic) {
+        ViewerBuffers() {
+            this(new ArrayList<>(), new ArrayList<>());
+        }
+    }
+
+    private record Delivery(
+            List<Object> coreRaw,
+            PacketPriority corePriority,
+            List<Object> cosmeticRaw,
+            int cosmeticEstimatedBytes,
+            List<Object> combinedSends,
+            Map<List<Object>, List<Object>> sharedCoalesceCache
+    ) {
+        List<Object> coreSends(PlatformBridge bridge, int maxPerBundle) {
+            if (coreRaw.isEmpty()) {
+                return List.of();
+            }
+            synchronized (sharedCoalesceCache) {
+                return sharedCoalesceCache.computeIfAbsent(
+                        coreRaw, list -> bridge.coalesceBounded(list, maxPerBundle)
+                );
+            }
+        }
     }
 
     private final PlatformBridge bridge;
     private final EidosExecutor executor;
     private final PlayerSpatialIndex spatialIndex;
+    private final ConnectionTrafficShaper trafficShaper;
     private final Logger logger;
     private final ConcurrentHashMap<UUID, SerialPipeline> pipelines = new ConcurrentHashMap<>();
     private final ThreadLocal<List<Op>> openFrame = new ThreadLocal<>();
@@ -63,10 +89,24 @@ public final class PacketFrameCoordinator {
                                   EidosExecutor executor,
                                   PlayerSpatialIndex spatialIndex,
                                   Logger logger) {
+        this(bridge, executor, spatialIndex,
+                new ConnectionTrafficShaper(bridge, TrafficShaperConfig.defaults()), logger);
+    }
+
+    public PacketFrameCoordinator(PlatformBridge bridge,
+                                  EidosExecutor executor,
+                                  PlayerSpatialIndex spatialIndex,
+                                  ConnectionTrafficShaper trafficShaper,
+                                  Logger logger) {
         this.bridge = Objects.requireNonNull(bridge, "bridge cannot be null");
         this.executor = Objects.requireNonNull(executor, "executor cannot be null");
         this.spatialIndex = Objects.requireNonNull(spatialIndex, "spatialIndex cannot be null");
+        this.trafficShaper = Objects.requireNonNull(trafficShaper, "trafficShaper cannot be null");
         this.logger = Objects.requireNonNull(logger, "logger cannot be null");
+    }
+
+    public ConnectionTrafficShaper trafficShaper() {
+        return trafficShaper;
     }
 
     public PacketFrame openFrame() {
@@ -105,6 +145,7 @@ public final class PacketFrameCoordinator {
             if (removed != null) {
                 removed.clear();
             }
+            trafficShaper.forgetViewer(viewerId);
         }
     }
 
@@ -116,32 +157,49 @@ public final class PacketFrameCoordinator {
     }
 
     public boolean addOrdered(Collection<UUID> viewers, Supplier<List<Object>> build) {
+        return addOrdered(viewers, PacketPriority.NORMAL, build);
+    }
+
+    public boolean addOrdered(Collection<UUID> viewers, PacketPriority priority, Supplier<List<Object>> build) {
         List<Op> ops = openFrame.get();
         if (ops == null) {
             return false;
         }
-        ops.add(new Op(copyNonNull(viewers), null, 0, 0, 0, 0, true, build, null));
+        PacketPriority safePriority = priority == null ? PacketPriority.NORMAL : priority;
+        ops.add(new Op(copyNonNull(viewers), null, 0, 0, 0, 0, true, safePriority, build, null));
         return true;
     }
 
     public CompletableFuture<Integer> addTargeted(Collection<UUID> viewers, UUID worldId, Supplier<List<Object>> build) {
+        return addTargeted(viewers, worldId, PacketPriority.COSMETIC, build);
+    }
+
+    public CompletableFuture<Integer> addTargeted(Collection<UUID> viewers, UUID worldId,
+                                                  PacketPriority priority, Supplier<List<Object>> build) {
         List<Op> ops = openFrame.get();
         if (ops == null) {
             return null;
         }
         CompletableFuture<Integer> reached = new CompletableFuture<>();
-        ops.add(new Op(copyNonNull(viewers), worldId, 0, 0, 0, 0, false, build, reached));
+        PacketPriority safePriority = priority == null ? PacketPriority.COSMETIC : priority;
+        ops.add(new Op(copyNonNull(viewers), worldId, 0, 0, 0, 0, false, safePriority, build, reached));
         return reached;
     }
 
     public CompletableFuture<Integer> addArea(UUID worldId, double x, double y, double z, double radius,
                                               Supplier<List<Object>> build) {
+        return addArea(worldId, x, y, z, radius, PacketPriority.COSMETIC, build);
+    }
+
+    public CompletableFuture<Integer> addArea(UUID worldId, double x, double y, double z, double radius,
+                                              PacketPriority priority, Supplier<List<Object>> build) {
         List<Op> ops = openFrame.get();
         if (ops == null) {
             return null;
         }
         CompletableFuture<Integer> reached = new CompletableFuture<>();
-        ops.add(new Op(null, worldId, x, y, z, radius, false, build, reached));
+        PacketPriority safePriority = priority == null ? PacketPriority.COSMETIC : priority;
+        ops.add(new Op(null, worldId, x, y, z, radius, false, safePriority, build, reached));
         return reached;
     }
 
@@ -218,14 +276,23 @@ public final class PacketFrameCoordinator {
 
     private Map<UUID, Delivery> assemble(List<Op> ops) {
         PlayerSpatialIndex.WorldSpatialSnapshot snapshot = spatialIndex.snapshot();
-        Map<UUID, List<Object>> rawPerViewer = new LinkedHashMap<>();
+        Map<UUID, ViewerBuffers> buffersByViewer = new LinkedHashMap<>();
+        Map<UUID, PacketPriority> corePriorityByViewer = new HashMap<>();
+
         for (Op op : ops) {
             int reached = 0;
             try {
                 List<Object> packets = op.build().get();
                 if (packets != null && !packets.isEmpty()) {
                     for (UUID viewer : resolveTargets(op, snapshot)) {
-                        rawPerViewer.computeIfAbsent(viewer, ignored -> new ArrayList<>()).addAll(packets);
+                        ViewerBuffers buffers = buffersByViewer.computeIfAbsent(viewer, ignored -> new ViewerBuffers());
+                        if (op.priority() == PacketPriority.COSMETIC) {
+                            buffers.cosmetic().addAll(packets);
+                        } else {
+                            buffers.core().addAll(packets);
+                            corePriorityByViewer.merge(viewer, op.priority(),
+                                    (a, b) -> a.ordinal() <= b.ordinal() ? a : b);
+                        }
                         reached++;
                     }
                 }
@@ -236,15 +303,41 @@ public final class PacketFrameCoordinator {
                 op.reached().complete(reached);
             }
         }
-        if (rawPerViewer.isEmpty()) {
+        if (buffersByViewer.isEmpty()) {
             return Map.of();
         }
+
+        int maxPerBundle = trafficShaper.config().maxBundlePackets();
         Map<List<Object>, List<Object>> coalescedCache = new HashMap<>();
-        Map<UUID, Delivery> perViewer = new LinkedHashMap<>(rawPerViewer.size() * 2);
-        for (Map.Entry<UUID, List<Object>> entry : rawPerViewer.entrySet()) {
-            List<Object> raw = entry.getValue();
-            List<Object> sends = coalescedCache.computeIfAbsent(raw, bridge::coalesce);
-            perViewer.put(entry.getKey(), new Delivery(sends, raw.size()));
+        Map<UUID, Delivery> perViewer = new LinkedHashMap<>(buffersByViewer.size() * 2);
+
+        for (Map.Entry<UUID, ViewerBuffers> entry : buffersByViewer.entrySet()) {
+            UUID viewer = entry.getKey();
+            ViewerBuffers buffers = entry.getValue();
+            List<Object> core = buffers.core();
+            List<Object> cosmetic = buffers.cosmetic();
+
+            List<Object> combinedRaw;
+            if (core.isEmpty()) {
+                combinedRaw = cosmetic;
+            } else if (cosmetic.isEmpty()) {
+                combinedRaw = core;
+            } else {
+                combinedRaw = new ArrayList<>(core.size() + cosmetic.size());
+                combinedRaw.addAll(core);
+                combinedRaw.addAll(cosmetic);
+            }
+            List<Object> combinedSends = combinedRaw.isEmpty()
+                    ? List.of()
+                    : coalescedCache.computeIfAbsent(
+                            combinedRaw, list -> bridge.coalesceBounded(list, maxPerBundle)
+                    );
+
+            int cosmeticBytes = cosmetic.isEmpty() ? 0 : trafficShaper.estimateListBytes(cosmetic);
+            PacketPriority corePriority = corePriorityByViewer.getOrDefault(viewer, PacketPriority.NORMAL);
+            perViewer.put(viewer, new Delivery(
+                    core, corePriority, cosmetic, cosmeticBytes, combinedSends, coalescedCache
+            ));
         }
         return perViewer;
     }
@@ -268,7 +361,7 @@ public final class PacketFrameCoordinator {
     }
 
     private void deliver(UUID viewer, Delivery delivery) {
-        if (delivery == null || delivery.sends().isEmpty()) {
+        if (delivery == null) {
             return;
         }
         PlayerSnapshot pt = spatialIndex.point(viewer);
@@ -276,9 +369,31 @@ public final class PacketFrameCoordinator {
         if (handle == null || !bridge.isHandleConnected(handle)) {
             return;
         }
-        bridge.sendPacketsToHandle(handle, delivery.sends());
-        deliveredPackets.add(delivery.rawPacketCount());
-        deliveredSends.add(delivery.sends().size());
+
+        if (delivery.cosmeticRaw().isEmpty()) {
+            if (!delivery.combinedSends().isEmpty()) {
+                trafficShaper.deliverPreCoalesced(viewer, handle, delivery.combinedSends(), delivery.corePriority());
+                deliveredPackets.add(delivery.coreRaw().size());
+                deliveredSends.add(delivery.combinedSends().size());
+            }
+            return;
+        }
+
+        boolean allowCosmetic = trafficShaper.allowCosmetic(
+                viewer, handle, delivery.cosmeticRaw().size(), delivery.cosmeticEstimatedBytes()
+        );
+        if (allowCosmetic) {
+            PacketPriority eff = delivery.coreRaw().isEmpty() ? PacketPriority.COSMETIC : delivery.corePriority();
+            trafficShaper.deliverPreCoalesced(viewer, handle, delivery.combinedSends(), eff);
+            deliveredPackets.add(delivery.coreRaw().size() + delivery.cosmeticRaw().size());
+            deliveredSends.add(delivery.combinedSends().size());
+        } else if (!delivery.coreRaw().isEmpty()) {
+            // Cosmetic burst was shed due to backpressure/budget, but CRITICAL/NORMAL core packets still go through!
+            List<Object> coreSends = delivery.coreSends(bridge, trafficShaper.config().maxBundlePackets());
+            trafficShaper.deliverPreCoalesced(viewer, handle, coreSends, delivery.corePriority());
+            deliveredPackets.add(delivery.coreRaw().size());
+            deliveredSends.add(coreSends.size());
+        }
     }
 
     private static List<UUID> copyNonNull(Collection<UUID> viewers) {
