@@ -1,0 +1,12 @@
+target/
+out/
+.idea/
+*.iml
+dependency-reduced-pom.xml
+hs_err_pid*.log
+replay_pid*.log
+.DS_Store
+libs/nms/*.jar
+libs/dist-server/*.jar
+cook-nms/nms/
+cook-nms/instances/

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>me.stella</groupId>
+        <artifactId>eidos-nms</artifactId>
+        <version>2026.49.0</version>
+    </parent>
+
+    <artifactId>eidos-nms-common</artifactId>
+    <name>Eidos :: nms :: common (1.21.x)</name>
+
+    <properties>
+        <paper.api.version>1.21.4-R0.1-SNAPSHOT</paper.api.version>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>me.stella.eidos.nms</groupId>
+            <artifactId>leaf</artifactId>
+            <version>1.21.4</version>
+            <scope>system</scope>
+            <systemPath>${eidos.nms.1_21_4}</systemPath>
+        </dependency>
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-buffer</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.mojang</groupId>
+            <artifactId>datafixerupper</artifactId>
+            <version>8.0.16</version>
+            <scope>provided</scope>
+        </dependency>
+    </dependencies>
+</project>
