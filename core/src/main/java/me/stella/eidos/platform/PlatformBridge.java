@@ -1,0 +1,130 @@
+package me.stella.eidos.platform;
+
+import me.stella.eidos.runtime.ArmorStandState;
+import me.stella.eidos.runtime.DisplayAppearance;
+import me.stella.eidos.runtime.EntityPosition;
+import me.stella.eidos.runtime.TextAppearance;
+import me.stella.eidos.runtime.Transform;
+import me.stella.eidos.runtime.VirtualEntityType;
+import org.bukkit.Material;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.SoundCategory;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.ItemStack;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Version-isolated NMS and packet boundary. All NMS packet types and connection handles are kept
+ * opaque ({@code Object}) so {@code eidos-core} has zero NMS compile dependencies.
+ */
+public interface PlatformBridge {
+
+    int MAX_BUNDLE_PACKETS = 4096;
+
+    int protocolKey();
+
+    String targetVersion();
+
+    /**
+     * Verifies reflective/NMS bindings at startup; throws if incompatible with the running server.
+     */
+    default void verifyCompatibility() {
+    }
+
+    int nextEntityId();
+
+    @Nullable
+    Object resolveConnectionHandle(Player viewer);
+
+    boolean isHandleConnected(@Nullable Object handle);
+
+    void sendPacket(Player viewer, Object packet);
+
+    default void sendPackets(Player viewer, List<Object> packets) {
+        if (packets == null || packets.isEmpty()) {
+            return;
+        }
+        for (int i = 0; i < packets.size(); i++) {
+            sendPacket(viewer, packets.get(i));
+        }
+    }
+
+    void sendPacketToHandle(@Nullable Object handle, Object packet);
+
+    default void sendPacketsToHandle(@Nullable Object handle, List<Object> packets) {
+        if (handle == null || packets == null || packets.isEmpty() || !isHandleConnected(handle)) {
+            return;
+        }
+        for (int i = 0; i < packets.size(); i++) {
+            sendPacketToHandle(handle, packets.get(i));
+        }
+    }
+
+    default List<Object> coalesce(List<Object> packets) {
+        return packets == null ? List.of() : packets;
+    }
+
+    Object createAddEntityPacket(int entityId, UUID entityUuid, VirtualEntityType type,
+                                 double x, double y, double z, float yaw, float pitch);
+
+    Object createPositionSyncPacket(int entityId, double x, double y, double z, float yaw, float pitch);
+
+    Object createRelativeMovePacket(int entityId, short dx, short dy, short dz,
+                                    byte yawByte, byte pitchByte, boolean hasPos, boolean hasRot);
+
+    Object createRemoveEntitiesPacket(int[] entityIds);
+
+    Object createEntityMotionPacket(int entityId, double vx, double vy, double vz);
+
+    List<Object> createArmorStandSpawnPackets(int entityId, UUID uuid, EntityPosition pos, ArmorStandState state);
+
+    List<Object> createArmorStandMetadataPackets(int entityId, ArmorStandState state);
+
+    Object createArmorStandScalePacket(int entityId, double scale);
+
+    Object createEquipmentPacket(int entityId, Map<EquipmentSlot, ItemStack> equipment);
+
+    Object createPassengersPacket(int entityId, int[] passengerIds);
+
+    List<Object> createDisplaySpawnPackets(int entityId, UUID uuid, VirtualEntityType type, EntityPosition pos,
+                                           Transform transform, DisplayAppearance appearance,
+                                           @Nullable TextAppearance text, @Nullable Material blockMaterial,
+                                           @Nullable String blockData, @Nullable ItemStack item,
+                                           int itemDisplayContext, int teleportDuration);
+
+    @Nullable
+    Object createDisplayTransformPacket(int entityId, @Nullable Transform previous,
+                                        Transform next, boolean startInterpolation);
+
+    Object createDisplayAppearancePacket(int entityId, DisplayAppearance appearance, int interpolationDuration);
+
+    Object createDisplayTextPacket(int entityId, TextAppearance text);
+
+    List<Object> createItemEntitySpawnPackets(int entityId, UUID uuid, EntityPosition pos,
+                                              ItemStack item, boolean gravity);
+
+    Object createItemEntityMetadataPacket(int entityId, ItemStack item, boolean gravity);
+
+    @Nullable
+    Object createSoundPacket(Sound sound, SoundCategory category,
+                             double x, double y, double z,
+                             float volume, float pitch, long seed);
+
+    @Nullable
+    Object createSoundPacketByKey(String soundKey, SoundCategory category,
+                                  double x, double y, double z,
+                                  float volume, float pitch, long seed);
+
+    @Nullable
+    Object createParticlePacket(Particle particle, @Nullable Object data,
+                                boolean overrideLimiter, boolean alwaysShow,
+                                double x, double y, double z,
+                                float dx, float dy, float dz,
+                                float speed, int count);
+}

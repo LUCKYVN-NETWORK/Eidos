@@ -1,0 +1,261 @@
+package me.stella.eidos.api;
+
+import me.stella.eidos.data.ComponentRegistry;
+import me.stella.eidos.effects.PacketParticleDispatcher;
+import me.stella.eidos.effects.PacketSoundDispatcher;
+import me.stella.eidos.effects.ParticleDispatcher;
+import me.stella.eidos.effects.SoundDispatcher;
+import me.stella.eidos.execution.BukkitSyncDispatcher;
+import me.stella.eidos.execution.EidosExecutor;
+import me.stella.eidos.execution.ResilientExecutionEngine;
+import me.stella.eidos.execution.SyncDispatcher;
+import me.stella.eidos.platform.BukkitLifecycleBridge;
+import me.stella.eidos.platform.ClientProtocolGate;
+import me.stella.eidos.platform.PacketFrame;
+import me.stella.eidos.platform.PacketFrameCoordinator;
+import me.stella.eidos.platform.PlatformBridge;
+import me.stella.eidos.platform.PlatformBridgeLoader;
+import me.stella.eidos.platform.PlatformVersion;
+import me.stella.eidos.platform.PlayerSpatialIndex;
+import me.stella.eidos.runtime.VirtualEntityManager;
+import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
+import org.bukkit.event.HandlerList;
+import org.bukkit.plugin.Plugin;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.Objects;
+import java.util.logging.Logger;
+
+/**
+ * Instance-owned Eidos runtime supporting both standalone shared-plugin mode and embedded shaded mode.
+ */
+public final class EidosRuntime implements EidosService, AutoCloseable {
+
+    private final @Nullable Plugin ownerPlugin;
+    private final Logger logger;
+    private final PlatformVersion platformVersion;
+    private final PlatformBridge bridge;
+    private final ResilientExecutionEngine executor;
+    private final ClientProtocolGate protocolGate;
+    private final PlayerSpatialIndex spatialIndex;
+    private final PacketFrameCoordinator frameCoordinator;
+    private final VirtualEntityManager entityManager;
+    private final PacketSoundDispatcher soundDispatcher;
+    private final PacketParticleDispatcher particleDispatcher;
+    private final ComponentRegistry componentRegistry;
+    private final @Nullable BukkitLifecycleBridge lifecycleBridge;
+
+    private volatile boolean started;
+    private volatile boolean stopped;
+
+    private EidosRuntime(@Nullable Plugin ownerPlugin,
+                         Logger logger,
+                         PlatformVersion platformVersion,
+                         PlatformBridge bridge,
+                         SyncDispatcher syncDispatcher,
+                         EidosConfig config,
+                         boolean registerBukkitLifecycle) {
+        this.ownerPlugin = ownerPlugin;
+        this.logger = Objects.requireNonNull(logger, "logger cannot be null");
+        this.platformVersion = Objects.requireNonNull(platformVersion, "platformVersion cannot be null");
+        this.bridge = Objects.requireNonNull(bridge, "bridge cannot be null");
+        this.executor = new ResilientExecutionEngine(logger, syncDispatcher, config.asyncThreads());
+        this.protocolGate = new ClientProtocolGate();
+        this.spatialIndex = new PlayerSpatialIndex(bridge, executor, logger, config.spatialSnapshotPeriodMillis());
+        this.frameCoordinator = new PacketFrameCoordinator(bridge, executor, spatialIndex, logger);
+        this.entityManager = new VirtualEntityManager(
+                bridge, executor, spatialIndex, frameCoordinator, protocolGate,
+                config.clientViewLimit(), config.defaultEntityExecutionMode()
+        );
+        this.soundDispatcher = new PacketSoundDispatcher(
+                bridge, spatialIndex, executor, logger,
+                config.defaultEffectExecutionMode(), config.maxSoundsPerTick()
+        );
+        this.particleDispatcher = new PacketParticleDispatcher(
+                bridge, spatialIndex, executor, frameCoordinator,
+                config.defaultEffectExecutionMode()
+        );
+        this.componentRegistry = new ComponentRegistry();
+        this.lifecycleBridge = registerBukkitLifecycle
+                ? new BukkitLifecycleBridge(spatialIndex, protocolGate, frameCoordinator, entityManager, soundDispatcher)
+                : null;
+    }
+
+    public static Builder builder(Plugin plugin) {
+        Objects.requireNonNull(plugin, "plugin cannot be null");
+        return new Builder(plugin);
+    }
+
+    public static Builder builder(Logger logger, SyncDispatcher syncDispatcher, PlatformBridge bridge) {
+        return new Builder(logger, syncDispatcher, bridge);
+    }
+
+    public synchronized void start() {
+        if (started || stopped) {
+            return;
+        }
+        started = true;
+        spatialIndex.start();
+        if (ownerPlugin != null && lifecycleBridge != null) {
+            Bukkit.getPluginManager().registerEvents(lifecycleBridge, ownerPlugin);
+            for (Player online : Bukkit.getOnlinePlayers()) {
+                spatialIndex.seedPlayer(online);
+                protocolGate.observe(online);
+            }
+        }
+        logger.info("[Eidos] Runtime started (mc=" + platformVersion.versionString()
+                + ", bridge=" + bridge.targetVersion()
+                + ", folia=" + platformVersion.folia() + ").");
+    }
+
+    public synchronized void shutdown() {
+        if (stopped) {
+            return;
+        }
+        stopped = true;
+        started = false;
+        executor.markShuttingDown();
+        soundDispatcher.shutdown();
+        particleDispatcher.shutdown();
+        entityManager.despawnAll();
+        spatialIndex.shutdown();
+        frameCoordinator.clearAllPipelines();
+        protocolGate.clear();
+        if (lifecycleBridge != null) {
+            HandlerList.unregisterAll(lifecycleBridge);
+        }
+        executor.close();
+    }
+
+    @Override
+    public void close() {
+        shutdown();
+    }
+
+    @Override
+    public EidosExecutor executor() {
+        return executor;
+    }
+
+    @Override
+    public VirtualEntityManager entities() {
+        return entityManager;
+    }
+
+    @Override
+    public SoundDispatcher sounds() {
+        return soundDispatcher;
+    }
+
+    @Override
+    public ParticleDispatcher particles() {
+        return particleDispatcher;
+    }
+
+    @Override
+    public PlayerSpatialIndex spatialIndex() {
+        return spatialIndex;
+    }
+
+    @Override
+    public PacketFrame openPacketFrame() {
+        return frameCoordinator.openFrame();
+    }
+
+    @Override
+    public ComponentRegistry components() {
+        return componentRegistry;
+    }
+
+    @Override
+    public PlatformVersion platformVersion() {
+        return platformVersion;
+    }
+
+    @Override
+    public boolean isRunning() {
+        return started && !stopped && !executor.isClosed();
+    }
+
+    public PacketFrameCoordinator frameCoordinator() {
+        return frameCoordinator;
+    }
+
+    public PlatformBridge bridge() {
+        return bridge;
+    }
+
+    public static final class Builder {
+        private final @Nullable Plugin plugin;
+        private final Logger logger;
+        private @Nullable SyncDispatcher syncDispatcher;
+        private @Nullable PlatformBridge bridge;
+        private @Nullable PlatformVersion platformVersion;
+        private EidosConfig config = EidosConfig.defaults();
+        private boolean registerBukkitLifecycle;
+
+        private Builder(Plugin plugin) {
+            this.plugin = plugin;
+            this.logger = plugin.getLogger();
+            this.syncDispatcher = new BukkitSyncDispatcher(plugin);
+            this.platformVersion = PlatformVersion.parse(
+                    plugin.getServer().getBukkitVersion(),
+                    PlatformVersion.detectFolia()
+            );
+            this.registerBukkitLifecycle = true;
+        }
+
+        private Builder(Logger logger, SyncDispatcher syncDispatcher, PlatformBridge bridge) {
+            this.plugin = null;
+            this.logger = Objects.requireNonNull(logger, "logger cannot be null");
+            this.syncDispatcher = Objects.requireNonNull(syncDispatcher, "syncDispatcher cannot be null");
+            this.bridge = Objects.requireNonNull(bridge, "bridge cannot be null");
+            this.platformVersion = PlatformVersion.parse(bridge.targetVersion(), false);
+            this.registerBukkitLifecycle = false;
+        }
+
+        public Builder config(EidosConfig config) {
+            this.config = Objects.requireNonNull(config, "config cannot be null");
+            return this;
+        }
+
+        public Builder platformBridge(PlatformBridge bridge) {
+            this.bridge = Objects.requireNonNull(bridge, "bridge cannot be null");
+            return this;
+        }
+
+        public Builder platformVersion(PlatformVersion version) {
+            this.platformVersion = Objects.requireNonNull(version, "version cannot be null");
+            return this;
+        }
+
+        public Builder syncDispatcher(SyncDispatcher syncDispatcher) {
+            this.syncDispatcher = Objects.requireNonNull(syncDispatcher, "syncDispatcher cannot be null");
+            return this;
+        }
+
+        public EidosRuntime build() {
+            PlatformBridge resolvedBridge = this.bridge;
+            if (resolvedBridge == null) {
+                if (plugin == null) {
+                    throw new IllegalStateException("PlatformBridge must be provided when building without a Plugin");
+                }
+                resolvedBridge = PlatformBridgeLoader.bind(
+                        plugin.getServer(),
+                        plugin.getClass().getClassLoader(),
+                        logger
+                );
+            }
+            return new EidosRuntime(
+                    plugin,
+                    logger,
+                    platformVersion,
+                    resolvedBridge,
+                    syncDispatcher,
+                    config,
+                    registerBukkitLifecycle
+            );
+        }
+    }
+}
