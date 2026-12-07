@@ -1,0 +1,126 @@
+# Eidos Architecture & Integration Guide
+
+**Eidos** is the shared Java 21 infrastructure library and Paper/Leaf plugin for the LuckyVN Minecraft network (`1.21.4` – `1.21.11+`).
+
+---
+
+## 1. Phase 1 Audit Synthesis (Reference Repositories)
+
+Eidos consolidates and hardens systems previously duplicated across five sibling repositories:
+
+| Repository | Target & Build | Relevant Systems & Patterns |
+|---|---|---|
+| **Folle** | Leaf 1.21.4, single-module Maven | `ResilientScheduler` (3-lane), `PacketDistributor`, `PlayerPositionIndex`, `VirtualArmorStand` (1/4096 relative moves, pinned + view-capped culling), `FolleSoundDispatcher` / `FolleParticleProducer`, AST-patching component YAML store |
+| **Sulfur** | Leaf 1.21.11, single-module Maven | `VirtualArmorStand`, `VirtualDisplayEntity` (dirty coalescing + per-viewer hashes), `VirtualSoundDispatcher` / `VirtualParticleProducer`, `SulfurDataComponent` (`heavy` vs light partial hydration) |
+| **Creer** | Leaf 1.21.11, single-module Maven | `VirtualArmorStand`, `VirtualDisplayEntity`, `VirtualItem`, `CreerDataComponent`, atomic guild persistence |
+| **Capybara** | Paper/Folia 1.21.4 / 1.21.8 / 1.21.11, multi-module Maven | `cook-nms` Paperclip extractor, multi-version `nms/v*` modules, Folia-aware scheduling, isolated thread pools |
+| **EntityDisplay** | Paper/Leaf 1.21.4 / 1.21.11, multi-module Maven | `core` (zero NMS) ↔ `nms/v*` via opaque `Object` packets/handles, `PacketFrames` tick-scoped `ClientboundBundlePacket` coalescing, `ClientProtocolSupport` |
+
+### Key Improvements Over Reference Implementations
+1. **Shared `nms/common` Base (`AbstractPaper21Bridge`)**: Eliminates 99% code duplication across `v1_21_4`, `v1_21_8`, and `v1_21_11`; only version-divergent JOML accessor types and resource key factories live in subclasses.
+2. **Exact + Compatible Fallback Binding (`PlatformBridgeLoader`)**: Resolves exact `major.minor.patch` first and falls back to the newest compatible bridge within `1.21.x` after running `verifyCompatibility()`.
+3. **Chunk-Bucketed `PlayerSpatialIndex`**: Replaces `O(N)` full-player scans with 16x16 chunk-grid buckets (`O(local)`) and synchronizes snapshot updates so `seedPlayer`/`removePlayer` never race with periodic `SYNC` refreshes.
+4. **Collision-Free Entity IDs**: `VirtualEntityIdAllocator` delegates to NMS `Entity.ENTITY_COUNTER` via `PlatformBridge.nextEntityId()`.
+5. **Zero-Leak UUID Viewer Tracking**: All viewer sets store `UUID`s (never `Player` references) and `BukkitLifecycleBridge` cleans up entities, sound budgets, protocol gates, and pipelines on quit/world-change/respawn.
+6. **Bug Fixes**: Implements `createSoundPacketByKey` (`ResourceLocation` on `1.21.4`/`1.21.8`, `Identifier` on `1.21.11`), releases Netty buffers in `createPassengersPacket` (`try/finally { buf.release(); }`), bounds NMS caches (`1024`), uses atomic CAS in `AtomicSlot`, and emits `paperweight-mappings-namespace: mojang` in `MANIFEST.MF`.
+
+---
+
+## 2. Module & Package Structure
+
+```text
+Eidos/
+├── cook-nms/                  # Optional Paperclip/Leaper Mojang-mapped jar extractor
+├── core/                      # Zero-NMS, offline-testable engine & public APIs
+│   └── me.stella.eidos/
+│       ├── api/               # EidosService, EidosRuntime, EidosConfig
+│       ├── execution/         # ExecutionMode, EidosExecutor, ResilientExecutionEngine,
+│       │                      # SyncDispatcher, BukkitSyncDispatcher, ExecutionContext,
+│       │                      # TaskHandle, TaskMetrics, AtomicSlot, SerialPipeline
+│       ├── platform/          # PlatformBridge, PlatformVersion, PlatformBridgeLoader,
+│       │                      # PlayerSpatialIndex, PacketFrame, PacketFrameCoordinator,
+│       │                      # ClientProtocolGate, BukkitLifecycleBridge
+│       ├── runtime/           # VirtualEntity, AbstractVirtualEntity, VirtualEntityManager,
+│       │                      # VirtualArmorStandEntity, VirtualDisplayEntity, VirtualItemEntity,
+│       │                      # EntityPosition, Transform, DisplayAppearance, TextAppearance,
+│       │                      # ArmorStandState, RelativeMoveTracker, VirtualEntityIdAllocator
+│       ├── effects/           # EffectDispatcher, EffectTarget, SoundDispatcher,
+│       │                      # PacketSoundDispatcher, SoundRequest, SoundPriority,
+│       │                      # ParticleDispatcher, PacketParticleDispatcher, ParticleRequest
+│       └── data/              # ComponentKey, DataComponent, ComponentProvider,
+│                              # ComponentRegistry, ThreadPolicy
+├── nms/
+│   ├── common/                # AbstractPaper21Bridge (shared Mojang-mapped 1.21.x logic)
+│   ├── v1_21_4/               # PaperBridge2104 (Vector3f/Quaternionf + ResourceLocation)
+│   ├── v1_21_8/               # PaperBridge2108 (Vector3f/Quaternionf + ResourceLocation)
+│   └── v1_21_11/              # PaperBridge2111 (Vector3fc/Quaternionfc + Identifier)
+└── global/                    # Shaded plugin jar (me.stella.Eidos + plugin.yml + config.yml)
+```
+
+---
+
+## 3. Execution & Concurrency Model
+
+- **Three Lanes (`ExecutionMode`)**:
+  - `SYNC`: Main server thread via `SyncDispatcher` (`Bukkit.isPrimaryThread()` fast path).
+  - `ASYNC`: Bounded daemon thread pool (`eidos-async-*`) for CPU-bound async work.
+  - `VIRTUAL`: Java 21 virtual threads (`eidos-virtual-*`) with automatic `ExecutionContext` `ClassLoader` propagation for I/O, spatial filtering, packet assembly, and Netty writes.
+- **Timer Isolation**: `ScheduledThreadPoolExecutor` (`eidos-timer-*`) only triggers scheduling and dispatches work onto `ASYNC` or `VIRTUAL` with `inFlight` non-overlap guards.
+- **Explicit Transitions**: `EidosExecutor.transition(future, targetMode, mapper)` makes cross-thread hops explicit; `EidosExecutor.assertMainThread(op)` protects main-thread-only Bukkit operations.
+- **Per-Viewer Ordering**: `SerialPipeline` guarantees strict per-viewer FIFO delivery without blocking callers.
+
+---
+
+## 4. Integration Instructions
+
+### Mode A: Standalone Shared Plugin (Recommended for LuckyVN Network)
+1. Add `depend: [Eidos]` to your plugin's `plugin.yml`.
+2. Add `me.stella:eidos-core:2026.49.0` as `<scope>provided</scope>` in your `pom.xml`.
+3. Obtain `EidosService` from Bukkit's `ServicesManager` (or `Eidos.service()`):
+
+```java
+EidosService eidos = Bukkit.getServicesManager().load(EidosService.class);
+```
+
+### Mode B: Embedded Shaded Library
+1. Add `me.stella:eidos-core` and `me.stella:eidos-nms-*` (or shade `Eidos`) into your plugin.
+2. Create and manage an `EidosRuntime` tied to your plugin's lifecycle:
+
+```java
+EidosRuntime runtime = EidosRuntime.builder(this)
+        .config(EidosConfig.defaults())
+        .build();
+runtime.start();
+// ... onDisable:
+runtime.shutdown();
+```
+
+### Using Packet Frames for Multi-System Coalescing
+```java
+try (PacketFrame frame = eidos.openPacketFrame()) {
+    armorStand.setPosition(nextPos);
+    eidos.particles().dispenseBatch(worldId, x, y, z, particles, 32.0);
+}
+```
+
+---
+
+## 5. Known Limitations & Compatibility Constraints
+
+- **Java 21+** is required (virtual threads, records, pattern matching).
+- **Mojang-mapped Paper/Leaf 1.21.4 – 1.21.11+** is targeted (`paperweight-mappings-namespace: mojang` is set in `MANIFEST.MF`). Spigot-reobfuscated servers are not supported.
+- **Folia**: `PlatformVersion` detects Folia, and `PacketSoundDispatcher`/`PacketParticleDispatcher`/`VirtualEntityManager` avoid off-thread Bukkit API calls; however, `BukkitSyncDispatcher` and `PlayerSpatialIndex` still use `Bukkit.getScheduler()` and `Bukkit.getOnlinePlayers()` for the 500ms snapshot, so full Folia regionized `GlobalRegionScheduler` / `EntityScheduler` support is a future extension.
+- **Client Protocol Gate**: Display entities require client protocol `>= 762` (1.19.4+), checked optionally via `ProtocolLib` when installed.
+
+---
+
+## 6. Component-Based Data Layer Roadmap
+
+`me.stella.eidos.data` establishes the foundational contracts (`ComponentKey`, `DataComponent`, `ComponentProvider`, `ComponentRegistry`, `ThreadPolicy`) without prematurely imposing a heavy ECS framework:
+
+1. **Phase D1 (Current)**: Plugin-scoped component key & provider registration, thread-ownership declaration (`MAIN_ONLY` vs `CONCURRENT`).
+2. **Phase D2**: `PlayerDataContainer` / `EntityDataContainer` with RAM-SSOT per-UUID locking (`CommitLocks`), `loadPolicy` (`CORE_LOGIN` vs `ON_DEMAND` vs `INDEX_ONLY`), and lifecycle hooks (`AsyncPlayerPreLoginEvent` / `PlayerQuitEvent`).
+3. **Phase D3**: Pluggable storage backends:
+   - AST-patching YAML store (preserving comments & unowned sections from Folle).
+   - Binary/SQLite/SQL adapters via `ComponentProvider`.
+   - Sliced background autosave & two-pass bounded emergency shutdown flush.

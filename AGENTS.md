@@ -1,0 +1,112 @@
+# AGENTS.md — Eidos Engineering Standards & Performance Guide
+
+This document governs contributors, LuckyVN plugin integrators, and AI coding agents working in **Eidos** (`me.stella.eidos`).
+
+---
+
+## 1. Internal Wording & Public Hygiene
+
+Internal planning and tracking vocabulary must never leak into public surfaces.
+
+- **Forbidden in public surfaces** (`README.md`, public Javadocs, class/method/config names, runtime logs, Git commit subjects/bodies, PR titles):
+  - `phase`, `tier`, `stage`, `sprint`, `milestone`, `epic`, `roadmap`, `step 1/2`, `audit`, `preliminary`, `WIP`, `TODO-phase`, `D1/D2/D3`.
+- **Where internal notes belong:** Keep internal architectural trade-offs, design rationale, and deferred data-layer notes strictly inside `docs/` (e.g., [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
+- **Runtime logs & Javadocs:** Describe concrete behavior, contracts, and constraints — never implementation chronology.
+
+---
+
+## 2. Commit Message Standards (Conventional Commits)
+
+Every change must use atomic Conventional Commits: one logical change per commit.
+
+### Format
+```text
+<type>(<scope>): <imperative summary>
+```
+- **Subject line:** lowercase, imperative present tense (`add`, `fix`, `reduce`, `enforce`), no trailing period, `<= 72` characters.
+- **Allowed `<type>`:**
+  - `feat` — new capability or public API
+  - `fix` — bug fix or race/leak resolution
+  - `perf` — measurable performance, allocation, or packet-budget improvement
+  - `refactor` — internal restructuring without behavior change
+  - `test` — unit, integration, benchmark, or stress tests
+  - `docs` — documentation updates (`README.md`, `AGENTS.md`, `docs/`)
+  - `build` — Maven POMs, `cook-nms`, shading, enforcer rules
+  - `chore` / `ci` — maintenance or CI configuration
+- **Allowed `<scope>`:**
+  `execution`, `platform`, `runtime`, `effects`, `data`, `api`, `nms`, `nms-common`, `nms-2104`, `nms-2108`, `nms-2111`, `cook-nms`, `global`, `bench`, `deps`.
+- **Body (when non-trivial):** Explain *why* the change is needed and include before/after metrics for `perf` commits. Never include internal phase/tier labels or AI attribution.
+
+### Examples
+- **Good:**
+  - `perf(platform): bucket PlayerSpatialIndex by 16x16 chunks`
+  - `fix(nms-common): release ByteBuf in createPassengersPacket`
+  - `test(bench): add 10k-task SerialPipeline FIFO stress suite`
+- **Bad:**
+  - `feat(phase-2): implement tier 1 roadmap step 3`
+  - `update files.`
+  - `WIP fix stuff`
+
+---
+
+## 3. Architecture & Concurrency Guardrails
+
+1. **Zero Main-Thread Blocking:**
+   - Never construct NMS packets, run spatial distance filtering, or perform disk/network I/O on the Bukkit main thread.
+   - Use `EidosExecutor` (`ExecutionMode.SYNC`, `ASYNC`, `VIRTUAL`) and explicit `transition(...)` hops.
+   - Never call `.join()` or `.get()` on a `SYNC` future from an `ASYNC` pool thread (pool starvation / shutdown deadlock risk), and never block on `ParticleDispatcher` futures inside an open `PacketFrame`.
+2. **Strict `core` ↔ `nms` Boundary:**
+   - `core` (`eidos-core`) must have zero compile-time NMS or ProtocolLib dependencies; all NMS packets and connection handles remain opaque `Object`s behind `PlatformBridge`.
+   - Shared 1.21.x Mojang-mapped NMS logic belongs in `nms/common` (`AbstractPaper21Bridge`); version modules (`v1_21_4`, `v1_21_8`, `v1_21_11`) override only version-divergent hooks.
+   - Never shade `net.minecraft.*`, `org.bukkit.*`, `io.netty.*`, or `com.comphenix.*` into `global/target/Eidos.jar`. Keep `paperweight-mappings-namespace: mojang` in `MANIFEST.MF`.
+3. **Resource & Lifecycle Hygiene:**
+   - Track viewers strictly by `UUID` (never store `Player` references in long-lived sets/maps).
+   - Every viewer-indexed state (`VirtualEntityManager`, `PacketSoundDispatcher`, `PacketFrameCoordinator`, `ClientProtocolGate`, `PlayerSpatialIndex`) must clean up on `PlayerQuitEvent` via `BukkitLifecycleBridge`.
+   - Release manually allocated Netty buffers in `try/finally { buf.release(); }` and bound all NMS static caches.
+4. **Offline Unit Test Caveats (Paper 1.21+):**
+   - Calling `org.bukkit.Sound` constants or `new ItemStack(Material.*)` without a booted Paper server throws `IllegalStateException: No RegistryAccess implementation found`. Use `SoundRequest.ofKey(...)` and test-stubbed `ItemStack`s in offline JVM tests.
+
+---
+
+## 4. Base Performance Standards
+
+All contributors must maintain these baseline budgets and verify them before merging:
+
+### A. Packet & Netty Budget
+- **Framed Tick Flush Cap:** Any framed multi-system tick (`try (PacketFrame f = eidos.openPacketFrame())`) must emit **`<= 1` connection send per viewer per frame**.
+- **Shared Coalesce Deduplication:** `PacketFrameCoordinator` must run `PlatformBridge.coalesce(...)` **once** per distinct packet sequence across `N` identical viewers.
+- **Stationary & Identical-State Suppression:** Unchanged entity positions and unchanged metadata fingerprints must emit **`0` packets**.
+- **Sound Saturation Protection:** `PacketSoundDispatcher` enforces `<= 500` aggregated sounds per 50ms flush tick (retaining `CRITICAL`), `50ms` per-sound cooldowns, `0.64 * range^2` soft culling, and a `20`-token/s per-player bucket.
+- **Targeted Despawn:** `VirtualEntityManager.despawnAll()` sends **`1` batched `ClientboundRemoveEntitiesPacket`** per affected viewer (never `O(entities * onlinePlayers)` broadcasts).
+
+### B. Spatial, Memory & Scheduling Standards
+- **Chunk-Bucketed Spatial Queries:** `PlayerSpatialIndex.nearby(...)` queries 16x16 chunk buckets (`O(local)`). Average query latency at `500` online players must remain **`< 1.0 ms`** in CI (typical `< 0.15 ms`) with **100% parity** against brute-force Euclidean distance.
+- **Zero Per-Player Timer Tasks:** Never spawn per-player or per-entity periodic scheduler tasks; use shared central flushers or timestamp windows.
+- **Zero Disconnect Leaks:** `handlePlayerQuit` / `forgetPlayer` / `forgetViewer` must leave zero retained viewer entries.
+
+### C. Concurrency & Stress Thresholds
+- **`SerialPipeline` Ordering:** `0` ordering inversions across `10,000` sequential tasks dispatched on `ExecutionMode.VIRTUAL`.
+- **Concurrent Entity Churn:** `0` uncaught exceptions, deadlocks, or leaked active entities across multi-threaded entity creation, movement, viewer churn, world changes, and `despawnAll()`.
+- **Sound Burst Resilience:** `10,000` concurrent burst dispatches across 16 threads must complete without unbounded queue growth or lost-cap enforcement.
+
+---
+
+## 5. Verification & Bottleneck Resolution Workflow
+
+Every PR touching hot paths, concurrency, packets, or lifecycle must include:
+1. **Unit & Lifecycle Tests** covering expected behavior, disconnect/world-change cleanup, and shutdown.
+2. **Benchmark / Stress Coverage** in `core/src/test/java/me/stella/eidos/performance/PerformanceAndStressTest.java` (or a sibling test class in that package) for any new hot path or concurrent structure.
+3. **Measured Before/After Numbers** in `perf(...)` commit messages.
+
+### Bottleneck Triage Loop
+1. **Reproduce offline:** Add a deterministic stress or benchmark test in `me.stella.eidos.performance`.
+2. **Profile:** Measure allocation rate, lock contention, Netty flush/packet counts, and query latency (JFR / Spark in live Paper profiling).
+3. **Fix root cause:** Eliminate off-thread Bukkit calls, redundant allocations, uncoalesced sends, or `O(N)` scans.
+4. **Lock in regression gate:** Keep the benchmark/stress assertion in the test suite so future commits cannot regress it.
+
+### Standard Build & Verification Commands
+```powershell
+# Run full reactor build, all unit/integration/performance tests, and shaded JAR packaging
+mvn -B -o "-Dcook.skip=true" clean test package
+```
+Pass `-Deidos.nms.1_21_4=...`, `-Deidos.nms.1_21_8=...`, `-Deidos.nms.1_21_11=...` if NMS server JARs are located outside `libs/nms/`.
