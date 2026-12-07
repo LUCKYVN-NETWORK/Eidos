@@ -44,16 +44,23 @@ public final class FakePlatformBridge implements PlatformBridge {
 
     private final AtomicInteger entityCounter = new AtomicInteger(10_000);
     private final Map<UUID, Boolean> connectedHandles = new ConcurrentHashMap<>();
+    private final Map<UUID, Boolean> writableHandles = new ConcurrentHashMap<>();
     private final List<SentDelivery> deliveries = new CopyOnWriteArrayList<>();
     private final LongAdder coalesceCalls = new LongAdder();
 
     public FakeConnection createHandle(UUID playerId) {
         connectedHandles.put(playerId, true);
+        writableHandles.put(playerId, true);
         return new FakeConnection(playerId);
+    }
+
+    public void setWritable(UUID playerId, boolean writable) {
+        writableHandles.put(playerId, writable);
     }
 
     public void disconnectHandle(UUID playerId) {
         connectedHandles.put(playerId, false);
+        writableHandles.put(playerId, false);
     }
 
     public List<SentDelivery> deliveries() {
@@ -121,6 +128,25 @@ public final class FakePlatformBridge implements PlatformBridge {
     }
 
     @Override
+    public boolean isHandleWritable(@Nullable Object handle) {
+        return handle instanceof FakeConnection fc
+                && Boolean.TRUE.equals(connectedHandles.get(fc.playerId()))
+                && Boolean.TRUE.equals(writableHandles.getOrDefault(fc.playerId(), true));
+    }
+
+    @Override
+    public int estimatePacketBytes(@Nullable Object packet) {
+        if (packet instanceof CoalescedBundle bundle) {
+            int sum = 8;
+            for (Object inner : bundle.packets()) {
+                sum += estimatePacketBytes(inner);
+            }
+            return sum;
+        }
+        return packet == null ? 0 : 64;
+    }
+
+    @Override
     public void sendPacket(Player viewer, Object packet) {
         if (viewer != null && packet != null) {
             deliveries.add(new SentDelivery(viewer.getUniqueId(), packet));
@@ -136,6 +162,11 @@ public final class FakePlatformBridge implements PlatformBridge {
 
     @Override
     public List<Object> coalesce(List<Object> packets) {
+        return coalesceBounded(packets, MAX_BUNDLE_PACKETS);
+    }
+
+    @Override
+    public List<Object> coalesceBounded(List<Object> packets, int maxPacketsPerBundle) {
         coalesceCalls.increment();
         if (packets == null || packets.isEmpty()) {
             return List.of();
@@ -143,6 +174,7 @@ public final class FakePlatformBridge implements PlatformBridge {
         if (packets.size() == 1) {
             return List.of(packets.get(0));
         }
+        int limit = Math.max(1, Math.min(MAX_BUNDLE_PACKETS, maxPacketsPerBundle));
         List<Object> flat = new ArrayList<>(packets.size());
         for (Object p : packets) {
             if (p instanceof CoalescedBundle bundle) {
@@ -155,8 +187,8 @@ public final class FakePlatformBridge implements PlatformBridge {
             return flat;
         }
         List<Object> bundles = new ArrayList<>();
-        for (int i = 0; i < flat.size(); i += MAX_BUNDLE_PACKETS) {
-            int end = Math.min(flat.size(), i + MAX_BUNDLE_PACKETS);
+        for (int i = 0; i < flat.size(); i += limit) {
+            int end = Math.min(flat.size(), i + limit);
             bundles.add(new CoalescedBundle(List.copyOf(flat.subList(i, end))));
         }
         return bundles;
