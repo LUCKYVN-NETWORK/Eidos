@@ -1,7 +1,7 @@
 package me.stella.eidos.testsupport;
 
-import me.stella.eidos.execution.SyncDispatcher;
-import me.stella.eidos.execution.TaskHandle;
+import me.stella.eidos.execution.contract.SyncDispatcher;
+import me.stella.eidos.execution.contract.TaskHandle;
 
 import java.time.Duration;
 import java.util.concurrent.Callable;

@@ -1,24 +1,24 @@
 package me.stella.eidos.api;
 
-import me.stella.eidos.data.ComponentRegistry;
-import me.stella.eidos.effects.PacketParticleDispatcher;
-import me.stella.eidos.effects.PacketSoundDispatcher;
-import me.stella.eidos.effects.ParticleDispatcher;
-import me.stella.eidos.effects.SoundDispatcher;
-import me.stella.eidos.execution.BukkitSyncDispatcher;
-import me.stella.eidos.execution.EidosExecutor;
-import me.stella.eidos.execution.ResilientExecutionEngine;
-import me.stella.eidos.execution.SyncDispatcher;
-import me.stella.eidos.platform.BukkitLifecycleBridge;
-import me.stella.eidos.platform.ClientProtocolGate;
-import me.stella.eidos.platform.ConnectionTrafficShaper;
-import me.stella.eidos.platform.PacketFrame;
-import me.stella.eidos.platform.PacketFrameCoordinator;
-import me.stella.eidos.platform.PlatformBridge;
-import me.stella.eidos.platform.PlatformBridgeLoader;
-import me.stella.eidos.platform.PlatformVersion;
-import me.stella.eidos.platform.PlayerSpatialIndex;
-import me.stella.eidos.runtime.VirtualEntityManager;
+import me.stella.eidos.data.registry.ComponentRegistry;
+import me.stella.eidos.effects.particle.PacketParticleDispatcher;
+import me.stella.eidos.effects.sound.PacketSoundDispatcher;
+import me.stella.eidos.effects.particle.ParticleDispatcher;
+import me.stella.eidos.effects.sound.SoundDispatcher;
+import me.stella.eidos.execution.engine.BukkitSyncDispatcher;
+import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.engine.ResilientExecutionEngine;
+import me.stella.eidos.execution.contract.SyncDispatcher;
+import me.stella.eidos.platform.lifecycle.BukkitLifecycleBridge;
+import me.stella.eidos.platform.bridge.ClientProtocolGate;
+import me.stella.eidos.platform.network.ConnectionTrafficShaper;
+import me.stella.eidos.platform.network.PacketFrame;
+import me.stella.eidos.platform.network.PacketFrameCoordinator;
+import me.stella.eidos.platform.bridge.PlatformBridge;
+import me.stella.eidos.platform.bridge.PlatformBridgeLoader;
+import me.stella.eidos.platform.bridge.PlatformVersion;
+import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
+import me.stella.eidos.runtime.tracking.VirtualEntityManager;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.HandlerList;
@@ -129,6 +129,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         if (lifecycleBridge != null) {
             HandlerList.unregisterAll(lifecycleBridge);
         }
+        bridge.shutdown();
         executor.close();
     }
 
@@ -190,6 +191,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         return trafficShaper;
     }
 
+    @Override
     public PlatformBridge bridge() {
         return bridge;
     }

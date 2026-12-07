@@ -1,5 +1,10 @@
 package me.stella.eidos.execution;
 
+import me.stella.eidos.execution.contract.ExecutionMode;
+import me.stella.eidos.execution.contract.TaskHandle;
+import me.stella.eidos.execution.engine.ResilientExecutionEngine;
+import me.stella.eidos.execution.primitive.AtomicSlot;
+import me.stella.eidos.execution.primitive.SerialPipeline;
 import me.stella.eidos.testsupport.FakeSyncDispatcher;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;

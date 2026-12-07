@@ -49,7 +49,25 @@ Every change must use atomic Conventional Commits: one logical change per commit
 
 ---
 
-## 3. Architecture & Concurrency Guardrails
+## 3. Package Structure Rules (Avoid Flat Packages)
+
+Do **not** place `.java` files directly inside flat parent packages (`me.stella.eidos.execution`, `me.stella.eidos.platform`, `me.stella.eidos.runtime`, `me.stella.eidos.effects`, `me.stella.eidos.data`, or `me.stella.eidos.nms.common`). Organize every class under its domain sub-package:
+
+- `me.stella.Eidos` — plugin bootstrap (`global/` only)
+- `me.stella.eidos.api` — public service entrypoints (`EidosService`, `EidosRuntime`, `EidosConfig`)
+- `me.stella.eidos.execution.{contract,engine,primitive}` — execution modes, 3-lane engine, `AtomicSlot`, `SerialPipeline`
+- `me.stella.eidos.platform.{bridge,network,spatial,lifecycle}` — version bridges, traffic shaper & packet frames, spatial index, Bukkit lifecycle
+- `me.stella.eidos.runtime.{entity,model,tracking}` — virtual entity types, immutable state/transform models, entity manager & move tracking
+- `me.stella.eidos.effects.{contract,sound,particle,hud}` — effect contracts, sound/particle dispatchers, HUD patch DTOs
+- `me.stella.eidos.data.{contract,registry}` — component keys, providers, thread policies, registry
+- `me.stella.eidos.nms.common.{access,codec,packet,bridge}` — shared Mojang-mapped NMS accessors, type converters, packet factories, and `AbstractPaper21Bridge`
+- `me.stella.eidos.nms.{v1_21_4,v1_21_8,v1_21_11,v1_21_11_folia}` — thin per-version/platform adapters
+
+`PackageStructureRuleTest` enforces this rule in CI.
+
+---
+
+## 4. Architecture & Concurrency Guardrails
 
 1. **Zero Main-Thread Blocking:**
    - Never construct NMS packets, run spatial distance filtering, or perform disk/network I/O on the Bukkit main thread.
@@ -68,7 +86,7 @@ Every change must use atomic Conventional Commits: one logical change per commit
 
 ---
 
-## 4. Base Performance Standards
+## 5. Base Performance Standards
 
 All contributors must maintain these baseline budgets and verify them before merging:
 
@@ -93,7 +111,7 @@ All contributors must maintain these baseline budgets and verify them before mer
 
 ---
 
-## 5. Verification & Bottleneck Resolution Workflow
+## 6. Verification & Bottleneck Resolution Workflow
 
 Every PR touching hot paths, concurrency, packets, or lifecycle must include:
 1. **Unit & Lifecycle Tests** covering expected behavior, disconnect/world-change cleanup, and shutdown.

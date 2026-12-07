@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>me.stella</groupId>
+        <artifactId>eidos-nms</artifactId>
+        <version>2026.49.0</version>
+    </parent>
+
+    <artifactId>eidos-nms-1.21.11-folia</artifactId>
+    <name>Eidos :: nms :: 1.21.11 (Folia)</name>
+
+    <properties>
+        <paper.api.version>1.21.11-R0.1-SNAPSHOT</paper.api.version>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>me.stella</groupId>
+            <artifactId>eidos-nms-common</artifactId>
+            <scope>provided</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>me.stella.eidos.nms</groupId>
+                    <artifactId>leaf</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>me.stella.eidos.nms</groupId>
+            <artifactId>canvas</artifactId>
+            <version>1.21.11</version>
+            <scope>system</scope>
+            <systemPath>${eidos.nms.1_21_11_folia}</systemPath>
+        </dependency>
+        <dependency>
+            <groupId>com.mojang</groupId>
+            <artifactId>datafixerupper</artifactId>
+            <version>9.0.19</version>
+            <scope>provided</scope>
+        </dependency>
+    </dependencies>
+</project>

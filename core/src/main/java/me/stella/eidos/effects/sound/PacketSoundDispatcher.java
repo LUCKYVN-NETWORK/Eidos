@@ -1,0 +1,467 @@
+package me.stella.eidos.effects.sound;
+
+import me.stella.eidos.effects.contract.EffectTarget;
+import me.stella.eidos.execution.primitive.AtomicSlot;
+import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.ExecutionMode;
+import me.stella.eidos.execution.contract.TaskHandle;
+import me.stella.eidos.platform.network.ConnectionTrafficShaper;
+import me.stella.eidos.platform.network.PacketPriority;
+import me.stella.eidos.platform.bridge.PlatformBridge;
+import me.stella.eidos.platform.spatial.PlayerSnapshot;
+import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
+import me.stella.eidos.platform.network.TrafficShaperConfig;
+import org.bukkit.SoundCategory;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.LongAdder;
+import java.util.function.LongSupplier;
+import java.util.logging.Logger;
+
+/**
+ * Packet-based sound dispatcher with 0.5-block coordinate quantization, 50ms tick aggregation,
+ * priority safety cap, soft distance culling, 50ms per-sound cooldowns, and per-player token buckets.
+ */
+public final class PacketSoundDispatcher implements SoundDispatcher {
+
+    public static final long FLUSH_PERIOD_MILLIS = 50L;
+    public static final int DEFAULT_MAX_SOUNDS_PER_TICK = 500;
+    public static final long SOUND_COOLDOWN_MILLIS = 50L;
+    public static final double SOFT_CULL_RATIO = 0.64d;
+
+    public record SoundKey(
+            UUID worldId,
+            Object soundIdentity,
+            SoundCategory category,
+            int qx, int qy, int qz,
+            int qVol, int qPitch
+    ) {
+    }
+
+    public record PendingSound(
+            UUID worldId,
+            SoundRequest request,
+            double x, double y, double z,
+            double range
+    ) {
+    }
+
+    public static final class SoundBudget {
+        private static final double MAX_TOKENS = 20.0d;
+        private static final double REFILL_PER_SECOND = 20.0d;
+
+        private final LongSupplier clockMillis;
+        private double tokens = MAX_TOKENS;
+        private long lastRefillMillis;
+
+        public SoundBudget(LongSupplier clockMillis) {
+            this.clockMillis = clockMillis;
+            this.lastRefillMillis = clockMillis.getAsLong();
+        }
+
+        public synchronized boolean consume(int cost, SoundPriority priority) {
+            if (priority == SoundPriority.CRITICAL) {
+                return true;
+            }
+            long now = clockMillis.getAsLong();
+            double deltaSec = Math.max(0L, now - lastRefillMillis) / 1000.0d;
+            tokens = Math.min(MAX_TOKENS, tokens + (deltaSec * REFILL_PER_SECOND));
+            lastRefillMillis = now;
+            if (tokens >= cost) {
+                tokens -= cost;
+                return true;
+            }
+            return false;
+        }
+    }
+
+    private final PlatformBridge bridge;
+    private final PlayerSpatialIndex spatialIndex;
+    private final EidosExecutor executor;
+    private final ConnectionTrafficShaper trafficShaper;
+    private final Logger logger;
+    private final ExecutionMode executionMode;
+    private final int maxSoundsPerTick;
+    private final LongSupplier clockMillis;
+
+    private final ConcurrentHashMap<SoundKey, PendingSound> pendingSounds = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<UUID, SoundBudget> budgets = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<UUID, Map<Object, Long>> lastPlayed = new ConcurrentHashMap<>();
+    private final AtomicSlot<TaskHandle<?>> flushTask = AtomicSlot.empty();
+
+    private final LongAdder dispatchedPackets = new LongAdder();
+    private final LongAdder droppedByCap = new LongAdder();
+    private final LongAdder droppedByCooldown = new LongAdder();
+    private final LongAdder droppedByBudget = new LongAdder();
+    private volatile boolean running = true;
+
+    public PacketSoundDispatcher(PlatformBridge bridge,
+                                 PlayerSpatialIndex spatialIndex,
+                                 EidosExecutor executor,
+                                 Logger logger,
+                                 ExecutionMode executionMode,
+                                 int maxSoundsPerTick) {
+        this(bridge, spatialIndex, executor,
+                new ConnectionTrafficShaper(bridge, TrafficShaperConfig.defaults()),
+                logger, executionMode, maxSoundsPerTick, System::currentTimeMillis, true);
+    }
+
+    public PacketSoundDispatcher(PlatformBridge bridge,
+                                 PlayerSpatialIndex spatialIndex,
+                                 EidosExecutor executor,
+                                 ConnectionTrafficShaper trafficShaper,
+                                 Logger logger,
+                                 ExecutionMode executionMode,
+                                 int maxSoundsPerTick) {
+        this(bridge, spatialIndex, executor, trafficShaper, logger, executionMode, maxSoundsPerTick,
+                System::currentTimeMillis, true);
+    }
+
+    public PacketSoundDispatcher(PlatformBridge bridge,
+                                 PlayerSpatialIndex spatialIndex,
+                                 EidosExecutor executor,
+                                 Logger logger,
+                                 ExecutionMode executionMode,
+                                 int maxSoundsPerTick,
+                                 LongSupplier clockMillis,
+                                 boolean startScheduler) {
+        this(bridge, spatialIndex, executor,
+                new ConnectionTrafficShaper(bridge, TrafficShaperConfig.defaults(), clockMillis),
+                logger, executionMode, maxSoundsPerTick, clockMillis, startScheduler);
+    }
+
+    public PacketSoundDispatcher(PlatformBridge bridge,
+                                 PlayerSpatialIndex spatialIndex,
+                                 EidosExecutor executor,
+                                 ConnectionTrafficShaper trafficShaper,
+                                 Logger logger,
+                                 ExecutionMode executionMode,
+                                 int maxSoundsPerTick,
+                                 LongSupplier clockMillis,
+                                 boolean startScheduler) {
+        this.bridge = Objects.requireNonNull(bridge, "bridge cannot be null");
+        this.spatialIndex = Objects.requireNonNull(spatialIndex, "spatialIndex cannot be null");
+        this.executor = Objects.requireNonNull(executor, "executor cannot be null");
+        this.trafficShaper = Objects.requireNonNull(trafficShaper, "trafficShaper cannot be null");
+        this.logger = Objects.requireNonNull(logger, "logger cannot be null");
+        this.executionMode = Objects.requireNonNull(executionMode, "executionMode cannot be null");
+        this.maxSoundsPerTick = Math.max(1, maxSoundsPerTick);
+        this.clockMillis = Objects.requireNonNull(clockMillis, "clockMillis cannot be null");
+        if (startScheduler) {
+            flushTask.provide(() -> executor.scheduleAtFixedRate(
+                    executionMode,
+                    Duration.ofMillis(FLUSH_PERIOD_MILLIS),
+                    Duration.ofMillis(FLUSH_PERIOD_MILLIS),
+                    this::flushNow
+            ));
+        }
+    }
+
+    @Override
+    public CompletableFuture<Integer> dispatch(EffectTarget target, SoundRequest request) {
+        Objects.requireNonNull(target, "target cannot be null");
+        Objects.requireNonNull(request, "request cannot be null");
+        return switch (target) {
+            case EffectTarget.Area area -> {
+                dispense(area.worldId(), area.x(), area.y(), area.z(), request, area.radius());
+                yield CompletableFuture.completedFuture(0);
+            }
+            case EffectTarget.Players players -> dispenseTo(
+                    players.playerIds(),
+                    players.worldId() != null ? players.worldId() : resolveFirstWorld(players.playerIds()),
+                    0.0d, 0.0d, 0.0d,
+                    request
+            );
+        };
+    }
+
+    @Override
+    public void dispense(UUID worldId, double x, double y, double z, SoundRequest request, double range) {
+        if (!running || worldId == null || request == null || range <= 0.0d) {
+            return;
+        }
+        SoundKey key = new SoundKey(
+                worldId,
+                request.identityKey(),
+                request.category(),
+                quantiseCoord(x),
+                quantiseCoord(y),
+                quantiseCoord(z),
+                quantiseParam(request.volume()),
+                quantiseParam(request.pitch())
+        );
+        PendingSound incoming = new PendingSound(worldId, request, x, y, z, range);
+        pendingSounds.merge(key, incoming, PacketSoundDispatcher::mergePending);
+    }
+
+    @Override
+    public CompletableFuture<Integer> dispenseTo(Collection<UUID> recipients, UUID worldId,
+                                                 double x, double y, double z, SoundRequest request) {
+        if (!running || recipients == null || recipients.isEmpty() || worldId == null || request == null) {
+            return CompletableFuture.completedFuture(0);
+        }
+        List<UUID> targetsCopy = List.copyOf(recipients);
+        return executor.supply(executionMode, () -> {
+            PlayerSpatialIndex.WorldSpatialSnapshot snapshot = spatialIndex.snapshot();
+            if (snapshot.size() == 0) {
+                return 0;
+            }
+            Object packet = buildPacket(request, x, y, z);
+            if (packet == null) {
+                return 0;
+            }
+            int sent = 0;
+            for (UUID uid : targetsCopy) {
+                if (uid == null) {
+                    continue;
+                }
+                PlayerSnapshot pt = snapshot.point(uid);
+                if (pt != null && worldId.equals(pt.worldId())
+                        && pt.connectionHandle() != null
+                        && bridge.isHandleConnected(pt.connectionHandle())) {
+                    bridge.sendPacketToHandle(pt.connectionHandle(), packet);
+                    dispatchedPackets.increment();
+                    sent++;
+                }
+            }
+            return sent;
+        });
+    }
+
+    @Override
+    public void flushNow() {
+        if (!running || pendingSounds.isEmpty()) {
+            return;
+        }
+        List<PendingSound> batch = drain(pendingSounds);
+        if (batch.isEmpty()) {
+            return;
+        }
+        if (batch.size() > maxSoundsPerTick) {
+            int dropped = batch.size() - maxSoundsPerTick;
+            droppedByCap.add(dropped);
+            logger.warning("[Eidos] Sound cap exceeded (" + batch.size() + " > " + maxSoundsPerTick
+                    + "). Dropping " + dropped + " lowest-priority sounds.");
+            batch.sort(Comparator.comparingInt(s -> s.request().priority().ordinal()));
+            batch = new ArrayList<>(batch.subList(0, maxSoundsPerTick));
+        }
+
+        PlayerSpatialIndex.WorldSpatialSnapshot snapshot = spatialIndex.snapshot();
+        Map<UUID, PlayerSnapshot> players = snapshot.byPlayer();
+        budgets.keySet().retainAll(players.keySet());
+        lastPlayed.keySet().retainAll(players.keySet());
+        if (players.isEmpty()) {
+            return;
+        }
+
+        long now = clockMillis.getAsLong();
+        Map<UUID, List<Object>> perViewerPackets = new LinkedHashMap<>();
+        Map<UUID, PacketPriority> perViewerPriority = new HashMap<>();
+
+        for (PendingSound pending : batch) {
+            List<UUID> viewerIds = snapshot.nearby(
+                    pending.worldId(), pending.x(), pending.y(), pending.z(), pending.range()
+            );
+            if (viewerIds.isEmpty()) {
+                continue;
+            }
+            Object packet = buildPacket(pending.request(), pending.x(), pending.y(), pending.z());
+            if (packet == null) {
+                continue;
+            }
+            double rangeSq = pending.range() * pending.range();
+            Object soundId = pending.request().identityKey();
+            for (UUID pid : viewerIds) {
+                PlayerSnapshot pt = players.get(pid);
+                if (pt == null || pt.connectionHandle() == null || !bridge.isHandleConnected(pt.connectionHandle())) {
+                    continue;
+                }
+                double dx = pt.x() - pending.x();
+                double dy = pt.y() - pending.y();
+                double dz = pt.z() - pending.z();
+                double distSq = dx * dx + dy * dy + dz * dz;
+                SoundPriority effectivePriority = computeEffectivePriority(
+                        pending.request().priority(), distSq, rangeSq
+                );
+
+                // Shed ambient sounds immediately for backpressured connections
+                if (effectivePriority == SoundPriority.AMBIENT && !bridge.isHandleWritable(pt.connectionHandle())) {
+                    droppedByBudget.increment();
+                    continue;
+                }
+
+                Map<Object, Long> playerLast = lastPlayed.computeIfAbsent(pid, ignored -> new ConcurrentHashMap<>());
+                if (!checkCooldown(playerLast, soundId, now, effectivePriority)) {
+                    droppedByCooldown.increment();
+                    continue;
+                }
+                SoundBudget budget = budgets.computeIfAbsent(pid, ignored -> new SoundBudget(clockMillis));
+                if (budget.consume(1, effectivePriority)) {
+                    playerLast.put(soundId, now);
+                    perViewerPackets.computeIfAbsent(pid, ignored -> new ArrayList<>(4)).add(packet);
+                    if (effectivePriority == SoundPriority.CRITICAL) {
+                        perViewerPriority.put(pid, PacketPriority.CRITICAL);
+                    } else {
+                        perViewerPriority.putIfAbsent(pid, PacketPriority.NORMAL);
+                    }
+                    dispatchedPackets.increment();
+                } else {
+                    droppedByBudget.increment();
+                }
+            }
+        }
+
+        if (perViewerPackets.isEmpty()) {
+            return;
+        }
+        int maxBundle = trafficShaper.config().maxBundlePackets();
+        Map<List<Object>, List<Object>> coalescedCache = new HashMap<>();
+        for (Map.Entry<UUID, List<Object>> entry : perViewerPackets.entrySet()) {
+            UUID pid = entry.getKey();
+            PlayerSnapshot pt = players.get(pid);
+            if (pt == null || pt.connectionHandle() == null || !bridge.isHandleConnected(pt.connectionHandle())) {
+                continue;
+            }
+            List<Object> sends = coalescedCache.computeIfAbsent(
+                    entry.getValue(), list -> bridge.coalesceBounded(list, maxBundle)
+            );
+            PacketPriority priority = perViewerPriority.getOrDefault(pid, PacketPriority.NORMAL);
+            trafficShaper.deliverPreCoalesced(pid, pt.connectionHandle(), sends, priority);
+        }
+    }
+
+    @Override
+    public void forgetPlayer(UUID playerId) {
+        if (playerId != null) {
+            budgets.remove(playerId);
+            lastPlayed.remove(playerId);
+        }
+    }
+
+    @Override
+    public void shutdown() {
+        running = false;
+        flushTask.cleanupAndClear(TaskHandle::cancel);
+        pendingSounds.clear();
+        budgets.clear();
+        lastPlayed.clear();
+    }
+
+    @Override
+    public int pendingCount() {
+        return pendingSounds.size();
+    }
+
+    @Override
+    public long dispatchedPackets() {
+        return dispatchedPackets.sum();
+    }
+
+    @Override
+    public long droppedByCap() {
+        return droppedByCap.sum();
+    }
+
+    @Override
+    public long droppedByCooldown() {
+        return droppedByCooldown.sum();
+    }
+
+    @Override
+    public long droppedByBudget() {
+        return droppedByBudget.sum();
+    }
+
+    private Object buildPacket(SoundRequest request, double x, double y, double z) {
+        long seed = ThreadLocalRandom.current().nextLong();
+        if (request.sound() != null) {
+            return bridge.createSoundPacket(
+                    request.sound(), request.category(), x, y, z, request.volume(), request.pitch(), seed
+            );
+        }
+        return bridge.createSoundPacketByKey(
+                request.soundKey(), request.category(), x, y, z, request.volume(), request.pitch(), seed
+        );
+    }
+
+    private UUID resolveFirstWorld(Collection<UUID> playerIds) {
+        for (UUID uid : playerIds) {
+            PlayerSnapshot pt = spatialIndex.point(uid);
+            if (pt != null) {
+                return pt.worldId();
+            }
+        }
+        return null;
+    }
+
+    static int quantiseCoord(double coord) {
+        return (int) Math.floor(coord * 2.0d);
+    }
+
+    static int quantiseParam(float param) {
+        return (int) Math.floor(param * 10.0f);
+    }
+
+    static PendingSound mergePending(PendingSound existing, PendingSound incoming) {
+        if (existing == null) {
+            return incoming;
+        }
+        if (incoming == null) {
+            return existing;
+        }
+        boolean existingHigher = existing.request().priority().ordinal() <= incoming.request().priority().ordinal();
+        SoundPriority winningPriority = existingHigher ? existing.request().priority() : incoming.request().priority();
+        double winningRange = Math.max(existing.range(), incoming.range());
+        PendingSound base = existingHigher ? existing : incoming;
+        SoundRequest req = new SoundRequest(
+                base.request().sound(),
+                base.request().soundKey(),
+                base.request().category(),
+                base.request().volume(),
+                base.request().pitch(),
+                winningPriority
+        );
+        return new PendingSound(base.worldId(), req, base.x(), base.y(), base.z(), winningRange);
+    }
+
+    static SoundPriority computeEffectivePriority(SoundPriority original, double distSq, double rangeSq) {
+        if (original == SoundPriority.IMPORTANT && distSq > rangeSq * SOFT_CULL_RATIO) {
+            return SoundPriority.AMBIENT;
+        }
+        return original;
+    }
+
+    static boolean checkCooldown(Map<Object, Long> playerLast, Object soundId, long nowMillis, SoundPriority priority) {
+        if (priority == SoundPriority.CRITICAL) {
+            return true;
+        }
+        Long last = playerLast.get(soundId);
+        return last == null || (nowMillis - last) >= SOUND_COOLDOWN_MILLIS;
+    }
+
+    private static <K, V> List<V> drain(ConcurrentHashMap<K, V> map) {
+        if (map.isEmpty()) {
+            return List.of();
+        }
+        List<V> drained = new ArrayList<>();
+        for (K key : map.keySet()) {
+            V value = map.remove(key);
+            if (value != null) {
+                drained.add(value);
+            }
+        }
+        return drained;
+    }
+}

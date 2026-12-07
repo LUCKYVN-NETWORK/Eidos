@@ -1,0 +1,92 @@
+package me.stella.eidos.nms.common.codec;
+
+import me.stella.eidos.runtime.entity.VirtualEntityType;
+import net.minecraft.core.Rotations;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.block.state.BlockState;
+import org.bukkit.Bukkit;
+import org.bukkit.Material;
+import org.bukkit.SoundCategory;
+import org.bukkit.craftbukkit.block.data.CraftBlockData;
+import org.bukkit.craftbukkit.util.CraftMagicNumbers;
+import org.bukkit.inventory.EquipmentSlot;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Bounded Bukkit-to-NMS type conversion utilities.
+ */
+public final class NmsTypeConverter {
+
+    private static final int MAX_CACHE_ENTRIES = 1024;
+    private static final ConcurrentHashMap<Material, BlockState> BLOCK_STATE_CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, BlockState> BLOCK_DATA_CACHE = new ConcurrentHashMap<>();
+
+    private NmsTypeConverter() {
+    }
+
+    public static Rotations toRotations(float[] pose) {
+        return Rotations.createWithoutValidityChecks(pose[0], pose[1], pose[2]);
+    }
+
+    public static EntityType<?> mapEntityType(VirtualEntityType type) {
+        return switch (type) {
+            case ARMOR_STAND -> EntityType.ARMOR_STAND;
+            case BLOCK_DISPLAY -> EntityType.BLOCK_DISPLAY;
+            case ITEM_DISPLAY -> EntityType.ITEM_DISPLAY;
+            case TEXT_DISPLAY -> EntityType.TEXT_DISPLAY;
+            case ITEM -> EntityType.ITEM;
+        };
+    }
+
+    public static net.minecraft.world.entity.EquipmentSlot toNmsSlot(EquipmentSlot slot) {
+        return switch (slot) {
+            case HAND -> net.minecraft.world.entity.EquipmentSlot.MAINHAND;
+            case OFF_HAND -> net.minecraft.world.entity.EquipmentSlot.OFFHAND;
+            case FEET -> net.minecraft.world.entity.EquipmentSlot.FEET;
+            case LEGS -> net.minecraft.world.entity.EquipmentSlot.LEGS;
+            case CHEST -> net.minecraft.world.entity.EquipmentSlot.CHEST;
+            case HEAD -> net.minecraft.world.entity.EquipmentSlot.HEAD;
+            case BODY -> net.minecraft.world.entity.EquipmentSlot.BODY;
+        };
+    }
+
+    public static SoundSource mapSoundSource(@Nullable SoundCategory category) {
+        if (category == null) {
+            return SoundSource.MASTER;
+        }
+        return switch (category) {
+            case MASTER -> SoundSource.MASTER;
+            case MUSIC -> SoundSource.MUSIC;
+            case RECORDS -> SoundSource.RECORDS;
+            case WEATHER -> SoundSource.WEATHER;
+            case BLOCKS -> SoundSource.BLOCKS;
+            case HOSTILE -> SoundSource.HOSTILE;
+            case NEUTRAL -> SoundSource.NEUTRAL;
+            case PLAYERS -> SoundSource.PLAYERS;
+            case AMBIENT -> SoundSource.AMBIENT;
+            case VOICE -> SoundSource.VOICE;
+            default -> SoundSource.MASTER;
+        };
+    }
+
+    @Nullable
+    public static BlockState resolveBlockState(@Nullable Material material, @Nullable String blockData) {
+        if (blockData != null && !blockData.isBlank()) {
+            if (BLOCK_DATA_CACHE.size() >= MAX_CACHE_ENTRIES) {
+                BLOCK_DATA_CACHE.clear();
+            }
+            return BLOCK_DATA_CACHE.computeIfAbsent(blockData,
+                    raw -> ((CraftBlockData) Bukkit.createBlockData(raw)).getState());
+        }
+        if (material == null) {
+            return null;
+        }
+        if (BLOCK_STATE_CACHE.size() >= MAX_CACHE_ENTRIES) {
+            BLOCK_STATE_CACHE.clear();
+        }
+        return BLOCK_STATE_CACHE.computeIfAbsent(material, m -> CraftMagicNumbers.getBlock(m).defaultBlockState());
+    }
+}

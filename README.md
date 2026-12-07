@@ -65,9 +65,10 @@
 | `cook-nms/` | `eidos-cook-nms` | Optional Paperclip/Leaper Mojang-mapped server JAR extractor (`Cook.java`) |
 | `core/` | `eidos-core` | Version-independent engine, execution, spatial index, virtual entities, SFX, data contracts, and `EidosService` |
 | `nms/common/` | `eidos-nms-common` | `AbstractPaper21Bridge` shared 1.21.x Mojang-mapped `PlatformBridge` implementation |
-| `nms/v1_21_4/` | `eidos-nms-1.21.4` | `PaperBridge2104` (`Vector3f`/`Quaternionf`, `ResourceLocation`) |
-| `nms/v1_21_8/` | `eidos-nms-1.21.8` | `PaperBridge2108` (`Vector3f`/`Quaternionf`, `ResourceLocation`) |
-| `nms/v1_21_11/` | `eidos-nms-1.21.11` | `PaperBridge2111` (`Vector3fc`/`Quaternionfc`, `Identifier`) |
+| `nms/v1_21_4/` | `eidos-nms-1.21.4` | `PaperBridge2104` (`Vector3f`/`Quaternionf`, `ResourceLocation`, `parseOptional`) |
+| `nms/v1_21_8/` | `eidos-nms-1.21.8` | `PaperBridge2108` (`Vector3f`/`Quaternionf`, `ResourceLocation`, `MAP_CODEC`) |
+| `nms/v1_21_11/` | `eidos-nms-1.21.11` | `PaperBridge2111` (`Vector3fc`/`Quaternionfc`, `Identifier`, `MAP_CODEC`) |
+| `nms/v1_21_11_folia/` | `eidos-nms-1.21.11-folia` | `PaperBridge2111Folia` (`isFolia() = true`, CanvasMC `1.21.11`) |
 | `global/` | `Eidos` | Shades `core` + `nms/*` into `global/target/Eidos.jar` (`me.stella.Eidos`) |
 
 <details>
@@ -77,43 +78,28 @@
 ```text
 me.stella.eidos
 ├── api
-│   ├── EidosConfig                         # Immutable runtime configuration & YAML loader
-│   ├── EidosRuntime                        # Instance-owned runtime (standalone or embedded)
-│   └── EidosService                        # Public service contract registered in ServicesManager
+│   └── EidosConfig / EidosRuntime / EidosService
 ├── execution
-│   ├── ExecutionMode                       # SYNC | ASYNC | VIRTUAL
-│   ├── ExecutionContext                    # Caller owner & ContextClassLoader propagation
-│   ├── EidosExecutor                       # Unified execution, scheduling & transition contract
-│   ├── ResilientExecutionEngine            # 3-lane engine (timer / async pool / virtual threads)
-│   ├── SyncDispatcher / BukkitSyncDispatcher # Main-thread dispatch abstraction & Bukkit impl
-│   ├── TaskHandle / TaskMetrics            # Cancellation, status futures & live metrics
-│   ├── AtomicSlot                          # Lock-free CAS reference holder
-│   └── SerialPipeline                      # Lock-free MPSC per-viewer FIFO actor
+│   ├── contract                            # ExecutionMode, ExecutionContext, EidosExecutor, TaskHandle, SyncDispatcher
+│   ├── engine                              # ResilientExecutionEngine, BukkitSyncDispatcher
+│   └── primitive                           # AtomicSlot, SerialPipeline
 ├── platform
-│   ├── PlatformBridge                      # Version-isolated opaque packet & connection contract
-│   ├── PlatformVersion / PlatformBridgeLoader # Version parser & exact/compatible fallback loader
-│   ├── PlayerSnapshot / PlayerSpatialIndex # 500ms chunk-bucketed immutable player snapshot
-│   ├── PacketFrame / PacketFrameCoordinator # Tick-scoped ClientboundBundlePacket coalescing
-│   ├── ClientProtocolGate                  # Optional ProtocolLib >= 762 Display entity check
-│   └── BukkitLifecycleBridge               # Join/quit/world-change/respawn cleanup listener
+│   ├── bridge                              # PlatformBridge, HudPacketBridge, WorldPacketBridge, ItemNbtBridge, Loader
+│   ├── network                             # PacketPriority, TrafficShaperConfig, ConnectionTrafficShaper, PacketFrame*
+│   ├── spatial                             # PlayerSnapshot, PlayerSpatialIndex
+│   └── lifecycle                           # BukkitLifecycleBridge
 ├── runtime
-│   ├── VirtualEntity / AbstractVirtualEntity # UUID-tracked virtual entity base & dirty coalescing
-│   ├── VirtualArmorStandEntity             # Packet-backed ArmorStand (poses, equipment, passengers)
-│   ├── VirtualDisplayEntity                # Packet-backed Block / Item / Text Display
-│   ├── VirtualItemEntity                   # Packet-backed dropped item entity
-│   ├── VirtualEntityManager                # Lifecycle, distance-sorted view budget & despawnAll
-│   ├── VirtualEntityIdAllocator            # Shared collision-free Entity.ENTITY_COUNTER allocator
-│   ├── RelativeMoveTracker                 # 1/4096 Pos/PosRot/Rot deltas with 200-move sync
-│   └── EntityPosition / Transform / DisplayAppearance / TextAppearance / ArmorStandState
+│   ├── entity                              # VirtualEntity, AbstractVirtualEntity, Virtual{ArmorStand,Display,Item}Entity
+│   ├── model                               # EntityPosition, Transform, DisplayAppearance, TextAppearance, ArmorStandState
+│   └── tracking                            # VirtualEntityManager, VirtualEntityIdAllocator, RelativeMoveTracker
 ├── effects
-│   ├── EffectDispatcher / EffectTarget     # Extensible Area & Players effect dispatch contracts
-│   ├── SoundDispatcher / PacketSoundDispatcher # Quantized, capped, token-bucketed sound pipeline
-│   ├── SoundRequest / SoundPriority        # Enum & namespaced-key sound requests
-│   └── ParticleDispatcher / PacketParticleDispatcher / ParticleRequest / PositionedParticle
+│   ├── contract                            # EffectDispatcher, EffectTarget
+│   ├── sound                               # SoundDispatcher, PacketSoundDispatcher, SoundRequest, SoundPriority
+│   ├── particle                            # ParticleDispatcher, PacketParticleDispatcher, ParticleRequest
+│   └── hud                                 # BossBarPatch
 └── data
-    ├── ComponentKey / ThreadPolicy         # Typed component IDs with MAIN_ONLY / CONCURRENT policy
-    ├── DataComponent / ComponentProvider   # Component & async load/save SPI contracts
-    └── ComponentRegistry                   # Thread-safe component & provider registry
+    ├── contract                            # ComponentKey, DataComponent, ComponentProvider, ThreadPolicy
+    └── registry                            # ComponentRegistry
 ```
 
 </details>
@@ -135,7 +121,7 @@ Optional properties:
 - `-Dcook.skip=true` skips `cook-nms`; `-Dcook.force=true` forces re-extraction.
 - `-Deidos.nms.1_21_4=...`, `-Deidos.nms.1_21_8=...`, `-Deidos.nms.1_21_11=...` override individual NMS server JAR paths.
 
-The build produces **`global/target/Eidos.jar`** and runs **34 offline JUnit 5 tests** across 9 suites in `core/` covering execution lanes, `SerialPipeline` ordering, chunk-bucketed spatial queries, version fallback resolution, `PacketFrameCoordinator` coalescing, virtual entity culling/cleanup, sound throttling, multi-plugin runtime integration, connection-quality backpressure/pacing, and baseline performance/stress benchmarks.
+The build produces **`global/target/Eidos.jar`** and runs **35 offline JUnit 5 tests** across 10 suites in `core/` covering execution lanes, `SerialPipeline` ordering, chunk-bucketed spatial queries, version & Folia fallback resolution, `PacketFrameCoordinator` coalescing, virtual entity culling/cleanup, sound throttling, multi-plugin runtime integration, connection-quality backpressure/pacing, package-structure rules, and baseline performance/stress benchmarks.
 
 ---
 

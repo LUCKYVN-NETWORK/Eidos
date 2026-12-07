@@ -1,7 +1,10 @@
 package me.stella.eidos.nms.v1_21_4;
 
-import me.stella.eidos.nms.common.AbstractPaper21Bridge;
+import me.stella.eidos.nms.common.access.EntityMetadataAccessors;
+import me.stella.eidos.nms.common.bridge.AbstractPaper21Bridge;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -9,6 +12,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Display;
+import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
@@ -19,13 +23,13 @@ import org.joml.Vector3f;
 public final class PaperBridge2104 extends AbstractPaper21Bridge {
 
     private static final EntityDataAccessor<Vector3f> DATA_TRANSLATION_ID =
-            privateDataAccessor(Display.class, "DATA_TRANSLATION_ID");
+            EntityMetadataAccessors.privateDataAccessor(Display.class, "DATA_TRANSLATION_ID");
     private static final EntityDataAccessor<Vector3f> DATA_SCALE_ID =
-            privateDataAccessor(Display.class, "DATA_SCALE_ID");
+            EntityMetadataAccessors.privateDataAccessor(Display.class, "DATA_SCALE_ID");
     private static final EntityDataAccessor<Quaternionf> DATA_LEFT_ROTATION_ID =
-            privateDataAccessor(Display.class, "DATA_LEFT_ROTATION_ID");
+            EntityMetadataAccessors.privateDataAccessor(Display.class, "DATA_LEFT_ROTATION_ID");
     private static final EntityDataAccessor<Quaternionf> DATA_RIGHT_ROTATION_ID =
-            privateDataAccessor(Display.class, "DATA_RIGHT_ROTATION_ID");
+            EntityMetadataAccessors.privateDataAccessor(Display.class, "DATA_RIGHT_ROTATION_ID");
 
     @Override
     public int protocolKey() {
@@ -68,5 +72,16 @@ public final class PaperBridge2104 extends AbstractPaper21Bridge {
         }
         Holder<SoundEvent> holder = Holder.direct(SoundEvent.createVariableRangeEvent(location));
         return new ClientboundSoundPacket(holder, source, x, y, z, volume, pitch, seed);
+    }
+
+    @Override
+    protected ItemStack parseNmsItemFromCompound(HolderLookup.Provider provider, CompoundTag tag) {
+        return ItemStack.parseOptional(provider, tag);
+    }
+
+    @Override
+    @Nullable
+    protected CompoundTag saveNmsItemToCompound(HolderLookup.Provider provider, ItemStack nmsItem) {
+        return nmsItem.saveOptional(provider) instanceof CompoundTag tag ? tag : null;
     }
 }

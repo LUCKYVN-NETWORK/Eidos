@@ -1,10 +1,10 @@
 package me.stella.eidos.api;
 
-import me.stella.eidos.effects.PacketSoundDispatcher;
-import me.stella.eidos.execution.ExecutionMode;
-import me.stella.eidos.execution.ResilientExecutionEngine;
-import me.stella.eidos.platform.PlayerSpatialIndex;
-import me.stella.eidos.platform.TrafficShaperConfig;
+import me.stella.eidos.effects.sound.PacketSoundDispatcher;
+import me.stella.eidos.execution.contract.ExecutionMode;
+import me.stella.eidos.execution.engine.ResilientExecutionEngine;
+import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
+import me.stella.eidos.platform.network.TrafficShaperConfig;
 import org.bukkit.configuration.file.FileConfiguration;
 
 import java.util.Locale;

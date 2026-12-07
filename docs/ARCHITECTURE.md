@@ -34,26 +34,17 @@ Eidos/
 ├── core/                      # Zero-NMS, offline-testable engine & public APIs
 │   └── me.stella.eidos/
 │       ├── api/               # EidosService, EidosRuntime, EidosConfig
-│       ├── execution/         # ExecutionMode, EidosExecutor, ResilientExecutionEngine,
-│       │                      # SyncDispatcher, BukkitSyncDispatcher, ExecutionContext,
-│       │                      # TaskHandle, TaskMetrics, AtomicSlot, SerialPipeline
-│       ├── platform/          # PlatformBridge, PlatformVersion, PlatformBridgeLoader,
-│       │                      # PlayerSpatialIndex, PacketFrame, PacketFrameCoordinator,
-│       │                      # ClientProtocolGate, BukkitLifecycleBridge
-│       ├── runtime/           # VirtualEntity, AbstractVirtualEntity, VirtualEntityManager,
-│       │                      # VirtualArmorStandEntity, VirtualDisplayEntity, VirtualItemEntity,
-│       │                      # EntityPosition, Transform, DisplayAppearance, TextAppearance,
-│       │                      # ArmorStandState, RelativeMoveTracker, VirtualEntityIdAllocator
-│       ├── effects/           # EffectDispatcher, EffectTarget, SoundDispatcher,
-│       │                      # PacketSoundDispatcher, SoundRequest, SoundPriority,
-│       │                      # ParticleDispatcher, PacketParticleDispatcher, ParticleRequest
-│       └── data/              # ComponentKey, DataComponent, ComponentProvider,
-│                              # ComponentRegistry, ThreadPolicy
+│       ├── execution/{contract,engine,primitive}
+│       ├── platform/{bridge,network,spatial,lifecycle}
+│       ├── runtime/{entity,model,tracking}
+│       ├── effects/{contract,sound,particle,hud}
+│       └── data/{contract,registry}
 ├── nms/
-│   ├── common/                # AbstractPaper21Bridge (shared Mojang-mapped 1.21.x logic)
-│   ├── v1_21_4/               # PaperBridge2104 (Vector3f/Quaternionf + ResourceLocation)
-│   ├── v1_21_8/               # PaperBridge2108 (Vector3f/Quaternionf + ResourceLocation)
-│   └── v1_21_11/              # PaperBridge2111 (Vector3fc/Quaternionfc + Identifier)
+│   ├── common/                # me.stella.eidos.nms.common.{access,codec,packet,bridge}
+│   ├── v1_21_4/               # PaperBridge2104
+│   ├── v1_21_8/               # PaperBridge2108
+│   ├── v1_21_11/              # PaperBridge2111
+│   └── v1_21_11_folia/        # PaperBridge2111Folia
 └── global/                    # Shaded plugin jar (me.stella.Eidos + plugin.yml + config.yml)
 ```
 

@@ -36,6 +36,10 @@
             <artifactId>eidos-nms-1.21.11</artifactId>
         </dependency>
         <dependency>
+            <groupId>me.stella</groupId>
+            <artifactId>eidos-nms-1.21.11-folia</artifactId>
+        </dependency>
+        <dependency>
             <groupId>io.papermc.paper</groupId>
             <artifactId>paper-api</artifactId>
             <scope>provided</scope>

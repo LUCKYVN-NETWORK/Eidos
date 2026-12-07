@@ -19,6 +19,7 @@
         <module>v1_21_4</module>
         <module>v1_21_8</module>
         <module>v1_21_11</module>
+        <module>v1_21_11_folia</module>
     </modules>
 
     <dependencies>

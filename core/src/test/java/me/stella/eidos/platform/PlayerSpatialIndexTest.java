@@ -1,6 +1,8 @@
 package me.stella.eidos.platform;
 
-import me.stella.eidos.execution.ResilientExecutionEngine;
+import me.stella.eidos.execution.engine.ResilientExecutionEngine;
+import me.stella.eidos.platform.spatial.PlayerSnapshot;
+import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
 import me.stella.eidos.testsupport.FakePlatformBridge;
 import me.stella.eidos.testsupport.FakeSyncDispatcher;
 import org.junit.jupiter.api.AfterEach;

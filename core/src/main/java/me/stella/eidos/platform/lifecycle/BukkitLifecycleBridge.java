@@ -1,0 +1,90 @@
+package me.stella.eidos.platform.lifecycle;
+
+import me.stella.eidos.effects.sound.SoundDispatcher;
+import me.stella.eidos.platform.bridge.ClientProtocolGate;
+import me.stella.eidos.platform.network.ConnectionTrafficShaper;
+import me.stella.eidos.platform.network.PacketFrameCoordinator;
+import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
+import me.stella.eidos.runtime.tracking.VirtualEntityManager;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerChangedWorldEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * Central Bukkit lifecycle listener maintaining {@link PlayerSpatialIndex}, {@link ClientProtocolGate},
+ * {@link PacketFrameCoordinator}, {@link VirtualEntityManager}, and {@link SoundDispatcher} cleanliness.
+ */
+public final class BukkitLifecycleBridge implements Listener {
+
+    private final PlayerSpatialIndex spatialIndex;
+    private final ClientProtocolGate protocolGate;
+    private final PacketFrameCoordinator frameCoordinator;
+    private final @Nullable ConnectionTrafficShaper trafficShaper;
+    private final VirtualEntityManager entityManager;
+    private final SoundDispatcher soundDispatcher;
+
+    public BukkitLifecycleBridge(PlayerSpatialIndex spatialIndex,
+                                 ClientProtocolGate protocolGate,
+                                 PacketFrameCoordinator frameCoordinator,
+                                 VirtualEntityManager entityManager,
+                                 SoundDispatcher soundDispatcher) {
+        this(spatialIndex, protocolGate, frameCoordinator, null, entityManager, soundDispatcher);
+    }
+
+    public BukkitLifecycleBridge(PlayerSpatialIndex spatialIndex,
+                                 ClientProtocolGate protocolGate,
+                                 PacketFrameCoordinator frameCoordinator,
+                                 @Nullable ConnectionTrafficShaper trafficShaper,
+                                 VirtualEntityManager entityManager,
+                                 SoundDispatcher soundDispatcher) {
+        this.spatialIndex = Objects.requireNonNull(spatialIndex, "spatialIndex cannot be null");
+        this.protocolGate = Objects.requireNonNull(protocolGate, "protocolGate cannot be null");
+        this.frameCoordinator = Objects.requireNonNull(frameCoordinator, "frameCoordinator cannot be null");
+        this.trafficShaper = trafficShaper;
+        this.entityManager = Objects.requireNonNull(entityManager, "entityManager cannot be null");
+        this.soundDispatcher = Objects.requireNonNull(soundDispatcher, "soundDispatcher cannot be null");
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerJoin(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
+        spatialIndex.seedPlayer(player);
+        protocolGate.observe(player);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerQuit(PlayerQuitEvent event) {
+        UUID playerId = event.getPlayer().getUniqueId();
+        entityManager.handlePlayerQuit(playerId);
+        soundDispatcher.forgetPlayer(playerId);
+        frameCoordinator.forgetViewer(playerId);
+        if (trafficShaper != null) {
+            trafficShaper.forgetViewer(playerId);
+        }
+        protocolGate.forget(playerId);
+        spatialIndex.removePlayer(playerId);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onWorldChange(PlayerChangedWorldEvent event) {
+        Player player = event.getPlayer();
+        spatialIndex.seedPlayer(player);
+        entityManager.handlePlayerWorldOrRespawn(player.getUniqueId());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onRespawn(PlayerRespawnEvent event) {
+        Player player = event.getPlayer();
+        spatialIndex.seedPlayer(player);
+        entityManager.handlePlayerWorldOrRespawn(player.getUniqueId());
+    }
+}

@@ -1,16 +1,20 @@
 package me.stella.eidos.testsupport;
 
-import me.stella.eidos.platform.PlatformBridge;
-import me.stella.eidos.runtime.ArmorStandState;
-import me.stella.eidos.runtime.DisplayAppearance;
-import me.stella.eidos.runtime.EntityPosition;
-import me.stella.eidos.runtime.TextAppearance;
-import me.stella.eidos.runtime.Transform;
-import me.stella.eidos.runtime.VirtualEntityType;
+import me.stella.eidos.effects.hud.BossBarPatch;
+import me.stella.eidos.platform.bridge.PlatformBridge;
+import me.stella.eidos.runtime.model.ArmorStandState;
+import me.stella.eidos.runtime.model.DisplayAppearance;
+import me.stella.eidos.runtime.model.EntityPosition;
+import me.stella.eidos.runtime.model.TextAppearance;
+import me.stella.eidos.runtime.model.Transform;
+import me.stella.eidos.runtime.entity.VirtualEntityType;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.title.Title;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.SoundCategory;
+import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
@@ -316,5 +320,60 @@ public final class FakePlatformBridge implements PlatformBridge {
                                        float dx, float dy, float dz,
                                        float speed, int count) {
         return new PacketRecord("PARTICLE", -1, particle.name());
+    }
+
+    @Override
+    public Object createActionBarPacket(Component text) {
+        return new PacketRecord("ACTION_BAR", -1, text);
+    }
+
+    @Override
+    public List<Object> createTitlePackets(Title title) {
+        return title == null ? List.of() : List.of(new PacketRecord("TITLE", -1, title.title()));
+    }
+
+    @Override
+    public Object createClearTitlePacket(boolean resetTimes) {
+        return new PacketRecord("CLEAR_TITLE", -1, resetTimes);
+    }
+
+    @Override
+    public Object createBossBarPacket(BossBarPatch patch) {
+        return patch == null ? null : new PacketRecord("BOSS_BAR", -1, patch.operation());
+    }
+
+    @Override
+    public Object createScreenTintPacket(double centerX, double centerZ, int intensity) {
+        return new PacketRecord("SCREEN_TINT", -1, intensity);
+    }
+
+    @Override
+    public Object createBorderRevertPacket(World world) {
+        return new PacketRecord("BORDER_REVERT", -1, world == null ? "null" : world.getName());
+    }
+
+    @Override
+    public Object createFakeBlockPacket(int x, int y, int z, Material material, @Nullable String blockData) {
+        return new PacketRecord("FAKE_BLOCK", -1, material.name());
+    }
+
+    @Override
+    public Object createHeadRotationPacket(int entityId, float yaw) {
+        return new PacketRecord("HEAD_ROT", entityId, yaw);
+    }
+
+    @Override
+    public Object createChunkRenderDistancePacket(int viewDistance) {
+        return new PacketRecord("RENDER_DIST", -1, viewDistance);
+    }
+
+    @Override
+    public Object createSimulationDistancePacket(int simulationDistance) {
+        return new PacketRecord("SIM_DIST", -1, simulationDistance);
+    }
+
+    @Override
+    public byte @Nullable [] serializeItemToNamedRootNbt(ItemStack item) {
+        return item == null ? null : new byte[]{1, 2, 3};
     }
 }
