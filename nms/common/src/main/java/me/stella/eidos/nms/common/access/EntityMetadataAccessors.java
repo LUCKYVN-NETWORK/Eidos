@@ -114,6 +114,9 @@ public final class EntityMetadataAccessors {
     public static final @Nullable Field CONNECTION_FIELD = resolveField(ServerCommonPacketListenerImpl.class, "connection");
     public static final @Nullable Field CHANNEL_FIELD = resolveChannelField();
     public static final @Nullable Method CHANNEL_IS_WRITABLE = resolveChannelWritableMethod();
+    public static final @Nullable Method CHANNEL_UNSAFE = resolveChannelUnsafeMethod();
+    public static final @Nullable Method OUTBOUND_BUFFER = resolveOutboundBufferMethod(CHANNEL_UNSAFE);
+    public static final @Nullable Method TOTAL_PENDING_WRITE_BYTES = resolvePendingBytesMethod(OUTBOUND_BUFFER);
 
     static {
         try {
@@ -191,6 +194,40 @@ public final class EntityMetadataAccessors {
         try {
             Class<?> channelClass = Class.forName("io.netty.channel.Channel");
             return channelClass.getMethod("isWritable");
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    @Nullable
+    private static Method resolveChannelUnsafeMethod() {
+        try {
+            Class<?> channelClass = Class.forName("io.netty.channel.Channel");
+            return channelClass.getMethod("unsafe");
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    @Nullable
+    private static Method resolveOutboundBufferMethod(@Nullable Method channelUnsafeMethod) {
+        if (channelUnsafeMethod == null) {
+            return null;
+        }
+        try {
+            return channelUnsafeMethod.getReturnType().getMethod("outboundBuffer");
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    @Nullable
+    private static Method resolvePendingBytesMethod(@Nullable Method outboundBufferMethod) {
+        if (outboundBufferMethod == null) {
+            return null;
+        }
+        try {
+            return outboundBufferMethod.getReturnType().getMethod("totalPendingWriteBytes");
         } catch (Throwable ignored) {
             return null;
         }

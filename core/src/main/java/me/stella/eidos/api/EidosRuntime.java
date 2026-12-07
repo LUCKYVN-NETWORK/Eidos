@@ -14,6 +14,8 @@ import me.stella.eidos.platform.bridge.ClientProtocolGate;
 import me.stella.eidos.platform.network.ConnectionTrafficShaper;
 import me.stella.eidos.platform.network.PacketFrame;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
+import me.stella.eidos.platform.network.SwiftNetworkProfile;
+import me.stella.eidos.platform.network.ViewerBackpressure;
 import me.stella.eidos.platform.bridge.PlatformBridge;
 import me.stella.eidos.platform.bridge.PlatformBridgeLoader;
 import me.stella.eidos.platform.bridge.PlatformVersion;
@@ -46,6 +48,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
     private final PacketParticleDispatcher particleDispatcher;
     private final ComponentRegistry componentRegistry;
     private final BukkitLifecycleBridge lifecycleBridge;
+    private final SwiftNetworkProfile swiftProfile;
     private final ConnectionTrafficShaper trafficShaper;
 
     private volatile boolean started;
@@ -64,7 +67,8 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         this.bridge = Objects.requireNonNull(bridge, "bridge cannot be null");
         this.executor = new ResilientExecutionEngine(logger, syncDispatcher, config.asyncThreads());
         this.protocolGate = new ClientProtocolGate();
-        this.trafficShaper = new ConnectionTrafficShaper(bridge, config.trafficShaper());
+        this.swiftProfile = SwiftNetworkProfile.detect();
+        this.trafficShaper = new ConnectionTrafficShaper(bridge, config.trafficShaper(), swiftProfile);
         this.spatialIndex = new PlayerSpatialIndex(bridge, executor, logger, config.spatialSnapshotPeriodMillis());
         this.frameCoordinator = new PacketFrameCoordinator(bridge, executor, spatialIndex, trafficShaper, logger);
         this.entityManager = new VirtualEntityManager(
@@ -109,7 +113,8 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         }
         logger.info("[Eidos] Runtime started (mc=" + platformVersion.versionString()
                 + ", bridge=" + bridge.targetVersion()
-                + ", folia=" + platformVersion.folia() + ").");
+                + ", folia=" + platformVersion.folia()
+                + ", " + swiftProfile.describe() + ").");
     }
 
     public synchronized void shutdown() {
@@ -189,6 +194,14 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
 
     public ConnectionTrafficShaper trafficShaper() {
         return trafficShaper;
+    }
+
+    public SwiftNetworkProfile swiftProfile() {
+        return swiftProfile;
+    }
+
+    public ViewerBackpressure backpressure() {
+        return trafficShaper.backpressure();
     }
 
     @Override

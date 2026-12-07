@@ -51,6 +51,14 @@ public record Transform(
         return other != null && rrx == other.rrx && rry == other.rry && rrz == other.rrz && rrw == other.rrw;
     }
 
+    public Transform withInterpolationDuration(int ticks) {
+        int clamped = Math.max(0, ticks);
+        if (clamped == this.interpolationDuration) {
+            return this;
+        }
+        return new Transform(tx, ty, tz, sx, sy, sz, lrx, lry, lrz, lrw, rrx, rry, rrz, rrw, clamped);
+    }
+
     public static Builder builder() {
         return new Builder();
     }

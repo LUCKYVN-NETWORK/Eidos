@@ -8,6 +8,7 @@ import me.stella.eidos.execution.contract.TaskHandle;
 import me.stella.eidos.platform.network.ConnectionTrafficShaper;
 import me.stella.eidos.platform.network.PacketPriority;
 import me.stella.eidos.platform.bridge.PlatformBridge;
+import me.stella.eidos.platform.network.ViewerBackpressure;
 import me.stella.eidos.platform.spatial.PlayerSnapshot;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
 import me.stella.eidos.platform.network.TrafficShaperConfig;
@@ -26,6 +27,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.LongSupplier;
 import java.util.logging.Logger;
@@ -40,6 +42,7 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
     public static final int DEFAULT_MAX_SOUNDS_PER_TICK = 500;
     public static final long SOUND_COOLDOWN_MILLIS = 50L;
     public static final double SOFT_CULL_RATIO = 0.64d;
+    public static final long CAP_WARNING_COOLDOWN_MILLIS = 5_000L;
 
     public record SoundKey(
             UUID worldId,
@@ -105,6 +108,8 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
     private final LongAdder droppedByCap = new LongAdder();
     private final LongAdder droppedByCooldown = new LongAdder();
     private final LongAdder droppedByBudget = new LongAdder();
+    private final LongAdder suppressedCapWarnings = new LongAdder();
+    private final AtomicLong lastCapWarningMillis = new AtomicLong(Long.MIN_VALUE);
     private volatile boolean running = true;
 
     public PacketSoundDispatcher(PlatformBridge bridge,
@@ -223,6 +228,11 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
                 return 0;
             }
             int sent = 0;
+            PacketPriority pktPriority = switch (request.priority()) {
+                case CRITICAL -> PacketPriority.CRITICAL;
+                case IMPORTANT -> PacketPriority.NORMAL;
+                case AMBIENT -> PacketPriority.COSMETIC;
+            };
             for (UUID uid : targetsCopy) {
                 if (uid == null) {
                     continue;
@@ -231,7 +241,16 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
                 if (pt != null && worldId.equals(pt.worldId())
                         && pt.connectionHandle() != null
                         && bridge.isHandleConnected(pt.connectionHandle())) {
-                    bridge.sendPacketToHandle(pt.connectionHandle(), packet);
+                    ViewerBackpressure.CongestionLevel level = trafficShaper.backpressure()
+                            .levelForHandle(pt.connectionHandle());
+                    if ((request.priority() == SoundPriority.AMBIENT
+                            && (level != ViewerBackpressure.CongestionLevel.GREEN || !bridge.isHandleWritable(pt.connectionHandle())))
+                            || (request.priority() == SoundPriority.IMPORTANT
+                            && (level == ViewerBackpressure.CongestionLevel.RED || level == ViewerBackpressure.CongestionLevel.CRITICAL))) {
+                        droppedByBudget.increment();
+                        continue;
+                    }
+                    trafficShaper.deliverPreCoalesced(uid, pt.connectionHandle(), List.of(packet), pktPriority);
                     dispatchedPackets.increment();
                     sent++;
                 }
@@ -249,11 +268,23 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
         if (batch.isEmpty()) {
             return;
         }
+        long now = clockMillis.getAsLong();
         if (batch.size() > maxSoundsPerTick) {
             int dropped = batch.size() - maxSoundsPerTick;
             droppedByCap.add(dropped);
-            logger.warning("[Eidos] Sound cap exceeded (" + batch.size() + " > " + maxSoundsPerTick
-                    + "). Dropping " + dropped + " lowest-priority sounds.");
+            long prevWarn = lastCapWarningMillis.get();
+            if (prevWarn == Long.MIN_VALUE || (now - prevWarn) >= CAP_WARNING_COOLDOWN_MILLIS) {
+                if (lastCapWarningMillis.compareAndSet(prevWarn, now)) {
+                    long suppressed = suppressedCapWarnings.sumThenReset();
+                    String extra = suppressed > 0 ? " (" + suppressed + " earlier warnings suppressed)" : "";
+                    logger.warning("[Eidos] Sound cap exceeded (" + batch.size() + " > " + maxSoundsPerTick
+                            + "). Dropping " + dropped + " lowest-priority sounds." + extra);
+                } else {
+                    suppressedCapWarnings.increment();
+                }
+            } else {
+                suppressedCapWarnings.increment();
+            }
             batch.sort(Comparator.comparingInt(s -> s.request().priority().ordinal()));
             batch = new ArrayList<>(batch.subList(0, maxSoundsPerTick));
         }
@@ -266,7 +297,6 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
             return;
         }
 
-        long now = clockMillis.getAsLong();
         Map<UUID, List<Object>> perViewerPackets = new LinkedHashMap<>();
         Map<UUID, PacketPriority> perViewerPriority = new HashMap<>();
 
@@ -296,8 +326,17 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
                         pending.request().priority(), distSq, rangeSq
                 );
 
-                // Shed ambient sounds immediately for backpressured connections
-                if (effectivePriority == SoundPriority.AMBIENT && !bridge.isHandleWritable(pt.connectionHandle())) {
+                // Shed non-critical sounds on congested connections
+                ViewerBackpressure.CongestionLevel level = trafficShaper.backpressure()
+                        .levelForHandle(pt.connectionHandle());
+                if (effectivePriority == SoundPriority.AMBIENT
+                        && (level != ViewerBackpressure.CongestionLevel.GREEN || !bridge.isHandleWritable(pt.connectionHandle()))) {
+                    droppedByBudget.increment();
+                    continue;
+                }
+                if (effectivePriority == SoundPriority.IMPORTANT
+                        && (level == ViewerBackpressure.CongestionLevel.RED
+                        || level == ViewerBackpressure.CongestionLevel.CRITICAL)) {
                     droppedByBudget.increment();
                     continue;
                 }

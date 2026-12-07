@@ -7,8 +7,11 @@ import me.stella.eidos.effects.sound.SoundPriority;
 import me.stella.eidos.effects.sound.SoundRequest;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
+import me.stella.eidos.platform.network.ConnectionTrafficShaper;
 import me.stella.eidos.platform.network.PacketFrame;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
+import me.stella.eidos.platform.network.SwiftNetworkProfile;
+import me.stella.eidos.platform.network.TrafficShaperConfig;
 import me.stella.eidos.platform.spatial.PlayerSnapshot;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
 import me.stella.eidos.testsupport.FakePlatformBridge;
@@ -19,11 +22,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -150,5 +156,80 @@ class EffectsDispatcherTest {
         List<FakePlatformBridge.PacketRecord> records = bridge.flattenedPacketsFor(viewer);
         assertEquals(1, records.size());
         assertEquals("PARTICLE", records.get(0).kind());
+    }
+
+    @Test
+    void rateLimitsCapWarningsAndShedsImportantOnRedWhileKeepingCritical() {
+        Logger customLogger = Logger.getLogger("SoundWarningTest-" + UUID.randomUUID());
+        customLogger.setUseParentHandlers(false);
+        List<String> warnings = new ArrayList<>();
+        customLogger.addHandler(new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                if (record != null && record.getMessage() != null) {
+                    warnings.add(record.getMessage());
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        });
+
+        ConnectionTrafficShaper shaper = new ConnectionTrafficShaper(
+                bridge, TrafficShaperConfig.defaults(), SwiftNetworkProfile.DEFAULT, clock::get
+        );
+        PacketSoundDispatcher localSounds = new PacketSoundDispatcher(
+                bridge, spatialIndex, engine, shaper, customLogger,
+                ExecutionMode.VIRTUAL, 2, clock::get, false
+        );
+
+        UUID world = UUID.randomUUID();
+        UUID viewer = UUID.randomUUID();
+        Object handle = bridge.createHandle(viewer);
+        spatialIndex.setSnapshot(Map.of(viewer, new PlayerSnapshot(viewer, world, 0, 64, 0, handle)));
+
+        // Three over-cap flushes within 5 seconds must emit only 1 warning
+        for (int round = 0; round < 3; round++) {
+            for (int i = 0; i < 4; i++) {
+                localSounds.dispense(world, i * 2.0, 64, 0,
+                        SoundRequest.ofKey("custom:cap_" + round + "_" + i, SoundCategory.MASTER, 1.0f, 1.0f, SoundPriority.CRITICAL),
+                        32.0);
+            }
+            localSounds.flushNow();
+            clock.addAndGet(1_000L);
+        }
+        assertEquals(1, warnings.size());
+
+        // Advance past 5s cooldown -> next over-cap flush emits warning mentioning suppressed count
+        clock.addAndGet(5_000L);
+        for (int i = 0; i < 4; i++) {
+            localSounds.dispense(world, i * 2.0, 64, 0,
+                    SoundRequest.ofKey("custom:cap_after_" + i, SoundCategory.MASTER, 1.0f, 1.0f, SoundPriority.CRITICAL),
+                    32.0);
+        }
+        localSounds.flushNow();
+        assertEquals(2, warnings.size());
+        assertTrue(warnings.get(1).contains("suppressed"));
+
+        // Put viewer in RED congestion -> IMPORTANT is shed, CRITICAL survives
+        bridge.clearDeliveries();
+        bridge.setPendingOutboundBytes(viewer, 600_000L);
+        localSounds.dispense(world, 0, 64, 0,
+                SoundRequest.ofKey("custom:important_shed", SoundCategory.PLAYERS, 1.0f, 1.0f, SoundPriority.IMPORTANT),
+                32.0);
+        localSounds.dispense(world, 1, 64, 0,
+                SoundRequest.ofKey("custom:critical_kept", SoundCategory.PLAYERS, 1.0f, 1.0f, SoundPriority.CRITICAL),
+                32.0);
+        localSounds.flushNow();
+
+        List<FakePlatformBridge.PacketRecord> recs = bridge.flattenedPacketsFor(viewer);
+        assertEquals(1, recs.size());
+        assertEquals("custom:critical_kept", recs.get(0).detail());
+        localSounds.shutdown();
     }
 }

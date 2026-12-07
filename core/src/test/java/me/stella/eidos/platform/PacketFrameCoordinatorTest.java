@@ -3,10 +3,12 @@ package me.stella.eidos.platform;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.network.PacketFrame;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
+import me.stella.eidos.platform.network.TrafficShaperConfig;
 import me.stella.eidos.platform.spatial.PlayerSnapshot;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
 import me.stella.eidos.testsupport.FakePlatformBridge;
 import me.stella.eidos.testsupport.FakeSyncDispatcher;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -85,5 +87,36 @@ class PacketFrameCoordinatorTest {
         assertEquals(300, coordinator.deliveredPackets());
         // 100 identical viewer packet lists -> coalesced only once!
         assertEquals(1, bridge.coalesceCalls());
+    }
+
+    @Test
+    void deliveredPacketsCountsSubPacketsInPreBundledInputsAndYamlConfigSupportsFallbackKey() throws Exception {
+        UUID world = UUID.randomUUID();
+        UUID viewer = UUID.randomUUID();
+        spatialIndex.setSnapshot(Map.of(viewer, new PlayerSnapshot(viewer, world, 0, 64, 0, bridge.createHandle(viewer))));
+
+        FakePlatformBridge.CoalescedBundle preBundled = new FakePlatformBridge.CoalescedBundle(List.of(
+                new FakePlatformBridge.PacketRecord("P1", 1, "a"),
+                new FakePlatformBridge.PacketRecord("P2", 2, "b"),
+                new FakePlatformBridge.PacketRecord("P3", 3, "c")
+        ));
+        try (PacketFrame ignored = coordinator.openFrame()) {
+            assertTrue(coordinator.addOrdered(List.of(viewer), () -> List.of(preBundled)));
+        }
+
+        long deadline = System.currentTimeMillis() + 2000;
+        while (coordinator.deliveredSends() < 1 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10);
+        }
+        assertEquals(1L, coordinator.deliveredSends());
+        assertEquals(3L, coordinator.deliveredPackets());
+
+        YamlConfiguration canonical = new YamlConfiguration();
+        canonical.set("network.max-cosmetic-packets-per-viewer-per-tick", 77);
+        assertEquals(77, TrafficShaperConfig.fromYaml(canonical).maxCosmeticPacketsPerViewerPerTick());
+
+        YamlConfiguration legacy = new YamlConfiguration();
+        legacy.set("network.max-cosmetic-packets-per-viewer-tick", 33);
+        assertEquals(33, TrafficShaperConfig.fromYaml(legacy).maxCosmeticPacketsPerViewerPerTick());
     }
 }

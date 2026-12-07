@@ -49,6 +49,7 @@ public final class FakePlatformBridge implements PlatformBridge {
     private final AtomicInteger entityCounter = new AtomicInteger(10_000);
     private final Map<UUID, Boolean> connectedHandles = new ConcurrentHashMap<>();
     private final Map<UUID, Boolean> writableHandles = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> pendingBytes = new ConcurrentHashMap<>();
     private final List<SentDelivery> deliveries = new CopyOnWriteArrayList<>();
     private final LongAdder coalesceCalls = new LongAdder();
 
@@ -62,9 +63,14 @@ public final class FakePlatformBridge implements PlatformBridge {
         writableHandles.put(playerId, writable);
     }
 
+    public void setPendingOutboundBytes(UUID playerId, long bytes) {
+        pendingBytes.put(playerId, bytes);
+    }
+
     public void disconnectHandle(UUID playerId) {
         connectedHandles.put(playerId, false);
         writableHandles.put(playerId, false);
+        pendingBytes.remove(playerId);
     }
 
     public List<SentDelivery> deliveries() {
@@ -136,6 +142,30 @@ public final class FakePlatformBridge implements PlatformBridge {
         return handle instanceof FakeConnection fc
                 && Boolean.TRUE.equals(connectedHandles.get(fc.playerId()))
                 && Boolean.TRUE.equals(writableHandles.getOrDefault(fc.playerId(), true));
+    }
+
+    @Override
+    public long pendingOutboundBytes(@Nullable Object handle) {
+        if (!(handle instanceof FakeConnection fc) || !isHandleConnected(fc)) {
+            return -1L;
+        }
+        return pendingBytes.getOrDefault(fc.playerId(), -1L);
+    }
+
+    @Override
+    public int packetCount(@Nullable List<Object> packets) {
+        if (packets == null || packets.isEmpty()) {
+            return 0;
+        }
+        int total = 0;
+        for (Object p : packets) {
+            if (p instanceof CoalescedBundle bundle) {
+                total += bundle.packets().size();
+            } else if (p != null) {
+                total++;
+            }
+        }
+        return total;
     }
 
     @Override

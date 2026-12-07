@@ -1,5 +1,6 @@
 package me.stella.eidos.nms.common.packet;
 
+import io.netty.buffer.Unpooled;
 import io.papermc.paper.adventure.PaperAdventure;
 import me.stella.eidos.effects.hud.BossBarPatch;
 import me.stella.eidos.nms.common.codec.NmsTypeConverter;
@@ -9,6 +10,7 @@ import net.kyori.adventure.title.Title;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.particles.ParticleOptions;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
@@ -115,11 +117,22 @@ public final class HudAndWorldPacketFactory {
 
     public static Object createScreenTintPacket(double centerX, double centerZ, int intensity) {
         int clamped = Math.max(0, Math.min(10, intensity));
-        WorldBorder dummyBorder = new WorldBorder();
-        dummyBorder.setSize(20_000_000.0d);
-        dummyBorder.setWarningBlocks((int) (20_000_000.0d * (clamped / 10.0d)));
-        dummyBorder.setCenter(centerX, centerZ);
-        return new ClientboundInitializeBorderPacket(dummyBorder);
+        double size = 20_000_000.0d;
+        int warningBlocks = (int) (size * (clamped / 10.0d));
+        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer(64));
+        try {
+            buf.writeDouble(centerX);
+            buf.writeDouble(centerZ);
+            buf.writeDouble(size);
+            buf.writeDouble(size);
+            buf.writeVarLong(0L);
+            buf.writeVarInt(29_999_984);
+            buf.writeVarInt(warningBlocks);
+            buf.writeVarInt(15);
+            return ClientboundInitializeBorderPacket.STREAM_CODEC.decode(buf);
+        } finally {
+            buf.release();
+        }
     }
 
     @Nullable

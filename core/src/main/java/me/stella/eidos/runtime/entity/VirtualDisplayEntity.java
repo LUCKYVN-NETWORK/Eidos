@@ -156,4 +156,33 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
         }
         return packets;
     }
+
+    @Override
+    protected List<Object> buildResyncMetadataPackets(int recommendedInterpolationTicks) {
+        List<Object> packets = new ArrayList<>(3);
+        Transform current = this.transform;
+        Transform resyncTransform = current.withInterpolationDuration(
+                Math.max(current.interpolationDuration(), recommendedInterpolationTicks)
+        );
+        Object transformPkt = bridge.createDisplayTransformPacket(
+                entityId(), null, resyncTransform, resyncTransform.interpolationDuration() > 0
+        );
+        this.previousSentTransform = current;
+        if (transformPkt != null) {
+            packets.add(transformPkt);
+        }
+        DisplayAppearance currentAppearance = this.appearance;
+        if (appearanceDirty || !DisplayAppearance.DEFAULT.equals(currentAppearance)) {
+            appearanceDirty = false;
+            packets.add(bridge.createDisplayAppearancePacket(
+                    entityId(), currentAppearance, resyncTransform.interpolationDuration()
+            ));
+        }
+        TextAppearance currentText = this.textAppearance;
+        if (currentText != null) {
+            textDirty = false;
+            packets.add(bridge.createDisplayTextPacket(entityId(), currentText));
+        }
+        return packets;
+    }
 }

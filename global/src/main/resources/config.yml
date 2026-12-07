@@ -27,7 +27,7 @@ network:
   # Token-bucket byte budget per viewer per 50ms tick (2x burst capacity)
   max-bytes-per-viewer-per-tick: 24576
   # Maximum COSMETIC packets (particles, ambient sounds) per viewer per 50ms tick
-  max-cosmetic-packets-per-viewer-tick: 48
+  max-cosmetic-packets-per-viewer-per-tick: 48
   # Maximum bundle chunks delivered immediately before virtual-thread pacing yields
   max-chunks-per-viewer-per-tick: 2
   # Yield delay (ms) between paced chunks on the viewer's virtual FIFO pipeline

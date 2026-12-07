@@ -21,7 +21,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.syncher.SynchedEntityData;
-import net.minecraft.server.network.ServerCommonPacketListenerImpl;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.sounds.SoundSource;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -76,12 +76,12 @@ public abstract class AbstractPaper21Bridge implements PlatformBridge, EntityPac
 
     @Override
     public boolean isHandleConnected(@Nullable Object handle) {
-        return handle instanceof ServerCommonPacketListenerImpl conn && !conn.processedDisconnect;
+        return handle instanceof ServerGamePacketListenerImpl conn && !conn.isDisconnected();
     }
 
     @Override
     public boolean isHandleWritable(@Nullable Object handle) {
-        if (!(handle instanceof ServerCommonPacketListenerImpl conn) || conn.processedDisconnect) {
+        if (!(handle instanceof ServerGamePacketListenerImpl conn) || conn.isDisconnected()) {
             return false;
         }
         if (EntityMetadataAccessors.CONNECTION_FIELD == null
@@ -105,6 +105,38 @@ public abstract class AbstractPaper21Bridge implements PlatformBridge, EntityPac
     }
 
     @Override
+    public long pendingOutboundBytes(@Nullable Object handle) {
+        if (!(handle instanceof ServerGamePacketListenerImpl conn) || conn.isDisconnected()
+                || EntityMetadataAccessors.CONNECTION_FIELD == null
+                || EntityMetadataAccessors.CHANNEL_FIELD == null
+                || EntityMetadataAccessors.CHANNEL_UNSAFE == null
+                || EntityMetadataAccessors.OUTBOUND_BUFFER == null
+                || EntityMetadataAccessors.TOTAL_PENDING_WRITE_BYTES == null) {
+            return -1L;
+        }
+        try {
+            Object nmsConn = EntityMetadataAccessors.CONNECTION_FIELD.get(conn);
+            if (nmsConn == null) {
+                return -1L;
+            }
+            Object channel = EntityMetadataAccessors.CHANNEL_FIELD.get(nmsConn);
+            if (channel == null) {
+                return -1L;
+            }
+            Object unsafe = EntityMetadataAccessors.CHANNEL_UNSAFE.invoke(channel);
+            Object outbound = unsafe == null ? null : EntityMetadataAccessors.OUTBOUND_BUFFER.invoke(unsafe);
+            return outbound == null ? -1L : (Long) EntityMetadataAccessors.TOTAL_PENDING_WRITE_BYTES.invoke(outbound);
+        } catch (Throwable ignored) {
+            return -1L;
+        }
+    }
+
+    @Override
+    public int packetCount(@Nullable List<Object> packets) {
+        return EntityPacketFactory.packetCount(packets);
+    }
+
+    @Override
     public int estimatePacketBytes(@Nullable Object packet) {
         return PacketSizeEstimator.estimateBytes(packet);
     }
@@ -112,13 +144,16 @@ public abstract class AbstractPaper21Bridge implements PlatformBridge, EntityPac
     @Override
     public void sendPacket(Player viewer, Object packet) {
         if (packet != null && viewer != null && viewer.isOnline()) {
-            ((CraftPlayer) viewer).getHandle().connection.send((Packet<?>) packet);
+            ServerGamePacketListenerImpl conn = ((CraftPlayer) viewer).getHandle().connection;
+            if (!conn.isDisconnected()) {
+                conn.send((Packet<?>) packet);
+            }
         }
     }
 
     @Override
     public void sendPacketToHandle(@Nullable Object handle, Object packet) {
-        if (packet != null && handle instanceof ServerCommonPacketListenerImpl conn && !conn.processedDisconnect) {
+        if (packet != null && handle instanceof ServerGamePacketListenerImpl conn && !conn.isDisconnected()) {
             conn.send((Packet<?>) packet);
         }
     }

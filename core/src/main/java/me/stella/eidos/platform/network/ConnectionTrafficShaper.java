@@ -71,6 +71,8 @@ public final class ConnectionTrafficShaper {
 
     private final PlatformBridge bridge;
     private final TrafficShaperConfig config;
+    private final SwiftNetworkProfile swiftProfile;
+    private final ViewerBackpressure backpressure;
     private final LongSupplier clockMillis;
     private final ConcurrentHashMap<UUID, ViewerBudget> budgets = new ConcurrentHashMap<>();
 
@@ -81,12 +83,25 @@ public final class ConnectionTrafficShaper {
     private final LongAdder deliveredChunks = new LongAdder();
 
     public ConnectionTrafficShaper(PlatformBridge bridge, TrafficShaperConfig config) {
-        this(bridge, config, System::currentTimeMillis);
+        this(bridge, config, SwiftNetworkProfile.DEFAULT, System::currentTimeMillis);
     }
 
     public ConnectionTrafficShaper(PlatformBridge bridge, TrafficShaperConfig config, LongSupplier clockMillis) {
+        this(bridge, config, SwiftNetworkProfile.DEFAULT, clockMillis);
+    }
+
+    public ConnectionTrafficShaper(PlatformBridge bridge, TrafficShaperConfig config, SwiftNetworkProfile swiftProfile) {
+        this(bridge, config, swiftProfile, System::currentTimeMillis);
+    }
+
+    public ConnectionTrafficShaper(PlatformBridge bridge,
+                                   TrafficShaperConfig config,
+                                   SwiftNetworkProfile swiftProfile,
+                                   LongSupplier clockMillis) {
         this.bridge = Objects.requireNonNull(bridge, "bridge cannot be null");
         this.config = Objects.requireNonNull(config, "config cannot be null");
+        this.swiftProfile = swiftProfile == null ? SwiftNetworkProfile.DEFAULT : swiftProfile;
+        this.backpressure = new ViewerBackpressure(this.bridge, this.swiftProfile);
         this.clockMillis = Objects.requireNonNull(clockMillis, "clockMillis cannot be null");
     }
 
@@ -94,11 +109,20 @@ public final class ConnectionTrafficShaper {
         return config;
     }
 
+    public SwiftNetworkProfile swiftProfile() {
+        return swiftProfile;
+    }
+
+    public ViewerBackpressure backpressure() {
+        return backpressure;
+    }
+
     public boolean allowCosmetic(UUID viewerId, @Nullable Object handle, int packetCount, int estimatedBytes) {
         if (viewerId == null || handle == null || !bridge.isHandleConnected(handle)) {
             return false;
         }
-        if (!bridge.isHandleWritable(handle)) {
+        if (!bridge.isHandleWritable(handle)
+                || backpressure.levelForHandle(handle) != ViewerBackpressure.CongestionLevel.GREEN) {
             shedBackpressurePackets.add(Math.max(1, packetCount));
             return false;
         }
@@ -160,13 +184,22 @@ public final class ConnectionTrafficShaper {
             int chunkBytes = bridge.estimatePacketBytes(chunk);
             boolean overByteBudget = accountBytes
                     && budget.consumeBytesAndCheckPace(chunkBytes, config, clockMillis.getAsLong());
+            ViewerBackpressure.CongestionLevel level = i > 0
+                    ? backpressure.levelForHandle(handle)
+                    : ViewerBackpressure.CongestionLevel.GREEN;
+            boolean congested = level == ViewerBackpressure.CongestionLevel.RED
+                    || level == ViewerBackpressure.CongestionLevel.CRITICAL
+                    || !bridge.isHandleWritable(handle);
             boolean shouldPace = i >= maxChunksNoPace || (i > 0 && overByteBudget)
-                    || (i > 0 && priority != PacketPriority.CRITICAL && !bridge.isHandleWritable(handle));
+                    || (i > 0 && priority != PacketPriority.CRITICAL && congested);
 
             if (shouldPace && config.pacingDelayMillis() > 0L) {
                 pacedChunks.increment();
+                long delayMs = level == ViewerBackpressure.CongestionLevel.CRITICAL
+                        ? config.pacingDelayMillis() * 2L
+                        : config.pacingDelayMillis();
                 try {
-                    Thread.sleep(config.pacingDelayMillis());
+                    Thread.sleep(delayMs);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     return;

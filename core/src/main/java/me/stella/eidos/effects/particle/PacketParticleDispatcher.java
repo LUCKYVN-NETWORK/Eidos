@@ -3,14 +3,17 @@ package me.stella.eidos.effects.particle;
 import me.stella.eidos.effects.contract.EffectTarget;
 import me.stella.eidos.execution.contract.EidosExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
+import me.stella.eidos.execution.contract.TaskHandle;
+import me.stella.eidos.execution.primitive.AtomicSlot;
+import me.stella.eidos.platform.bridge.PlatformBridge;
 import me.stella.eidos.platform.network.ConnectionTrafficShaper;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
 import me.stella.eidos.platform.network.PacketPriority;
-import me.stella.eidos.platform.bridge.PlatformBridge;
+import me.stella.eidos.platform.network.TrafficShaperConfig;
 import me.stella.eidos.platform.spatial.PlayerSnapshot;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
-import me.stella.eidos.platform.network.TrafficShaperConfig;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -20,13 +23,36 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
  * Packet-based particle dispatcher that rides inside open {@link PacketFrameCoordinator} frames
- * or dispatches directly on the configured {@link ExecutionMode} (default {@code VIRTUAL}).
+ * or coalesces unframed bursts over 50ms tick windows on the configured {@link ExecutionMode}.
  */
 public final class PacketParticleDispatcher implements ParticleDispatcher {
+
+    public static final long FLUSH_PERIOD_MILLIS = 50L;
+    public static final int MAX_PENDING_BATCHES = 4096;
+
+    private record PendingAreaBatch(
+            UUID worldId,
+            double x,
+            double y,
+            double z,
+            List<ParticleRequest> requests,
+            double viewDistance,
+            CompletableFuture<Integer> future
+    ) {
+    }
+
+    private record PendingTargetedBatch(
+            List<UUID> recipients,
+            List<PositionedParticle> items,
+            CompletableFuture<Integer> future
+    ) {
+    }
 
     private final PlatformBridge bridge;
     private final PlayerSpatialIndex spatialIndex;
@@ -34,7 +60,14 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
     private final PacketFrameCoordinator frameCoordinator;
     private final ConnectionTrafficShaper trafficShaper;
     private final ExecutionMode executionMode;
+
+    private final ConcurrentLinkedQueue<PendingAreaBatch> pendingAreaBatches = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<PendingTargetedBatch> pendingTargetedBatches = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger pendingBatchCount = new AtomicInteger();
+    private final AtomicSlot<TaskHandle<?>> flushTask = AtomicSlot.empty();
+
     private final LongAdder dispatchedPackets = new LongAdder();
+    private final LongAdder droppedByCap = new LongAdder();
     private volatile boolean running = true;
 
     public PacketParticleDispatcher(PlatformBridge bridge,
@@ -46,7 +79,7 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
                 frameCoordinator != null
                         ? frameCoordinator.trafficShaper()
                         : new ConnectionTrafficShaper(bridge, TrafficShaperConfig.defaults()),
-                executionMode);
+                executionMode, true);
     }
 
     public PacketParticleDispatcher(PlatformBridge bridge,
@@ -55,12 +88,30 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
                                     PacketFrameCoordinator frameCoordinator,
                                     ConnectionTrafficShaper trafficShaper,
                                     ExecutionMode executionMode) {
+        this(bridge, spatialIndex, executor, frameCoordinator, trafficShaper, executionMode, true);
+    }
+
+    public PacketParticleDispatcher(PlatformBridge bridge,
+                                    PlayerSpatialIndex spatialIndex,
+                                    EidosExecutor executor,
+                                    PacketFrameCoordinator frameCoordinator,
+                                    ConnectionTrafficShaper trafficShaper,
+                                    ExecutionMode executionMode,
+                                    boolean startScheduler) {
         this.bridge = Objects.requireNonNull(bridge, "bridge cannot be null");
         this.spatialIndex = Objects.requireNonNull(spatialIndex, "spatialIndex cannot be null");
         this.executor = Objects.requireNonNull(executor, "executor cannot be null");
         this.frameCoordinator = frameCoordinator;
         this.trafficShaper = Objects.requireNonNull(trafficShaper, "trafficShaper cannot be null");
         this.executionMode = Objects.requireNonNull(executionMode, "executionMode cannot be null");
+        if (startScheduler) {
+            flushTask.provide(() -> executor.scheduleAtFixedRate(
+                    this.executionMode,
+                    Duration.ofMillis(FLUSH_PERIOD_MILLIS),
+                    Duration.ofMillis(FLUSH_PERIOD_MILLIS),
+                    this::flushNow
+            ));
+        }
     }
 
     @Override
@@ -108,38 +159,14 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
                 return framed;
             }
         }
-        return executor.supply(executionMode, () -> {
-            if (!running) {
-                return 0;
-            }
-            PlayerSpatialIndex.WorldSpatialSnapshot snapshot = spatialIndex.snapshot();
-            if (snapshot.size() == 0) {
-                return 0;
-            }
-            List<UUID> viewers = snapshot.nearby(worldId, x, y, z, viewDistance);
-            if (viewers.isEmpty()) {
-                return 0;
-            }
-            List<Object> packets = buildAreaPackets(requests, x, y, z);
-            if (packets.isEmpty()) {
-                return 0;
-            }
-            List<Object> sends = bridge.coalesceBounded(packets, trafficShaper.config().maxBundlePackets());
-            int estBytes = trafficShaper.estimateListBytes(packets);
-            int sentPlayers = 0;
-            for (UUID pid : viewers) {
-                PlayerSnapshot pt = snapshot.point(pid);
-                if (pt != null && pt.connectionHandle() != null && bridge.isHandleConnected(pt.connectionHandle())) {
-                    if (!trafficShaper.allowCosmetic(pid, pt.connectionHandle(), packets.size(), estBytes)) {
-                        continue;
-                    }
-                    trafficShaper.deliverPreCoalesced(pid, pt.connectionHandle(), sends, PacketPriority.COSMETIC);
-                    dispatchedPackets.add(packets.size());
-                    sentPlayers++;
-                }
-            }
-            return sentPlayers;
-        });
+        if (pendingBatchCount.get() >= MAX_PENDING_BATCHES) {
+            droppedByCap.increment();
+            return CompletableFuture.completedFuture(0);
+        }
+        CompletableFuture<Integer> future = new CompletableFuture<>();
+        pendingBatchCount.incrementAndGet();
+        pendingAreaBatches.add(new PendingAreaBatch(worldId, x, y, z, requests, viewDistance, future));
+        return future;
     }
 
     @Override
@@ -152,30 +179,66 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
         if (frameCoordinator != null && frameCoordinator.isFrameOpen()) {
             return dispenseToFramed(targetsCopy, itemsCopy);
         }
-        return executor.supply(executionMode, () -> {
-            if (!running) {
-                return 0;
-            }
-            PlayerSpatialIndex.WorldSpatialSnapshot snapshot = spatialIndex.snapshot();
-            if (snapshot.size() == 0) {
-                return 0;
-            }
-            List<PlayerSnapshot> viewers = new ArrayList<>(targetsCopy.size());
-            for (UUID uid : targetsCopy) {
-                if (uid == null) {
-                    continue;
-                }
-                PlayerSnapshot pt = snapshot.point(uid);
-                if (pt != null && pt.connectionHandle() != null && bridge.isHandleConnected(pt.connectionHandle())) {
-                    viewers.add(pt);
-                }
-            }
+        if (pendingBatchCount.get() >= MAX_PENDING_BATCHES) {
+            droppedByCap.increment();
+            return CompletableFuture.completedFuture(0);
+        }
+        CompletableFuture<Integer> future = new CompletableFuture<>();
+        pendingBatchCount.incrementAndGet();
+        pendingTargetedBatches.add(new PendingTargetedBatch(targetsCopy, itemsCopy, future));
+        return future;
+    }
+
+    public void flushNow() {
+        if (!running || (pendingAreaBatches.isEmpty() && pendingTargetedBatches.isEmpty())) {
+            return;
+        }
+        List<PendingAreaBatch> areaBatches = drainQueue(pendingAreaBatches);
+        List<PendingTargetedBatch> targetedBatches = drainQueue(pendingTargetedBatches);
+        int drainedCount = areaBatches.size() + targetedBatches.size();
+        if (drainedCount == 0) {
+            return;
+        }
+        pendingBatchCount.addAndGet(-drainedCount);
+
+        PlayerSpatialIndex.WorldSpatialSnapshot snapshot = spatialIndex.snapshot();
+        if (snapshot.size() == 0) {
+            completeAllZero(areaBatches, targetedBatches);
+            return;
+        }
+
+        Map<UUID, List<Object>> perViewerPackets = new LinkedHashMap<>();
+        List<Runnable> futureCompletions = new ArrayList<>(drainedCount);
+
+        for (PendingAreaBatch batch : areaBatches) {
+            List<UUID> viewers = snapshot.nearby(
+                    batch.worldId(), batch.x(), batch.y(), batch.z(), batch.viewDistance()
+            );
             if (viewers.isEmpty()) {
-                return 0;
+                futureCompletions.add(() -> batch.future().complete(0));
+                continue;
             }
+            List<Object> packets = buildAreaPackets(batch.requests(), batch.x(), batch.y(), batch.z());
+            if (packets.isEmpty()) {
+                futureCompletions.add(() -> batch.future().complete(0));
+                continue;
+            }
+            int reached = 0;
+            for (UUID pid : viewers) {
+                PlayerSnapshot pt = snapshot.point(pid);
+                if (pt != null && pt.connectionHandle() != null && bridge.isHandleConnected(pt.connectionHandle())) {
+                    perViewerPackets.computeIfAbsent(pid, ignored -> new ArrayList<>(packets.size())).addAll(packets);
+                    reached++;
+                }
+            }
+            final int finalReached = reached;
+            futureCompletions.add(() -> batch.future().complete(finalReached));
+        }
+
+        for (PendingTargetedBatch batch : targetedBatches) {
             Map<UUID, List<Object>> rawByWorld = new HashMap<>();
-            for (PositionedParticle item : itemsCopy) {
-                if (!item.request().isValid()) {
+            for (PositionedParticle item : batch.items()) {
+                if (item == null || !item.request().isValid()) {
                     continue;
                 }
                 ParticleRequest r = item.request();
@@ -188,34 +251,53 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
                 }
             }
             if (rawByWorld.isEmpty()) {
-                return 0;
+                futureCompletions.add(() -> batch.future().complete(0));
+                continue;
             }
-            int maxBundle = trafficShaper.config().maxBundlePackets();
-            Map<UUID, List<Object>> coalescedByWorld = new HashMap<>(rawByWorld.size() * 2);
-            Map<UUID, Integer> rawCountByWorld = new HashMap<>(rawByWorld.size() * 2);
-            Map<UUID, Integer> bytesByWorld = new HashMap<>(rawByWorld.size() * 2);
-            for (Map.Entry<UUID, List<Object>> entry : rawByWorld.entrySet()) {
-                List<Object> worldPackets = entry.getValue();
-                coalescedByWorld.put(entry.getKey(), bridge.coalesceBounded(worldPackets, maxBundle));
-                rawCountByWorld.put(entry.getKey(), worldPackets.size());
-                bytesByWorld.put(entry.getKey(), trafficShaper.estimateListBytes(worldPackets));
-            }
-            int sentPlayers = 0;
-            for (PlayerSnapshot viewer : viewers) {
-                List<Object> sends = coalescedByWorld.get(viewer.worldId());
-                if (sends != null && !sends.isEmpty()) {
-                    int rawCount = rawCountByWorld.get(viewer.worldId());
-                    int estBytes = bytesByWorld.get(viewer.worldId());
-                    if (!trafficShaper.allowCosmetic(viewer.playerId(), viewer.connectionHandle(), rawCount, estBytes)) {
-                        continue;
+            int reached = 0;
+            for (UUID uid : batch.recipients()) {
+                if (uid == null) {
+                    continue;
+                }
+                PlayerSnapshot pt = snapshot.point(uid);
+                if (pt != null && pt.connectionHandle() != null && bridge.isHandleConnected(pt.connectionHandle())) {
+                    List<Object> worldPackets = rawByWorld.get(pt.worldId());
+                    if (worldPackets != null && !worldPackets.isEmpty()) {
+                        perViewerPackets.computeIfAbsent(uid, ignored -> new ArrayList<>(worldPackets.size()))
+                                .addAll(worldPackets);
+                        reached++;
                     }
-                    trafficShaper.deliverPreCoalesced(viewer.playerId(), viewer.connectionHandle(), sends, PacketPriority.COSMETIC);
-                    dispatchedPackets.add(rawCount);
-                    sentPlayers++;
                 }
             }
-            return sentPlayers;
-        });
+            final int finalReached = reached;
+            futureCompletions.add(() -> batch.future().complete(finalReached));
+        }
+
+        if (!perViewerPackets.isEmpty()) {
+            int maxBundle = trafficShaper.config().maxBundlePackets();
+            Map<List<Object>, List<Object>> coalescedCache = new HashMap<>();
+            for (Map.Entry<UUID, List<Object>> entry : perViewerPackets.entrySet()) {
+                UUID pid = entry.getKey();
+                PlayerSnapshot pt = snapshot.point(pid);
+                if (pt == null || pt.connectionHandle() == null || !bridge.isHandleConnected(pt.connectionHandle())) {
+                    continue;
+                }
+                List<Object> raw = entry.getValue();
+                int estBytes = trafficShaper.estimateListBytes(raw);
+                if (!trafficShaper.allowCosmetic(pid, pt.connectionHandle(), raw.size(), estBytes)) {
+                    continue;
+                }
+                List<Object> sends = coalescedCache.computeIfAbsent(
+                        raw, list -> bridge.coalesceBounded(list, maxBundle)
+                );
+                trafficShaper.deliverPreCoalesced(pid, pt.connectionHandle(), sends, PacketPriority.COSMETIC);
+                dispatchedPackets.add(raw.size());
+            }
+        }
+
+        for (int i = 0; i < futureCompletions.size(); i++) {
+            futureCompletions.get(i).run();
+        }
     }
 
     private CompletableFuture<Integer> dispenseToFramed(List<UUID> recipients, List<PositionedParticle> items) {
@@ -273,6 +355,10 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
         return packets;
     }
 
+    public long droppedByCap() {
+        return droppedByCap.sum();
+    }
+
     @Override
     public long dispatchedPackets() {
         return dispatchedPackets.sum();
@@ -281,5 +367,32 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
     @Override
     public void shutdown() {
         running = false;
+        flushTask.cleanupAndClear(TaskHandle::cancel);
+        List<PendingAreaBatch> remainingArea = drainQueue(pendingAreaBatches);
+        List<PendingTargetedBatch> remainingTargeted = drainQueue(pendingTargetedBatches);
+        pendingBatchCount.set(0);
+        completeAllZero(remainingArea, remainingTargeted);
+    }
+
+    private static <T> List<T> drainQueue(ConcurrentLinkedQueue<T> queue) {
+        if (queue.isEmpty()) {
+            return List.of();
+        }
+        List<T> drained = new ArrayList<>();
+        T item;
+        while ((item = queue.poll()) != null) {
+            drained.add(item);
+        }
+        return drained;
+    }
+
+    private static void completeAllZero(List<PendingAreaBatch> areaBatches,
+                                        List<PendingTargetedBatch> targetedBatches) {
+        for (PendingAreaBatch b : areaBatches) {
+            b.future().complete(0);
+        }
+        for (PendingTargetedBatch b : targetedBatches) {
+            b.future().complete(0);
+        }
     }
 }

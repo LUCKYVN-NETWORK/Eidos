@@ -5,6 +5,7 @@ import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.platform.bridge.PlatformBridge;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
 import me.stella.eidos.platform.network.PacketPriority;
+import me.stella.eidos.platform.network.ViewerBackpressure;
 import me.stella.eidos.platform.spatial.PlayerSnapshot;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
 import me.stella.eidos.runtime.model.EntityPosition;
@@ -20,6 +21,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Shared thread-safe virtual entity base with UUID-only viewer tracking, dirty-flag coalescing,
@@ -48,6 +50,8 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
     private final RelativeMoveTracker moveTracker = new RelativeMoveTracker();
 
     private final AtomicBoolean flushScheduled = new AtomicBoolean(false);
+    private final AtomicLong updateSequence = new AtomicLong();
+    private final Set<UUID> decimatedViewers = ConcurrentHashMap.newKeySet();
     private volatile boolean positionDirty;
     private volatile boolean metadataDirty;
 
@@ -176,6 +180,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             manager.unregisterLogicalViewer(playerId, this);
             pinnedViewers.remove(playerId);
             instanceBlacklist.remove(playerId);
+            decimatedViewers.remove(playerId);
             despawnFor(playerId);
             manager.recalculateRenderBudget(playerId);
         }
@@ -259,6 +264,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             }
         }
         renderedViewers.clear();
+        decimatedViewers.clear();
         lastPositionHashByViewer.clear();
         lastMetadataHashByViewer.clear();
     }
@@ -316,6 +322,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
                 if (!renderedViewers.remove(viewerId)) {
                     return List.of();
                 }
+                decimatedViewers.remove(viewerId);
                 lastPositionHashByViewer.remove(viewerId);
                 lastMetadataHashByViewer.remove(viewerId);
                 return List.of(bridge.createRemoveEntitiesPacket(new int[]{entityId}));
@@ -325,6 +332,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
                 if (!renderedViewers.remove(viewerId)) {
                     return;
                 }
+                decimatedViewers.remove(viewerId);
                 lastPositionHashByViewer.remove(viewerId);
                 lastMetadataHashByViewer.remove(viewerId);
                 sendToViewer(viewerId, List.of(bridge.createRemoveEntitiesPacket(new int[]{entityId})), PacketPriority.CRITICAL);
@@ -338,6 +346,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         renderedViewers.remove(viewerId);
         pinnedViewers.remove(viewerId);
         instanceBlacklist.remove(viewerId);
+        decimatedViewers.remove(viewerId);
         lastPositionHashByViewer.remove(viewerId);
         lastMetadataHashByViewer.remove(viewerId);
     }
@@ -345,6 +354,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
     public final void clearRenderedOnWorldChange(UUID viewerId) {
         desiredRenderedViewers.remove(viewerId);
         renderedViewers.remove(viewerId);
+        decimatedViewers.remove(viewerId);
         lastPositionHashByViewer.remove(viewerId);
         lastMetadataHashByViewer.remove(viewerId);
     }
@@ -396,20 +406,49 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         boolean framed = frameCoordinator.isFrameOpen();
         int maxBundle = frameCoordinator.trafficShaper().config().maxBundlePackets();
         Map<List<Object>, List<Object>> coalescedCache = framed ? null : new HashMap<>(4);
+        long seq = updateSequence.incrementAndGet();
+        ViewerBackpressure backpressure = frameCoordinator.trafficShaper().backpressure();
 
         for (UUID viewerId : activeViewers) {
-            List<Object> viewerPackets = new ArrayList<>(4);
-            if (movePacket != null) {
-                Integer prevPos = lastPositionHashByViewer.get(viewerId);
-                if (prevPos == null || prevPos != posHash) {
-                    viewerPackets.add(movePacket);
-                    lastPositionHashByViewer.put(viewerId, posHash);
+            PlayerSnapshot snap = spatialIndex.point(viewerId);
+            ViewerBackpressure.CongestionLevel level = backpressure.levelForHandle(snap == null ? null : snap.connectionHandle());
+            if (level == ViewerBackpressure.CongestionLevel.RED || level == ViewerBackpressure.CongestionLevel.CRITICAL) {
+                if (!backpressure.shouldRenderUpdate(level, seq)) {
+                    decimatedViewers.add(viewerId);
+                    continue;
                 }
             }
-            if (!metaPackets.isEmpty()) {
+
+            boolean needsResync = decimatedViewers.remove(viewerId);
+            List<Object> viewerPackets = new ArrayList<>(4);
+            if (!needsResync) {
+                if (movePacket != null) {
+                    Integer prevPos = lastPositionHashByViewer.get(viewerId);
+                    if (prevPos == null || prevPos != posHash) {
+                        viewerPackets.add(movePacket);
+                        lastPositionHashByViewer.put(viewerId, posHash);
+                    }
+                }
+                if (!metaPackets.isEmpty()) {
+                    Integer prevMeta = lastMetadataHashByViewer.get(viewerId);
+                    if (prevMeta == null || prevMeta != metaHash) {
+                        viewerPackets.addAll(metaPackets);
+                        lastMetadataHashByViewer.put(viewerId, metaHash);
+                    }
+                }
+            } else {
+                Integer prevPos = lastPositionHashByViewer.get(viewerId);
+                if (prevPos == null || prevPos != posHash) {
+                    viewerPackets.add(bridge.createPositionSyncPacket(
+                            entityId, posSnapshot.x(), posSnapshot.y(), posSnapshot.z(),
+                            posSnapshot.yaw(), posSnapshot.pitch()
+                    ));
+                    lastPositionHashByViewer.put(viewerId, posHash);
+                }
                 Integer prevMeta = lastMetadataHashByViewer.get(viewerId);
                 if (prevMeta == null || prevMeta != metaHash) {
-                    viewerPackets.addAll(metaPackets);
+                    int recommendedInterp = backpressure.recommendedInterpolationTicks(level, 0);
+                    viewerPackets.addAll(buildResyncMetadataPackets(recommendedInterp));
                     lastMetadataHashByViewer.put(viewerId, metaHash);
                 }
             }
@@ -449,4 +488,8 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
     protected abstract List<Object> buildSpawnPackets();
 
     protected abstract List<Object> buildDirtyMetadataPackets();
+
+    protected List<Object> buildResyncMetadataPackets(int recommendedInterpolationTicks) {
+        return buildDirtyMetadataPackets();
+    }
 }

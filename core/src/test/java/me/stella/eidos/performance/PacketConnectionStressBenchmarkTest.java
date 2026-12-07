@@ -13,12 +13,18 @@ import me.stella.eidos.platform.network.ConnectionTrafficShaper;
 import me.stella.eidos.platform.network.PacketFrame;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
 import me.stella.eidos.platform.network.PacketPriority;
+import me.stella.eidos.platform.network.SwiftNetworkProfile;
+import me.stella.eidos.platform.network.ViewerBackpressure;
 import me.stella.eidos.platform.spatial.PlayerSnapshot;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
 import me.stella.eidos.platform.network.TrafficShaperConfig;
 import me.stella.eidos.runtime.model.ArmorStandState;
+import me.stella.eidos.runtime.model.DisplayAppearance;
 import me.stella.eidos.runtime.model.EntityPosition;
+import me.stella.eidos.runtime.model.Transform;
 import me.stella.eidos.runtime.entity.VirtualArmorStandEntity;
+import me.stella.eidos.runtime.entity.VirtualDisplayEntity;
+import me.stella.eidos.runtime.entity.VirtualEntityType;
 import me.stella.eidos.runtime.tracking.VirtualEntityManager;
 import me.stella.eidos.testsupport.FakePlatformBridge;
 import me.stella.eidos.testsupport.FakeSyncDispatcher;
@@ -357,6 +363,158 @@ class PacketConnectionStressBenchmarkTest {
         assertEquals(2L, bridge.coalesceCalls());
 
         particles.shutdown();
+        frames.clearAllPipelines();
+    }
+
+    @Test
+    void swiftProfileCalibratesThresholdsAndViewerBackpressureTransitions() {
+        SwiftNetworkProfile defaultProfile = SwiftNetworkProfile.DEFAULT;
+        assertFalse(defaultProfile.swiftDetected());
+        assertEquals(65_536L, defaultProfile.yellowMarkBytes());
+        assertEquals(524_288L, defaultProfile.redMarkBytes());
+        assertEquals(2_097_152L, defaultProfile.criticalMarkBytes());
+
+        SwiftNetworkProfile swiftProfile = new SwiftNetworkProfile(true, true, 32_768, 2_097_152L);
+        assertTrue(swiftProfile.swiftDetected());
+        assertEquals(32_768L, swiftProfile.yellowMarkBytes());
+        assertEquals(262_144L, swiftProfile.redMarkBytes());
+        assertEquals(524_288L, swiftProfile.criticalMarkBytes());
+
+        ViewerBackpressure backpressure = new ViewerBackpressure(bridge, swiftProfile);
+        UUID viewer = UUID.randomUUID();
+        Object handle = bridge.createHandle(viewer);
+
+        assertEquals(ViewerBackpressure.CongestionLevel.GREEN, backpressure.levelForHandle(handle));
+
+        bridge.setPendingOutboundBytes(viewer, 40_000L);
+        assertEquals(ViewerBackpressure.CongestionLevel.YELLOW, backpressure.levelForHandle(handle));
+
+        bridge.setPendingOutboundBytes(viewer, 300_000L);
+        assertEquals(ViewerBackpressure.CongestionLevel.RED, backpressure.levelForHandle(handle));
+        assertEquals(4, backpressure.recommendedInterpolationTicks(ViewerBackpressure.CongestionLevel.RED, 2));
+
+        int redRendered = 0;
+        for (long seq = 0; seq < 16; seq++) {
+            if (backpressure.shouldRenderUpdate(ViewerBackpressure.CongestionLevel.RED, seq)) {
+                redRendered++;
+            }
+        }
+        assertEquals(4, redRendered);
+        assertEquals(12L, backpressure.redDecimated());
+
+        bridge.setPendingOutboundBytes(viewer, 600_000L);
+        assertEquals(ViewerBackpressure.CongestionLevel.CRITICAL, backpressure.levelForHandle(handle));
+        assertEquals(8, backpressure.recommendedInterpolationTicks(ViewerBackpressure.CongestionLevel.CRITICAL, 2));
+
+        int criticalRendered = 0;
+        for (long seq = 0; seq < 16; seq++) {
+            if (backpressure.shouldRenderUpdate(ViewerBackpressure.CongestionLevel.CRITICAL, seq)) {
+                criticalRendered++;
+            }
+        }
+        assertEquals(2, criticalRendered);
+        assertEquals(14L, backpressure.criticalDecimated());
+    }
+
+    @Test
+    void unframedParticleStormCoalescesIntoSingleBundlePerViewerPerTick() throws Exception {
+        UUID world = UUID.randomUUID();
+        List<UUID> viewers = new ArrayList<>(50);
+        Map<UUID, PlayerSnapshot> map = new HashMap<>(100);
+        for (int i = 0; i < 50; i++) {
+            UUID id = UUID.randomUUID();
+            viewers.add(id);
+            map.put(id, new PlayerSnapshot(id, world, 0, 64, 0, bridge.createHandle(id)));
+        }
+        spatialIndex.setSnapshot(map);
+
+        TrafficShaperConfig config = TrafficShaperConfig.builder()
+                .maxCosmeticPacketsPerViewerPerTick(64)
+                .build();
+        ConnectionTrafficShaper shaper = new ConnectionTrafficShaper(bridge, config);
+        PacketFrameCoordinator frames = new PacketFrameCoordinator(
+                bridge, engine, spatialIndex, shaper, Logger.getLogger("ConnStress")
+        );
+        PacketParticleDispatcher particles = new PacketParticleDispatcher(
+                bridge, spatialIndex, engine, frames, shaper, ExecutionMode.VIRTUAL, false
+        );
+
+        List<CompletableFuture<Integer>> futures = new ArrayList<>(40);
+        for (int i = 0; i < 40; i++) {
+            futures.add(particles.dispense(world, 0, 64, 0,
+                    new ParticleRequest(Particle.FLAME, 0, 0, 0, 0.01f, 1), 32.0));
+        }
+
+        particles.flushNow();
+
+        for (CompletableFuture<Integer> future : futures) {
+            assertEquals(50, future.get(2, TimeUnit.SECONDS));
+        }
+        assertEquals(1, bridge.packetsFor(viewers.get(0)).size());
+        assertEquals(40, bridge.flattenedPacketsFor(viewers.get(0)).size());
+        assertEquals(1L, bridge.coalesceCalls());
+
+        particles.shutdown();
+        frames.clearAllPipelines();
+    }
+
+    @Test
+    void congestedDisplayViewerDecimatesAndResyncsCleanly() throws Exception {
+        UUID world = UUID.randomUUID();
+        UUID viewer = UUID.randomUUID();
+        Object handle = bridge.createHandle(viewer);
+        spatialIndex.setSnapshot(Map.of(viewer, new PlayerSnapshot(viewer, world, 0, 64, 0, handle)));
+
+        ConnectionTrafficShaper shaper = new ConnectionTrafficShaper(
+                bridge, TrafficShaperConfig.defaults(), SwiftNetworkProfile.DEFAULT
+        );
+        PacketFrameCoordinator frames = new PacketFrameCoordinator(
+                bridge, engine, spatialIndex, shaper, Logger.getLogger("ConnStress")
+        );
+        VirtualEntityManager entities = new VirtualEntityManager(
+                bridge, engine, spatialIndex, frames, new ClientProtocolGate(), 50, ExecutionMode.VIRTUAL
+        );
+
+        VirtualDisplayEntity display = entities.createDisplay(
+                VirtualEntityType.BLOCK_DISPLAY,
+                EntityPosition.of(world, 0, 64, 0),
+                Transform.IDENTITY,
+                DisplayAppearance.DEFAULT
+        );
+        display.addViewer(viewer);
+        awaitCondition(() -> display.isRenderedFor(viewer), 2000);
+        bridge.clearDeliveries();
+
+        // Simulate CRITICAL congestion (above 2 MiB default mark); 3 updates -> seq 1..6 are all decimated (none % 8 == 0)
+        bridge.setPendingOutboundBytes(viewer, 3_000_000L);
+        for (int i = 1; i <= 3; i++) {
+            try (PacketFrame ignored = frames.openFrame()) {
+                display.setPositionFast(EntityPosition.of(world, i * 0.25, 64, 0));
+                display.setTransform(Transform.builder().translation(i * 0.1f, 0.0f, 0.0f).interpolationDuration(2).build());
+            }
+        }
+        awaitCondition(() -> shaper.backpressure().criticalDecimated() >= 6L, 2000);
+        assertEquals(0, bridge.flattenedPacketsFor(viewer).size());
+
+        // Recover to GREEN and emit final state -> viewer must receive full POS_SYNC + TRANSFORM_DISPLAY resync
+        bridge.clearDeliveries();
+        bridge.setPendingOutboundBytes(viewer, 0L);
+        EntityPosition finalPos = EntityPosition.of(world, 3.5, 65.0, 1.5);
+        Transform finalTransform = Transform.builder().translation(1.7f, 0.5f, 0.0f).interpolationDuration(2).build();
+        try (PacketFrame ignored = frames.openFrame()) {
+            display.setPositionFast(finalPos);
+            display.setTransform(finalTransform);
+        }
+        awaitCondition(() -> bridge.flattenedPacketsFor(viewer).size() >= 2, 2000);
+
+        List<FakePlatformBridge.PacketRecord> resync = bridge.flattenedPacketsFor(viewer);
+        assertTrue(resync.stream().anyMatch(p -> "POS_SYNC".equals(p.kind()) && "3.5,65.0,1.5".equals(p.detail())));
+        assertTrue(resync.stream().anyMatch(p -> "TRANSFORM_DISPLAY".equals(p.kind())
+                && finalTransform.equals(p.detail())));
+
+        entities.handlePlayerQuit(viewer);
+        assertTrue(display.renderedViewers().isEmpty());
+        entities.despawnAll();
         frames.clearAllPipelines();
     }
 

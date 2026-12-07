@@ -64,6 +64,20 @@ public interface PlatformBridge extends HudPacketBridge, WorldPacketBridge, Item
     }
 
     /**
+     * Returns pending outbound write-buffer bytes for the underlying Netty channel, or {@code -1L} when unavailable.
+     */
+    default long pendingOutboundBytes(@Nullable Object handle) {
+        return -1L;
+    }
+
+    /**
+     * Returns the total number of logical packets represented by {@code packets}, expanding bundles.
+     */
+    default int packetCount(@Nullable List<Object> packets) {
+        return packets == null ? 0 : packets.size();
+    }
+
+    /**
      * Lightweight wire-byte estimate for traffic shaping and burst pacing.
      */
     default int estimatePacketBytes(@Nullable Object packet) {

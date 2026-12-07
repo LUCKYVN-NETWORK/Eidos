@@ -84,6 +84,24 @@ public final class EntityPacketFactory {
         return chunkBundles(flat, limit);
     }
 
+    public static int packetCount(@Nullable List<Object> packets) {
+        if (packets == null || packets.isEmpty()) {
+            return 0;
+        }
+        int total = 0;
+        for (int i = 0; i < packets.size(); i++) {
+            Object packet = packets.get(i);
+            if (packet instanceof ClientboundBundlePacket bundle) {
+                for (Packet<?> ignored : bundle.subPackets()) {
+                    total++;
+                }
+            } else if (packet != null) {
+                total++;
+            }
+        }
+        return total;
+    }
+
     public static List<Object> chunkBundles(List<Packet<? super ClientGamePacketListener>> packets, int maxPerBundle) {
         int size = packets.size();
         if (size == 0) {

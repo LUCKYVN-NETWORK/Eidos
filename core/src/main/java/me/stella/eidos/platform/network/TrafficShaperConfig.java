@@ -42,10 +42,13 @@ public record TrafficShaperConfig(
         if (yaml == null) {
             return defaults();
         }
+        int maxCosmetic = yaml.contains("network.max-cosmetic-packets-per-viewer-per-tick")
+                ? yaml.getInt("network.max-cosmetic-packets-per-viewer-per-tick", DEFAULT_MAX_COSMETIC_PACKETS_PER_VIEWER_PER_TICK)
+                : yaml.getInt("network.max-cosmetic-packets-per-viewer-tick", DEFAULT_MAX_COSMETIC_PACKETS_PER_VIEWER_PER_TICK);
         return new TrafficShaperConfig(
                 yaml.getInt("network.max-bundle-packets", DEFAULT_MAX_BUNDLE_PACKETS),
                 yaml.getInt("network.max-bytes-per-viewer-per-tick", DEFAULT_MAX_BYTES_PER_VIEWER_PER_TICK),
-                yaml.getInt("network.max-cosmetic-packets-per-viewer-per-tick", DEFAULT_MAX_COSMETIC_PACKETS_PER_VIEWER_PER_TICK),
+                maxCosmetic,
                 yaml.getInt("network.max-chunks-per-viewer-per-tick", DEFAULT_MAX_CHUNKS_PER_VIEWER_PER_TICK),
                 yaml.getLong("network.pacing-delay-millis", DEFAULT_PACING_DELAY_MILLIS)
         );

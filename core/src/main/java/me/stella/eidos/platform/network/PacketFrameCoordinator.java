@@ -376,25 +376,26 @@ public final class PacketFrameCoordinator {
         if (delivery.cosmeticRaw().isEmpty()) {
             if (!delivery.combinedSends().isEmpty()) {
                 trafficShaper.deliverPreCoalesced(viewer, handle, delivery.combinedSends(), delivery.corePriority());
-                deliveredPackets.add(delivery.coreRaw().size());
+                deliveredPackets.add(bridge.packetCount(delivery.coreRaw()));
                 deliveredSends.add(delivery.combinedSends().size());
             }
             return;
         }
 
+        int cosmeticCount = bridge.packetCount(delivery.cosmeticRaw());
         boolean allowCosmetic = trafficShaper.allowCosmetic(
-                viewer, handle, delivery.cosmeticRaw().size(), delivery.cosmeticEstimatedBytes()
+                viewer, handle, cosmeticCount, delivery.cosmeticEstimatedBytes()
         );
         if (allowCosmetic) {
             PacketPriority eff = delivery.coreRaw().isEmpty() ? PacketPriority.COSMETIC : delivery.corePriority();
             trafficShaper.deliverPreCoalesced(viewer, handle, delivery.combinedSends(), eff);
-            deliveredPackets.add(delivery.coreRaw().size() + delivery.cosmeticRaw().size());
+            deliveredPackets.add(bridge.packetCount(delivery.coreRaw()) + cosmeticCount);
             deliveredSends.add(delivery.combinedSends().size());
         } else if (!delivery.coreRaw().isEmpty()) {
             // Cosmetic burst was shed due to backpressure/budget, but CRITICAL/NORMAL core packets still go through!
             List<Object> coreSends = delivery.coreSends(bridge, trafficShaper.config().maxBundlePackets());
             trafficShaper.deliverPreCoalesced(viewer, handle, coreSends, delivery.corePriority());
-            deliveredPackets.add(delivery.coreRaw().size());
+            deliveredPackets.add(bridge.packetCount(delivery.coreRaw()));
             deliveredSends.add(coreSends.size());
         }
     }
