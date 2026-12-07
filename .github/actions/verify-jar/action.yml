@@ -1,0 +1,70 @@
+name: Verify Shaded JAR and Summarize Tests
+description: Validate shaded Eidos.jar manifest, bridge classes, absence of leaked dependencies, and write test summary
+
+runs:
+  using: composite
+  steps:
+    - name: Verify Eidos.jar and summarize test results
+      shell: bash
+      run: |
+        set -euo pipefail
+        JAR_PATH="global/target/Eidos.jar"
+        test -s "${JAR_PATH}"
+
+        MANIFEST="$(unzip -p "${JAR_PATH}" META-INF/MANIFEST.MF)"
+        echo "${MANIFEST}" | grep -qF "Main-Class: me.stella.Eidos"
+        echo "${MANIFEST}" | grep -qF "paperweight-mappings-namespace: mojang"
+
+        PLUGIN_YML="$(unzip -p "${JAR_PATH}" plugin.yml)"
+        if echo "${PLUGIN_YML}" | grep -qF '${project.version}'; then
+          echo "Error: plugin.yml contains unfiltered \${project.version}" >&2
+          exit 1
+        fi
+
+        ENTRIES_FILE="$(mktemp)"
+        trap 'rm -f "${ENTRIES_FILE}"' EXIT
+        jar tf "${JAR_PATH}" > "${ENTRIES_FILE}"
+
+        REQUIRED_CLASSES=(
+          "me/stella/Eidos.class"
+          "me/stella/eidos/nms/common/bridge/AbstractPaper21Bridge.class"
+          "me/stella/eidos/nms/common/packet/EntityPacketFactory.class"
+          "me/stella/eidos/nms/common/packet/HudAndWorldPacketFactory.class"
+          "me/stella/eidos/nms/common/access/EntityMetadataAccessors.class"
+          "me/stella/eidos/nms/common/codec/NmsTypeConverter.class"
+          "me/stella/eidos/nms/common/codec/PacketSizeEstimator.class"
+          "me/stella/eidos/nms/v1_21_4/PaperBridge2104.class"
+          "me/stella/eidos/nms/v1_21_8/PaperBridge2108.class"
+          "me/stella/eidos/nms/v1_21_11/PaperBridge2111.class"
+          "me/stella/eidos/nms/v1_21_11_folia/PaperBridge2111Folia.class"
+        )
+        for cls in "${REQUIRED_CLASSES[@]}"; do
+          if ! grep -qxF "${cls}" "${ENTRIES_FILE}"; then
+            echo "Error: missing required JAR entry: ${cls}" >&2
+            exit 1
+          fi
+        done
+
+        if grep -E '^(net/minecraft|org/bukkit|io/netty|com/comphenix|com/mojang)/' "${ENTRIES_FILE}" > /dev/null; then
+          echo "Error: leaked external dependencies found in ${JAR_PATH}" >&2
+          grep -E '^(net/minecraft|org/bukkit|io/netty|com/comphenix|com/mojang)/' "${ENTRIES_FILE}" | head -n 20 >&2
+          exit 1
+        fi
+
+        JAR_SIZE="$(du -h "${JAR_PATH}" | cut -f1)"
+        ENTRY_COUNT="$(wc -l < "${ENTRIES_FILE}" | tr -d ' ')"
+
+        echo "Verified ${JAR_PATH} (${JAR_SIZE}, ${ENTRY_COUNT} entries, 0 leaked classes)"
+
+        {
+          echo "## Eidos Build & Test Summary"
+          echo ""
+          echo "- **Shaded JAR:** \`${JAR_PATH}\` (${JAR_SIZE}, ${ENTRY_COUNT} entries)"
+          echo "- **Manifest:** \`Main-Class: me.stella.Eidos\`, \`paperweight-mappings-namespace: mojang\`"
+          echo "- **Leaked External Classes:** 0"
+          echo ""
+          echo "### Surefire Results"
+          echo '```text'
+          grep -h "Tests run:" core/target/surefire-reports/*.txt || true
+          echo '```'
+        } >> "${GITHUB_STEP_SUMMARY}"

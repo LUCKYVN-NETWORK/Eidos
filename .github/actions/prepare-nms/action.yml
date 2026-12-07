@@ -1,0 +1,56 @@
+name: Prepare NMS Server JARs
+description: Fetch and cook Mojang-mapped Paper and Folia server JARs into libs/nms
+
+runs:
+  using: composite
+  steps:
+    - name: Cache cooked NMS server JARs
+      id: nms-cache
+      uses: actions/cache@v4
+      with:
+        path: libs/nms/*.jar
+        key: eidos-nms-paper-folia-1.21.4-1.21.8-1.21.11-v1
+
+    - name: Fetch and cook Paper and Folia bundles
+      if: steps.nms-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        USER_AGENT="Eidos-CI/1.0 (https://github.com/LUCKYVN-NETWORK/Eidos)"
+        mkdir -p libs/dist-server libs/nms cook-nms/nms
+
+        fetch_and_cook() {
+          local project="$1"
+          local mc_version="$2"
+          local dest_name="$3"
+          local api_url="https://fill.papermc.io/v3/projects/${project}/versions/${mc_version}/builds"
+          local download_url
+          download_url="$(curl -fsSL -H "User-Agent: ${USER_AGENT}" "${api_url}" | jq -er '(map(select(.channel == "STABLE")) | .[0] // .[0]).downloads["server:default"].url')"
+          echo "Downloading ${project} ${mc_version} from ${download_url}"
+          curl -fsSL -H "User-Agent: ${USER_AGENT}" -o "libs/dist-server/${project}-${mc_version}.jar" "${download_url}"
+
+          rm -rf cook-nms/nms
+          mkdir -p cook-nms/nms
+          java -Dcook.dir=cook-nms cook-nms/Cook.java "libs/dist-server/${project}-${mc_version}.jar"
+
+          local cooked_jar
+          cooked_jar="$(find cook-nms/nms -maxdepth 1 -type f -name '*.jar' | head -n 1)"
+          test -s "${cooked_jar}"
+          mv "${cooked_jar}" "libs/nms/${dest_name}"
+        }
+
+        fetch_and_cook paper 1.21.4 leaf-1.21.4.jar
+        fetch_and_cook paper 1.21.8 leaf-1.21.8.jar
+        fetch_and_cook paper 1.21.11 leaf-1.21.11.jar
+        fetch_and_cook folia 1.21.11 canvas-1.21.11.jar
+
+        rm -rf libs/dist-server cook-nms/instances cook-nms/nms
+
+    - name: Verify prepared NMS JARs
+      shell: bash
+      run: |
+        set -euo pipefail
+        for f in leaf-1.21.4.jar leaf-1.21.8.jar leaf-1.21.11.jar canvas-1.21.11.jar; do
+          test -s "libs/nms/${f}"
+        done
+        ls -lh libs/nms/*.jar

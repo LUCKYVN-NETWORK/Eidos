@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Prepare NMS server JARs
+        uses: ./.github/actions/prepare-nms
+
+      - name: Build and test reactor
+        run: mvn -B -Dcook.skip=true clean test package
+
+      - name: Verify shaded JAR and summarize tests
+        uses: ./.github/actions/verify-jar
+
+      - name: Upload Eidos.jar artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Eidos-jar
+          path: global/target/Eidos.jar
+          retention-days: 14
+
+      - name: Upload Surefire reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: core/target/surefire-reports/
+          retention-days: 7

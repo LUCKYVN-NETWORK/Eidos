@@ -1,0 +1,51 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Prepare NMS server JARs
+        uses: ./.github/actions/prepare-nms
+
+      - name: Build and test reactor
+        run: mvn -B -Dcook.skip=true clean test package
+
+      - name: Verify shaded JAR and summarize tests
+        uses: ./.github/actions/verify-jar
+
+      - name: Generate SHA-256 checksum
+        run: (cd global/target && sha256sum Eidos.jar > Eidos.jar.sha256)
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Eidos-release
+          path: |
+            global/target/Eidos.jar
+            global/target/Eidos.jar.sha256
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "${GITHUB_REF_NAME}" global/target/Eidos.jar global/target/Eidos.jar.sha256 --generate-notes
