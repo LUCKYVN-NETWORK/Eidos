@@ -33,6 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.BiConsumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -134,7 +135,7 @@ public final class ResilientExecutionEngine implements EidosExecutor {
         Objects.requireNonNull(mode, "mode cannot be null");
         Objects.requireNonNull(task, "task cannot be null");
         switch (mode) {
-            case SYNC -> syncDispatcher.runSync(task);
+            case SYNC -> executeSync(task);
             case ASYNC -> executeOn(asyncExecutor, task, "async-fire");
             case VIRTUAL -> {
                 ExecutionContext ctx = ExecutionContext.capture("virtual-fire");
@@ -158,7 +159,7 @@ public final class ResilientExecutionEngine implements EidosExecutor {
             return false;
         }
         return switch (mode) {
-            case SYNC -> !syncDispatcher.runSync(task).isCompletedExceptionally();
+            case SYNC -> executeSync(task);
             case ASYNC -> executeOn(asyncExecutor, task, "async-fire");
             case VIRTUAL -> executeOn(virtualLane, task, "virtual-fire");
         };
@@ -502,6 +503,53 @@ public final class ResilientExecutionEngine implements EidosExecutor {
             }
             return cancelled;
         });
+    }
+
+    /**
+     * Hands {@code task} to the main thread. Returns {@code false} only if the main thread is unavailable up
+     * front; once accepted, the task either runs or, if it is an {@link AbandonableTask} the dispatcher drops
+     * unrun (shutdown, plugin disable), is told so through {@link AbandonableTask#abandoned}.
+     */
+    private boolean executeSync(Runnable task) {
+        if (closed || shuttingDown || !syncDispatcher.isAvailable()) {
+            return false;
+        }
+        SyncHop hop = new SyncHop(task);
+        syncDispatcher.runSync(hop).whenComplete(hop);
+        return true;
+    }
+
+    /** One fire-and-forget SYNC hop: tells a dropped-unrun task it was abandoned, and reports task failures. */
+    private final class SyncHop implements Runnable, BiConsumer<Void, Throwable> {
+
+        private final Runnable task;
+        private volatile boolean started;
+
+        private SyncHop(Runnable task) {
+            this.task = task;
+        }
+
+        @Override
+        public void run() {
+            started = true;
+            task.run();
+        }
+
+        @Override
+        public void accept(Void ignored, Throwable failure) {
+            if (failure == null) {
+                return;
+            }
+            if (started) {
+                reportUnhandled("SYNC task", failure);
+            } else if (task instanceof AbandonableTask abandonable) {
+                try {
+                    abandonable.abandoned(failure);
+                } catch (Throwable t) {
+                    logger.log(Level.WARNING, "Abandoned SYNC task failed to settle", t);
+                }
+            }
+        }
     }
 
     private boolean executeOn(Executor executor, Runnable task, String taskType) {
