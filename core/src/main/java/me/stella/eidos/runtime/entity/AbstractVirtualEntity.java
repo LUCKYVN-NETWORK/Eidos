@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -59,6 +60,8 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
     private volatile boolean visible = true;
     private volatile boolean visibilityLocked = false;
     private volatile boolean destroyed = false;
+    private final AtomicBoolean retired = new AtomicBoolean(false);
+    private final AtomicReference<Object> owner = new AtomicReference<>();
 
     protected AbstractVirtualEntity(VirtualEntityManager manager,
                                     int entityId,
@@ -241,10 +244,50 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         return destroyed;
     }
 
+    /**
+     * Opaque owner token (compared by identity) set through {@link VirtualEntityManager#claim}, or
+     * {@code null} when unowned.
+     */
+    public final Object owner() {
+        return owner.get();
+    }
+
+    /**
+     * Assigns the owner when unset; claiming again with the same owner is a no-op.
+     *
+     * @throws IllegalStateException when a different owner already claimed this entity
+     */
+    public final void claimOwner(Object newOwner) {
+        Objects.requireNonNull(newOwner, "owner cannot be null");
+        if (!owner.compareAndSet(null, newOwner) && owner.get() != newOwner) {
+            throw new IllegalStateException("Virtual entity " + entityId + " is already owned by another owner");
+        }
+    }
+
     @Override
     public final void destroy() {
-        if (destroyed) {
-            return;
+        List<UUID> affectedRendered = retire();
+        if (affectedRendered != null && !affectedRendered.isEmpty()) {
+            Object removePacket = bridge.createRemoveEntitiesPacket(new int[]{entityId});
+            List<Object> packets = List.of(removePacket);
+            if (!frameCoordinator.addOrdered(affectedRendered, PacketPriority.CRITICAL, () -> packets)) {
+                for (UUID viewerId : affectedRendered) {
+                    frameCoordinator.pipelineFor(viewerId).schedule(() -> sendToViewer(viewerId, packets, PacketPriority.CRITICAL));
+                }
+            }
+        }
+    }
+
+    /**
+     * Marks the entity destroyed and clears all viewer state and manager registration exactly like
+     * {@link #destroy()}, but sends nothing: the caller owns delivering the remove packet to the returned
+     * viewers (used to batch removals per viewer).
+     *
+     * @return viewers that had the entity rendered, or {@code null} when it was already destroyed
+     */
+    public final List<UUID> retire() {
+        if (!retired.compareAndSet(false, true)) {
+            return null;
         }
         destroyed = true;
         List<UUID> affectedLogical = new ArrayList<>(logicalViewers);
@@ -254,19 +297,11 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         pinnedViewers.clear();
         instanceBlacklist.clear();
         manager.unregisterEntity(this, affectedLogical);
-        if (!affectedRendered.isEmpty()) {
-            Object removePacket = bridge.createRemoveEntitiesPacket(new int[]{entityId});
-            List<Object> packets = List.of(removePacket);
-            if (!frameCoordinator.addOrdered(affectedRendered, PacketPriority.CRITICAL, () -> packets)) {
-                for (UUID viewerId : affectedRendered) {
-                    frameCoordinator.pipelineFor(viewerId).schedule(() -> sendToViewer(viewerId, packets, PacketPriority.CRITICAL));
-                }
-            }
-        }
         renderedViewers.clear();
         decimatedViewers.clear();
         lastPositionHashByViewer.clear();
         lastMetadataHashByViewer.clear();
+        return affectedRendered;
     }
 
     protected final void markMetadataDirty() {

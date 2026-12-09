@@ -5,6 +5,7 @@ import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
 import me.stella.eidos.platform.bridge.PlatformBridge;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
+import me.stella.eidos.platform.network.PacketPriority;
 import me.stella.eidos.platform.spatial.PlayerSnapshot;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
 import me.stella.eidos.runtime.entity.AbstractVirtualEntity;
@@ -142,6 +143,60 @@ public final class VirtualEntityManager {
         VirtualItemEntity entity = new VirtualItemEntity(this, idAllocator.nextId(), position, item, gravity);
         activeEntities.put(entity.entityId(), entity);
         return entity;
+    }
+
+    /**
+     * Tags {@code entity} as belonging to {@code owner} (opaque, compared by identity).
+     *
+     * @throws IllegalStateException when the entity already belongs to a different owner
+     */
+    public <E extends AbstractVirtualEntity> E claim(E entity, Object owner) {
+        Objects.requireNonNull(entity, "entity cannot be null");
+        entity.claimOwner(owner);
+        return entity;
+    }
+
+    /**
+     * Destroys every active entity claimed by {@code owner}, with the same end state as
+     * {@link AbstractVirtualEntity#destroy()} per entity, but sends one batched remove packet per
+     * affected viewer. Entities of other owners and unowned entities are untouched.
+     *
+     * @return number of entities destroyed
+     */
+    public int destroyOwnedBy(Object owner) {
+        Objects.requireNonNull(owner, "owner cannot be null");
+        Map<UUID, List<Integer>> idsByViewer = new HashMap<>();
+        int destroyed = 0;
+        for (AbstractVirtualEntity entity : activeEntities.values()) {
+            if (entity.owner() != owner) {
+                continue;
+            }
+            List<UUID> rendered = entity.retire();
+            if (rendered == null) {
+                continue;
+            }
+            destroyed++;
+            for (UUID viewerId : rendered) {
+                idsByViewer.computeIfAbsent(viewerId, ignored -> new ArrayList<>()).add(entity.entityId());
+            }
+        }
+        for (Map.Entry<UUID, List<Integer>> entry : idsByViewer.entrySet()) {
+            UUID viewerId = entry.getKey();
+            int[] ids = entry.getValue().stream().mapToInt(Integer::intValue).toArray();
+            List<Object> packets = List.of(bridge.createRemoveEntitiesPacket(ids));
+            if (!frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.CRITICAL, () -> packets)) {
+                frameCoordinator.pipelineFor(viewerId).schedule(() -> deliverRemove(viewerId, packets));
+            }
+        }
+        return destroyed;
+    }
+
+    private void deliverRemove(UUID viewerId, List<Object> packets) {
+        PlayerSnapshot snapshot = spatialIndex.point(viewerId);
+        Object handle = snapshot == null ? null : snapshot.connectionHandle();
+        if (handle != null && bridge.isHandleConnected(handle)) {
+            frameCoordinator.trafficShaper().deliverPreCoalesced(viewerId, handle, packets, PacketPriority.CRITICAL);
+        }
     }
 
     public void setGlobalViewerBlacklisted(UUID playerId, boolean blacklisted) {
