@@ -10,13 +10,16 @@ import me.stella.eidos.execution.contract.TaskMetrics;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -46,6 +49,11 @@ public final class ResilientExecutionEngine implements EidosExecutor {
     private final AtomicInteger executingTasks = new AtomicInteger();
     private final AtomicInteger awaitingTasks = new AtomicInteger();
     private final AtomicInteger loopingTasks = new AtomicInteger();
+    /**
+     * Settles timer-backed statuses still pending at close. Touched only by schedule* calls, never by
+     * submit/execute, so the hot paths pay nothing for it.
+     */
+    private final Set<Runnable> closeSettlers = ConcurrentHashMap.newKeySet();
     private volatile boolean shuttingDown;
     private volatile boolean closed;
 
@@ -254,22 +262,90 @@ public final class ResilientExecutionEngine implements EidosExecutor {
         timingExecutor.shutdownNow();
         abandon(virtualExecutor.shutdownNow());
         abandon(asyncExecutor.shutdownNow());
+        for (Runnable settler : closeSettlers.toArray(Runnable[]::new)) {
+            closeSettlers.remove(settler);
+            try {
+                settler.run();
+            } catch (Throwable t) {
+                logger.log(Level.WARNING, "Scheduled task failed to settle at close", t);
+            }
+        }
+    }
+
+    private static RejectedExecutionException closedBeforeRun() {
+        return new RejectedExecutionException("Eidos execution engine closed before the task ran");
     }
 
     private void abandon(List<Runnable> neverStarted) {
         RejectedExecutionException reason = null;
         for (Runnable dropped : neverStarted) {
-            if (dropped instanceof LaneTask laneTask && laneTask.task instanceof AbandonableTask abandonable) {
-                if (reason == null) {
-                    reason = new RejectedExecutionException("Eidos execution engine closed before the task ran");
-                }
-                try {
-                    abandonable.abandoned(reason);
-                } catch (Throwable t) {
-                    logger.log(Level.WARNING, "Abandoned " + laneTask.taskType + " task failed to settle", t);
-                }
+            AbandonableTask abandonable = null;
+            if (dropped instanceof AbandonableTask direct) {
+                abandonable = direct;
+            } else if (dropped instanceof LaneTask laneTask && laneTask.task instanceof AbandonableTask wrapped) {
+                abandonable = wrapped;
+            }
+            if (abandonable == null) {
+                continue;
+            }
+            if (reason == null) {
+                reason = closedBeforeRun();
+            }
+            try {
+                abandonable.abandoned(reason);
+            } catch (Throwable t) {
+                logger.log(Level.WARNING, "Abandoned task failed to settle", t);
             }
         }
+    }
+
+    /**
+     * A {@code submit} task: a {@link FutureTask}, so cancellation and interruption keep the JDK's semantics,
+     * whose status is failed if the pool drops it unrun at close.
+     */
+    private final class StatusTask<T> extends FutureTask<Void> implements AbandonableTask {
+
+        private final CompletableFuture<T> status;
+        private final AtomicBoolean awaiting;
+
+        private StatusTask(Callable<Void> body, CompletableFuture<T> status, AtomicBoolean awaiting) {
+            super(body);
+            this.status = status;
+            this.awaiting = awaiting;
+        }
+
+        @Override
+        public void abandoned(Throwable reason) {
+            stopAwaiting(awaiting);
+            status.completeExceptionally(reason);
+        }
+    }
+
+    /**
+     * Runs {@code task} for {@code status} on a pool thread. If the engine closed before the task started,
+     * fails the status without running it, so a failed status from close always means "did not run".
+     */
+    private <T> Callable<Void> statusBody(Callable<T> task, CompletableFuture<T> status,
+                                          AtomicBoolean awaiting, String taskType) {
+        return () -> {
+            if (closed) {
+                stopAwaiting(awaiting);
+                status.completeExceptionally(closedBeforeRun());
+                return null;
+            }
+            beginExecution(awaiting);
+            try {
+                status.complete(task.call());
+            } catch (Throwable t) {
+                status.completeExceptionally(t);
+                if (!shuttingDown) {
+                    logger.log(Level.WARNING, "Unhandled scheduler error in " + taskType, t);
+                }
+            } finally {
+                finishExecution();
+            }
+            return null;
+        };
     }
 
     /**
@@ -308,22 +384,9 @@ public final class ResilientExecutionEngine implements EidosExecutor {
             return TaskHandle.completed(status);
         }
         AtomicBoolean awaiting = beginAwaiting();
-        final Future<?> future;
+        final StatusTask<T> future = new StatusTask<>(statusBody(task, status, awaiting, taskType), status, awaiting);
         try {
-            future = executor.submit(() -> {
-                beginExecution(awaiting);
-                try {
-                    T result = task.call();
-                    status.complete(result);
-                    return result;
-                } catch (Throwable t) {
-                    status.completeExceptionally(t);
-                    logger.log(Level.WARNING, "Unhandled scheduler error in " + taskType, t);
-                    return null;
-                } finally {
-                    finishExecution();
-                }
-            });
+            executor.execute(future);
         } catch (Throwable t) {
             stopAwaiting(awaiting);
             status.completeExceptionally(t);
@@ -361,6 +424,14 @@ public final class ResilientExecutionEngine implements EidosExecutor {
         }
     }
 
+    private static final int TIMER_PENDING = 0;
+    private static final int TIMER_DISPATCHED = 1;
+    private static final int TIMER_SETTLED = 2;
+
+    /**
+     * One-shot delayed task. {@code state} decides, by a single CAS, whether the timer dispatches the task or
+     * cancel/close settles it, so a task is never both run and reported as not run.
+     */
     private <T> TaskHandle<T> scheduleDelayed(Duration delay, Callable<T> task, ExecutorService executor, String taskType) {
         CompletableFuture<T> status = new CompletableFuture<>();
         if (closed || shuttingDown) {
@@ -368,47 +439,47 @@ public final class ResilientExecutionEngine implements EidosExecutor {
             return TaskHandle.completed(status);
         }
         long delayNanos = Math.max(0L, delay.toNanos());
-        AtomicBoolean cancelledFlag = new AtomicBoolean(false);
+        AtomicInteger state = new AtomicInteger(TIMER_PENDING);
         AtomicReference<Future<?>> delegateRef = new AtomicReference<>();
         AtomicBoolean awaiting = beginAwaiting();
+        Runnable settleUnrun = () -> {
+            if (state.compareAndSet(TIMER_PENDING, TIMER_SETTLED)) {
+                stopAwaiting(awaiting);
+                status.completeExceptionally(closedBeforeRun());
+            }
+        };
+        // Registered before scheduling: a timer scheduled before close is always found by close(), and one
+        // scheduled after close is rejected and settled below.
+        closeSettlers.add(settleUnrun);
         final ScheduledFuture<?> timerFuture;
         try {
             timerFuture = timingExecutor.schedule(() -> {
-                if (cancelledFlag.get() || status.isCancelled() || closed) {
-                    stopAwaiting(awaiting);
+                closeSettlers.remove(settleUnrun);
+                if (closed) {
+                    settleUnrun.run();
                     return;
                 }
+                if (!state.compareAndSet(TIMER_PENDING, TIMER_DISPATCHED)) {
+                    return;
+                }
+                StatusTask<T> delegate = new StatusTask<>(statusBody(task, status, awaiting, taskType), status, awaiting);
+                delegateRef.set(delegate);
                 try {
-                    Future<?> delegate = executor.submit(() -> {
-                        if (cancelledFlag.get() || closed) {
-                            stopAwaiting(awaiting);
-                            return;
-                        }
-                        beginExecution(awaiting);
-                        try {
-                            status.complete(task.call());
-                        } catch (Throwable t) {
-                            status.completeExceptionally(t);
-                            logger.log(Level.WARNING, "Unhandled scheduler error in " + taskType, t);
-                        } finally {
-                            finishExecution();
-                        }
-                    });
-                    delegateRef.set(delegate);
-                    if (cancelledFlag.get()) {
-                        delegate.cancel(true);
-                    }
+                    executor.execute(delegate);
                 } catch (Throwable t) {
                     stopAwaiting(awaiting);
-                    status.completeExceptionally(t);
+                    status.completeExceptionally(closed ? closedBeforeRun() : t);
                     if (!shuttingDown) {
                         logger.log(Level.WARNING, "Failed to dispatch delayed " + taskType + " task", t);
                     }
                 }
             }, delayNanos, TimeUnit.NANOSECONDS);
         } catch (Throwable t) {
-            stopAwaiting(awaiting);
-            status.completeExceptionally(t);
+            closeSettlers.remove(settleUnrun);
+            if (state.compareAndSet(TIMER_PENDING, TIMER_SETTLED)) {
+                stopAwaiting(awaiting);
+                status.completeExceptionally(closed ? closedBeforeRun() : t);
+            }
             return TaskHandle.completed(status);
         }
 
@@ -416,19 +487,20 @@ public final class ResilientExecutionEngine implements EidosExecutor {
             if (status.isDone()) {
                 return false;
             }
-            boolean firstCancel = cancelledFlag.compareAndSet(false, true);
-            boolean cancelled = timerFuture.cancel(mayInterrupt);
-            Future<?> delegate = delegateRef.get();
-            if (delegate != null) {
-                cancelled |= delegate.cancel(mayInterrupt);
-            }
-            if (firstCancel || cancelled) {
+            if (state.compareAndSet(TIMER_PENDING, TIMER_SETTLED)) {
+                closeSettlers.remove(settleUnrun);
+                timerFuture.cancel(false);
                 stopAwaiting(awaiting);
-                if (!status.isDone()) {
-                    status.cancel(mayInterrupt);
-                }
+                status.cancel(mayInterrupt);
+                return true;
             }
-            return firstCancel || cancelled;
+            Future<?> delegate = delegateRef.get();
+            if (delegate != null && delegate.cancel(mayInterrupt)) {
+                stopAwaiting(awaiting);
+                status.cancel(mayInterrupt);
+                return true;
+            }
+            return false;
         });
     }
 
@@ -445,6 +517,11 @@ public final class ResilientExecutionEngine implements EidosExecutor {
         AtomicReference<ScheduledFuture<?>> timerRef = new AtomicReference<>();
         long delayNanos = Math.max(0L, initialDelay.toNanos());
         long periodNanos = Math.max(1L, period.toNanos());
+        Runnable settleOnClose = () -> {
+            stopLooping(looping);
+            status.completeExceptionally(new RejectedExecutionException("Eidos execution engine closed; periodic task stopped"));
+        };
+        closeSettlers.add(settleOnClose);
 
         try {
             ScheduledFuture<?> future = timingExecutor.scheduleAtFixedRate(() -> {
@@ -467,15 +544,17 @@ public final class ResilientExecutionEngine implements EidosExecutor {
                 } catch (Throwable t) {
                     inFlight.set(false);
                     stopLooping(looping);
+                    closeSettlers.remove(settleOnClose);
                     ScheduledFuture<?> self = timerRef.get();
                     if (self != null) {
                         self.cancel(false);
                     }
-                    status.completeExceptionally(t);
+                    status.completeExceptionally(closed ? closedBeforeRun() : t);
                 }
             }, delayNanos, periodNanos, TimeUnit.NANOSECONDS);
             timerRef.set(future);
             return new DefaultTaskHandle<>(status, mayInterrupt -> {
+                closeSettlers.remove(settleOnClose);
                 boolean cancelled = future.cancel(mayInterrupt);
                 Future<?> delegate = runningDelegate.get();
                 if (delegate != null) {
@@ -490,6 +569,7 @@ public final class ResilientExecutionEngine implements EidosExecutor {
                 return cancelled;
             });
         } catch (Throwable t) {
+            closeSettlers.remove(settleOnClose);
             stopLooping(looping);
             status.completeExceptionally(t);
             return TaskHandle.completed(status);
@@ -509,6 +589,11 @@ public final class ResilientExecutionEngine implements EidosExecutor {
         AtomicReference<Future<?>> currentDelegate = new AtomicReference<>();
         long initialNanos = Math.max(0L, initialDelay.toNanos());
         long delayNanos = Math.max(1L, delay.toNanos());
+        Runnable settleOnClose = () -> {
+            stopLooping(looping);
+            status.completeExceptionally(new RejectedExecutionException("Eidos execution engine closed; periodic task stopped"));
+        };
+        closeSettlers.add(settleOnClose);
 
         Runnable[] scheduleNext = new Runnable[1];
         Runnable trigger = () -> {
@@ -534,8 +619,9 @@ public final class ResilientExecutionEngine implements EidosExecutor {
                 });
                 currentDelegate.set(submitted);
             } catch (Throwable t) {
+                closeSettlers.remove(settleOnClose);
                 stopLooping(looping);
-                status.completeExceptionally(t);
+                status.completeExceptionally(closed ? closedBeforeRun() : t);
             }
         };
         scheduleNext[0] = () -> {
@@ -545,20 +631,23 @@ public final class ResilientExecutionEngine implements EidosExecutor {
             try {
                 currentTimer.set(timingExecutor.schedule(trigger, delayNanos, TimeUnit.NANOSECONDS));
             } catch (Throwable t) {
+                closeSettlers.remove(settleOnClose);
                 stopLooping(looping);
-                status.completeExceptionally(t);
+                status.completeExceptionally(closed ? closedBeforeRun() : t);
             }
         };
 
         try {
             currentTimer.set(timingExecutor.schedule(trigger, initialNanos, TimeUnit.NANOSECONDS));
         } catch (Throwable t) {
+            closeSettlers.remove(settleOnClose);
             stopLooping(looping);
             status.completeExceptionally(t);
             return TaskHandle.completed(status);
         }
 
         return new DefaultTaskHandle<>(status, mayInterrupt -> {
+            closeSettlers.remove(settleOnClose);
             boolean firstCancel = cancelledFlag.compareAndSet(false, true);
             ScheduledFuture<?> timer = currentTimer.get();
             boolean cancelled = timer != null && timer.cancel(mayInterrupt);

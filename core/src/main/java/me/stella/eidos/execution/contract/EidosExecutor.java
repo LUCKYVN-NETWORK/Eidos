@@ -151,6 +151,12 @@ public interface EidosExecutor extends AutoCloseable {
 
     void markShuttingDown();
 
+    /**
+     * Stops every lane. Statuses of work that had not started complete exceptionally with
+     * {@link java.util.concurrent.RejectedExecutionException}; for one-shot work that failure means the task
+     * never ran. Periodic statuses complete the same way once they stop. Work already running is interrupted
+     * and settles its own status.
+     */
     @Override
     void close();
 }
