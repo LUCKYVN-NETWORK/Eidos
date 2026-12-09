@@ -234,98 +234,73 @@ class PacketConnectionStressBenchmarkTest {
         frames.clearAllPipelines();
     }
 
+    /**
+     * The shaper paces a mega payload on its own (virtual) thread and never on a Netty event loop, so a
+     * keep-alive queued on the viewer's loop waits at most for the chunks released in the current burst. The
+     * event loop is modelled on a logical clock (1 ms of loop work per sent chunk, drained by each pacing pause),
+     * which makes the bound independent of machine load.
+     */
     @Test
     void megaPayloadChunkPacingPreservesOrderAndKeepsKeepAliveLatencyBounded() throws Exception {
-        // Simulate 8 shared Netty event-loop threads (Paper/Leaf netty-threads=8)
-        ExecutorService[] nettyLoops = new ExecutorService[8];
-        for (int i = 0; i < 8; i++) {
-            final int loopIndex = i;
-            nettyLoops[i] = Executors.newSingleThreadExecutor(r -> {
-                Thread t = new Thread(r, "netty-loop-" + loopIndex);
-                t.setDaemon(true);
-                return t;
-            });
+        List<Object> megaPayload = new ArrayList<>(1200);
+        for (int i = 0; i < 1200; i++) {
+            megaPayload.add(new FakePlatformBridge.PacketRecord("PART", i, "payload"));
         }
+        long burstChunks = 2;
 
-        try {
-            TrafficShaperConfig config = TrafficShaperConfig.builder()
-                    .maxBundlePackets(128)
-                    .maxBytesPerViewerPerTick(12_288)
-                    .maxChunksPerViewerPerTick(2)
-                    .pacingDelayMillis(10L)
-                    .build();
-            ConnectionTrafficShaper shaper = new ConnectionTrafficShaper(bridge, config);
-            UUID viewer = UUID.randomUUID();
-            Object handle = bridge.createHandle(viewer);
-
-            // Build 1,200 ordered packets (~76.8 KiB)
-            List<Object> megaPayload = new ArrayList<>(1200);
-            for (int i = 0; i < 1200; i++) {
-                megaPayload.add(new FakePlatformBridge.PacketRecord("PART", i, "payload"));
-            }
-
-            ExecutorService viewerLoop = nettyLoops[Math.abs(viewer.hashCode()) % 8];
-            List<Long> keepAliveLatenciesMicros = Collections.synchronizedList(new ArrayList<>());
-            CountDownLatch keepAliveDone = new CountDownLatch(15);
-
-            // Inject periodic KeepAlive probes onto the same Netty event-loop thread
-            Thread probeThread = new Thread(() -> {
-                for (int k = 0; k < 15; k++) {
-                    long submitted = System.nanoTime();
-                    viewerLoop.execute(() -> {
-                        keepAliveLatenciesMicros.add((System.nanoTime() - submitted) / 1_000L);
-                        keepAliveDone.countDown();
-                    });
-                    try {
-                        Thread.sleep(6);
-                    } catch (InterruptedException ignored) {
-                        break;
-                    }
-                }
-            });
-            probeThread.start();
-
-            // Deliver mega payload on virtual thread, routing each chunk's wire encoding onto viewerLoop
-            List<Object> chunks = bridge.coalesceBounded(megaPayload, config.maxBundlePackets());
-            assertEquals(10, chunks.size()); // ceil(1200 / 128) = 10 bounded chunks
-
-            CompletableFuture<Void> delivery = engine.run(ExecutionMode.VIRTUAL, () -> {
-                shaper.deliverPreCoalesced(viewer, handle, chunks, PacketPriority.NORMAL);
-                // Simulate Netty flush work proportional to chunk size
-                for (Object sent : bridge.packetsFor(viewer)) {
-                    viewerLoop.execute(() -> {
-                        try {
-                            // ~1ms simulated encode/compress per 128-packet chunk
-                            Thread.sleep(1);
-                        } catch (InterruptedException ignored) {
-                        }
-                        assertNotNull(sent);
-                    });
-                }
-            });
-
-            delivery.get(5, TimeUnit.SECONDS);
-            assertTrue(keepAliveDone.await(5, TimeUnit.SECONDS));
-            probeThread.join(1000);
-
-            // Verify strict FIFO order of all 1,200 packets & chunk pacing
-            List<FakePlatformBridge.PacketRecord> delivered = bridge.flattenedPacketsFor(viewer);
-            assertEquals(1200, delivered.size());
-            for (int i = 0; i < 1200; i++) {
-                assertEquals(i, delivered.get(i).entityId());
-            }
-            assertTrue(shaper.pacedChunks() >= 8L);
-
-            // Verify p99 KeepAlive drain latency stays well below 25ms
-            List<Long> sorted = new ArrayList<>(keepAliveLatenciesMicros);
-            Collections.sort(sorted);
-            long p99Micros = sorted.get((int) Math.min(sorted.size() - 1, Math.ceil(sorted.size() * 0.99) - 1));
-            assertTrue(p99Micros < 25_000L, "p99 KeepAlive drain latency too high: " + p99Micros + " us");
-        } finally {
-            for (ExecutorService loop : nettyLoops) {
-                loop.shutdownNow();
-            }
+        // paced: keep-alive backlog never exceeds the chunks of one burst
+        PacedRun paced = runPaced(megaPayload, 10L, (int) burstChunks);
+        assertEquals(1200, paced.delivered.size());
+        for (int i = 0; i < 1200; i++) {
+            assertEquals(i, paced.delivered.get(i).entityId());
         }
+        assertTrue(paced.shaper.pacedChunks() >= 8L);
+        assertTrue(paced.maxKeepAliveWaitMillis <= burstChunks,
+                "keep-alive waits behind " + paced.maxKeepAliveWaitMillis + " ms of chunk work");
+
+        // unpaced control: the same payload released at once makes a keep-alive wait for every chunk
+        PacedRun unpaced = runPaced(megaPayload, 0L, (int) burstChunks);
+        assertEquals(1200, unpaced.delivered.size());
+        assertEquals(10L, unpaced.maxKeepAliveWaitMillis, "control: all 10 chunks queue ahead of the keep-alive");
+    }
+
+    private record PacedRun(ConnectionTrafficShaper shaper,
+                            List<FakePlatformBridge.PacketRecord> delivered,
+                            long maxKeepAliveWaitMillis) {
+    }
+
+    private PacedRun runPaced(List<Object> megaPayload, long pacingDelayMillis, int burstChunks) {
+        TrafficShaperConfig config = TrafficShaperConfig.builder()
+                .maxBundlePackets(128)
+                .maxBytesPerViewerPerTick(12_288)
+                .maxChunksPerViewerPerTick(burstChunks)
+                .pacingDelayMillis(pacingDelayMillis)
+                .build();
+        UUID viewer = UUID.randomUUID();
+        Object handle = bridge.createHandle(viewer);
+        // Logical event loop: one millisecond of encode work per chunk sent, drained as logical time passes.
+        long[] backlogMillis = {0L};
+        long[] logicalNow = {0L};
+        int[] observed = {0};
+        long[] maxWait = {0L};
+        Runnable observe = () -> {
+            int total = bridge.deliveries().size();
+            backlogMillis[0] += total - observed[0];
+            observed[0] = total;
+            maxWait[0] = Math.max(maxWait[0], backlogMillis[0]); // a keep-alive queued now waits for the backlog
+        };
+        ConnectionTrafficShaper shaper = new ConnectionTrafficShaper(bridge, config, SwiftNetworkProfile.DEFAULT,
+                () -> logicalNow[0], millis -> {
+            observe.run();
+            logicalNow[0] += millis;
+            backlogMillis[0] = Math.max(0L, backlogMillis[0] - millis);
+        });
+        bridge.clearDeliveries();
+        List<Object> chunks = bridge.coalesceBounded(megaPayload, config.maxBundlePackets());
+        assertEquals(10, chunks.size()); // ceil(1200 / 128) = 10 bounded chunks
+        shaper.deliverPreCoalesced(viewer, handle, chunks, PacketPriority.NORMAL);
+        observe.run();
+        return new PacedRun(shaper, bridge.flattenedPacketsFor(viewer), maxWait[0]);
     }
 
     @Test

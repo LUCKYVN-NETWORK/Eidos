@@ -74,6 +74,7 @@ public final class ConnectionTrafficShaper {
     private final SwiftNetworkProfile swiftProfile;
     private final ViewerBackpressure backpressure;
     private final LongSupplier clockMillis;
+    private final Pacer pacer;
     private final ConcurrentHashMap<UUID, ViewerBudget> budgets = new ConcurrentHashMap<>();
 
     private final LongAdder shedBackpressurePackets = new LongAdder();
@@ -94,10 +95,25 @@ public final class ConnectionTrafficShaper {
         this(bridge, config, swiftProfile, System::currentTimeMillis);
     }
 
+    /** Blocks the delivering thread between paced chunks. Replaceable so tests can run pacing on a logical clock. */
+    @FunctionalInterface
+    public interface Pacer {
+        void pause(long millis) throws InterruptedException;
+    }
+
     public ConnectionTrafficShaper(PlatformBridge bridge,
                                    TrafficShaperConfig config,
                                    SwiftNetworkProfile swiftProfile,
                                    LongSupplier clockMillis) {
+        this(bridge, config, swiftProfile, clockMillis, Thread::sleep);
+    }
+
+    public ConnectionTrafficShaper(PlatformBridge bridge,
+                                   TrafficShaperConfig config,
+                                   SwiftNetworkProfile swiftProfile,
+                                   LongSupplier clockMillis,
+                                   Pacer pacer) {
+        this.pacer = Objects.requireNonNull(pacer, "pacer cannot be null");
         this.bridge = Objects.requireNonNull(bridge, "bridge cannot be null");
         this.config = Objects.requireNonNull(config, "config cannot be null");
         this.swiftProfile = swiftProfile == null ? SwiftNetworkProfile.DEFAULT : swiftProfile;
@@ -199,7 +215,7 @@ public final class ConnectionTrafficShaper {
                         ? config.pacingDelayMillis() * 2L
                         : config.pacingDelayMillis();
                 try {
-                    Thread.sleep(delayMs);
+                    pacer.pause(delayMs);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     return;
