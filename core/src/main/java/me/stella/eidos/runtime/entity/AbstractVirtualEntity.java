@@ -104,7 +104,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             return;
         }
         if (applyPosition(newPosition)) {
-            manager.recalculateForViewers(logicalViewers);
+            manager.markBudgetsDirty(logicalViewers);
         }
     }
 
@@ -142,7 +142,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             return;
         }
         this.visible = visible;
-        manager.recalculateForViewers(logicalViewers);
+        manager.markBudgetsDirty(logicalViewers);
     }
 
     @Override
@@ -151,7 +151,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             return;
         }
         visibilityLocked = true;
-        manager.recalculateForViewers(logicalViewers);
+        manager.markBudgetsDirty(logicalViewers);
     }
 
     @Override
@@ -160,7 +160,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             return;
         }
         visibilityLocked = false;
-        manager.recalculateForViewers(logicalViewers);
+        manager.markBudgetsDirty(logicalViewers);
     }
 
     @Override
@@ -170,7 +170,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         }
         if (logicalViewers.add(playerId)) {
             manager.registerLogicalViewer(playerId, this);
-            manager.recalculateRenderBudget(playerId);
+            manager.markBudgetDirty(playerId);
         }
     }
 
@@ -185,7 +185,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             instanceBlacklist.remove(playerId);
             decimatedViewers.remove(playerId);
             despawnFor(playerId);
-            manager.recalculateRenderBudget(playerId);
+            manager.markBudgetDirty(playerId);
         }
     }
 
@@ -205,14 +205,14 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             return;
         }
         if (pinnedViewers.add(playerId)) {
-            manager.recalculateRenderBudget(playerId);
+            manager.markBudgetDirty(playerId);
         }
     }
 
     @Override
     public final void unpinViewer(UUID playerId) {
         if (playerId != null && pinnedViewers.remove(playerId)) {
-            manager.recalculateRenderBudget(playerId);
+            manager.markBudgetDirty(playerId);
         }
     }
 
@@ -227,7 +227,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         }
         boolean changed = blacklisted ? instanceBlacklist.add(playerId) : instanceBlacklist.remove(playerId);
         if (changed) {
-            manager.recalculateRenderBudget(playerId);
+            manager.markBudgetDirty(playerId);
         }
     }
 

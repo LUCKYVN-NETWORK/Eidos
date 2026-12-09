@@ -139,7 +139,9 @@ class PacketConnectionStressBenchmarkTest {
             }
             stands.add(stand);
         }
-        awaitCondition(() -> stands.get(49).renderedViewers().size() == 200, 3000);
+        awaitCondition(() -> stands.stream().allMatch(st -> st.renderedViewers().size() == 200), 5000);
+        awaitCondition(() -> bridge.packetsFor(viewers.get(199)).size() >= 1, 3000);
+        Thread.sleep(300);
         bridge.clearDeliveries();
         long coalesceBefore = bridge.coalesceCalls();
 
@@ -483,6 +485,8 @@ class PacketConnectionStressBenchmarkTest {
         );
         display.addViewer(viewer);
         awaitCondition(() -> display.isRenderedFor(viewer), 2000);
+        awaitCondition(() -> bridge.flattenedPacketsFor(viewer).size() >= 1, 2000);
+        Thread.sleep(100);
         bridge.clearDeliveries();
 
         // Simulate CRITICAL congestion (above 2 MiB default mark); 3 updates -> seq 1..6 are all decimated (none % 8 == 0)

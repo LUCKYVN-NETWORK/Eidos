@@ -4,6 +4,7 @@ import me.stella.eidos.execution.contract.EidosExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
 import me.stella.eidos.platform.bridge.PlatformBridge;
+import me.stella.eidos.platform.network.PacketFrame;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
 import me.stella.eidos.platform.network.PacketPriority;
 import me.stella.eidos.platform.spatial.PlayerSnapshot;
@@ -23,18 +24,26 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.time.Duration;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Centralized virtual entity lifecycle, distance-budget culling, and targeted cleanup manager.
  * Operates exclusively on UUIDs and {@link PlayerSpatialIndex} snapshots (zero off-thread Bukkit calls).
  */
 public final class VirtualEntityManager {
+
+    /** Squared-distance factor for entities already rendered: a newcomer must be roughly 10% closer to displace one. */
+    private static final double INCUMBENT_DISTANCE_FACTOR = 0.826;
+    private static final long DRAIN_INTERVAL_NANOS = 50_000_000L;
 
     private record RankedEntity(AbstractVirtualEntity entity, boolean pinned, double distanceSq)
             implements Comparable<RankedEntity> {
@@ -58,6 +67,10 @@ public final class VirtualEntityManager {
     private final ConcurrentHashMap<Integer, AbstractVirtualEntity> activeEntities = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<UUID, Set<AbstractVirtualEntity>> playerLogicalViews = new ConcurrentHashMap<>();
     private final Set<UUID> globalViewerBlacklist = ConcurrentHashMap.newKeySet();
+
+    private final Set<UUID> dirtyBudgets = ConcurrentHashMap.newKeySet();
+    private final AtomicBoolean drainScheduled = new AtomicBoolean(false);
+    private volatile long lastDrainStartNanos = System.nanoTime() - DRAIN_INTERVAL_NANOS;
 
     private volatile int clientViewLimit;
     private volatile ExecutionMode executionMode;
@@ -222,7 +235,7 @@ public final class VirtualEntityManager {
         }
         boolean changed = blacklisted ? globalViewerBlacklist.add(playerId) : globalViewerBlacklist.remove(playerId);
         if (changed) {
-            recalculateRenderBudget(playerId);
+            markBudgetDirty(playerId);
         }
     }
 
@@ -252,8 +265,82 @@ public final class VirtualEntityManager {
     }
 
     public void recalculateForViewers(Collection<UUID> viewerIds) {
+        markBudgetsDirty(viewerIds);
+    }
+
+    /**
+     * Queues a render-budget recalculation for {@code viewerId} on the async lane. Requests arriving while a
+     * drain is pending coalesce, and drains start at most once per 50 ms.
+     */
+    public void markBudgetDirty(UUID viewerId) {
+        if (viewerId == null) {
+            return;
+        }
+        dirtyBudgets.add(viewerId);
+        requestDrain();
+    }
+
+    public void markBudgetsDirty(Collection<UUID> viewerIds) {
+        if (viewerIds == null || viewerIds.isEmpty()) {
+            return;
+        }
         for (UUID viewerId : viewerIds) {
-            recalculateRenderBudget(viewerId);
+            if (viewerId != null) {
+                dirtyBudgets.add(viewerId);
+            }
+        }
+        requestDrain();
+    }
+
+    private void requestDrain() {
+        if (!drainScheduled.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            long wait = DRAIN_INTERVAL_NANOS - (System.nanoTime() - lastDrainStartNanos);
+            boolean accepted;
+            if (wait <= 0) {
+                accepted = executor.tryExecute(ExecutionMode.ASYNC, this::drainDirtyBudgets);
+            } else {
+                executor.schedule(ExecutionMode.ASYNC, Duration.ofNanos(wait), this::drainDirtyBudgets);
+                accepted = true;
+            }
+            if (!accepted) {
+                abandonDrain();
+            }
+        } catch (RejectedExecutionException e) {
+            abandonDrain();
+        }
+    }
+
+    private void abandonDrain() {
+        drainScheduled.set(false);
+        dirtyBudgets.clear();
+    }
+
+    private void drainDirtyBudgets() {
+        lastDrainStartNanos = System.nanoTime();
+        try (PacketFrame frame = frameCoordinator.openFrame()) {
+            Iterator<UUID> iterator = dirtyBudgets.iterator();
+            while (iterator.hasNext()) {
+                UUID viewerId = iterator.next();
+                iterator.remove();
+                try {
+                    recalculateRenderBudget(viewerId);
+                } catch (Throwable t) {
+                    executor.reportUnhandled("VirtualEntityManager budget", t);
+                }
+                if (!iterator.hasNext()) {
+                    iterator = dirtyBudgets.iterator();
+                }
+            }
+        } catch (Throwable t) {
+            executor.reportUnhandled("VirtualEntityManager budget", t);
+        } finally {
+            drainScheduled.set(false);
+        }
+        if (!dirtyBudgets.isEmpty()) {
+            requestDrain();
         }
     }
 
@@ -285,7 +372,11 @@ public final class VirtualEntityManager {
                 continue;
             }
             double distSq = pos.distanceSquared(viewerPoint.x(), viewerPoint.y(), viewerPoint.z());
-            candidates.add(new RankedEntity(entity, entity.isPinnedFor(viewerId), distSq));
+            boolean pinned = entity.isPinnedFor(viewerId);
+            if (!pinned && entity.isDesiredFor(viewerId)) {
+                distSq *= INCUMBENT_DISTANCE_FACTOR;
+            }
+            candidates.add(new RankedEntity(entity, pinned, distSq));
         }
 
         if (candidates.isEmpty()) {
@@ -312,6 +403,7 @@ public final class VirtualEntityManager {
             return;
         }
         globalViewerBlacklist.remove(viewerId);
+        dirtyBudgets.remove(viewerId);
         Set<AbstractVirtualEntity> logical = playerLogicalViews.remove(viewerId);
         if (logical != null) {
             for (AbstractVirtualEntity entity : logical) {
@@ -331,7 +423,7 @@ public final class VirtualEntityManager {
         for (AbstractVirtualEntity entity : logical) {
             entity.clearRenderedOnWorldChange(viewerId);
         }
-        recalculateRenderBudget(viewerId);
+        markBudgetDirty(viewerId);
     }
 
     /**
@@ -358,6 +450,7 @@ public final class VirtualEntityManager {
             int[] ids = entry.getValue().stream().mapToInt(Integer::intValue).toArray();
             bridge.sendPacketToHandle(handle, bridge.createRemoveEntitiesPacket(ids));
         }
+        dirtyBudgets.clear();
         activeEntities.clear();
         playerLogicalViews.clear();
         globalViewerBlacklist.clear();
