@@ -79,6 +79,29 @@ Eidos/
 
 ---
 
+## 3a. Plugin Scopes & Reload Guard
+
+Paper disables a plugin as `PluginDisableEvent` → the plugin's `onDisable` → its class loader closes → its tasks are cancelled and listeners unregistered. Anything still running after `onDisable` returns fails ("zip file closed"). PlugManX `reload` is unload + load with a fresh class loader and does not reload dependents; `disable` then `enable`, and `restart`, cannot work because a disabled plugin cannot be re-enabled from its closed jar.
+
+- **Scope per plugin (`EidosScope`)**: `EidosService.scope(Plugin)` / `scope(String)` returns the one open `PluginScope` of a plugin, created on first use. `PluginScopes` keys scopes by lower-cased plugin name, so no `Plugin` reference is retained. A closed scope is replaced by a fresh one on the next call.
+- **Ownership by identity tag**: the `PluginScope` object is the owner tag. `VirtualEntityManager.claim(entity, scope)` and `ComponentRegistry.register(key, scope)` record it and compare by identity, so `destroyOwnedBy(scope)` / `unregisterOwnedBy(scope)` touch only that scope's entities and components. A reloaded plugin gets a new scope and cannot collide with its predecessor's leftovers.
+- **Scoped executor**: `ScopedExecutor` is a revocable view of the shared `EidosExecutor`. It tracks its own scheduled handles and running-task count. `close(wait)` refuses new work, cancels delayed and periodic tasks, skips queued tasks that have not started (statuses fail with `RejectedExecutionException`), and waits for running ones. The shared executor and other plugins' work are unaffected.
+- **Close order**: hooks, then executor, then entities, then components.
+  - Hooks (`onClose`, last registered first, failures logged and isolated) run first while the scope's executor still accepts work, so a hook may cancel or flush its own tasks.
+  - The executor closes next so no task of the plugin can create entities or components after they are swept; the wait is 2 s and a warning is logged if tasks outlive it.
+  - Entities despawn after that (one batched remove packet per viewer), then components unregister so the reloaded plugin can register the same ids.
+  - Registration calls claim ownership first and check the scope state after, so anything registered during a close is either swept by it or undone by the registering call (`IllegalStateException`).
+- **Timing**: `PluginScopes` listens to `PluginDisableEvent` at `MONITOR` and closes the scope there, before the owner's `onDisable`, while its classes still load. By `onDisable` the scope already refuses new work. `close()` is idempotent and may also be called manually.
+- **Runtime shutdown**: `EidosRuntime.shutdown()` calls `PluginScopes.closeAll()` before `markShuttingDown()`, so consumer hooks and tasks run against a live runtime. `closeAll` uses immediate removal (`close(true)`): entity removals are sent on the calling thread because the viewer pipelines are cleared right after and queued pipeline work may never run. After `closeAll`, `scope(...)` throws `IllegalStateException`.
+- **Engine close wait**: `ResilientExecutionEngine.close()` waits up to 3 s by default for running tasks and logs a warning if they outlive it. The wait is skipped when `close()` is called from one of the engine's own threads, which cannot wait for itself.
+- **Reload guard (`ReloadGuard`)**: a `HIGHEST`-priority listener on `PlayerCommandPreprocessEvent` and `ServerCommandEvent` for `plugman` / `plugmanx` (namespaced or not).
+  - Cancels `reload`, `unload` and `disable` naming Eidos, and `reload all|*`, while `EidosRuntime.dependents()` is non-empty. Dependents are enabled plugins declaring Eidos in `depend` / `softdepend`, plus plugins with an open scope.
+  - Always cancels `restart` naming Eidos. Other commands are untouched; an evaluation error allows the command.
+  - Registered only when the runtime has an owner plugin and `reload-guard.enabled` (default `true`) is set.
+  - Consumers reload with `/plugman reload <Consumer>`; updating Eidos with dependents present needs a server restart.
+
+---
+
 ## 4. Integration Instructions
 
 ### Mode A: Standalone Shared Plugin (Recommended for LuckyVN Network)
