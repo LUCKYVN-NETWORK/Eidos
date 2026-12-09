@@ -61,4 +61,28 @@ class ReloadGuardTest {
     void nullInputsAllowed() {
         assertFalse(ReloadGuard.evaluate(null, "Eidos", DEPS).blocked());
     }
+
+    /**
+     * Bukkit dispatches player, console and RCON commands as three events, and RCON's has its own handler
+     * list: a handler for ServerCommandEvent alone lets RCON through.
+     */
+    @Test
+    void handlesEveryCommandSource() {
+        for (Class<?> eventType : java.util.List.of(
+                org.bukkit.event.player.PlayerCommandPreprocessEvent.class,
+                org.bukkit.event.server.ServerCommandEvent.class,
+                org.bukkit.event.server.RemoteServerCommandEvent.class)) {
+            boolean handled = java.util.Arrays.stream(ReloadGuard.class.getDeclaredMethods())
+                    .anyMatch(m -> m.isAnnotationPresent(org.bukkit.event.EventHandler.class)
+                            && m.getParameterCount() == 1 && m.getParameterTypes()[0] == eventType);
+            assertTrue(handled, "no handler for " + eventType.getSimpleName());
+        }
+    }
+
+    @Test
+    void reloadAllMessageNamesEidos() {
+        ReloadGuard.Verdict v = ReloadGuard.evaluate("plugman reload all", "Eidos", java.util.List.of("Addon"));
+        assertTrue(v.blocked());
+        assertTrue(v.message().contains("depend on Eidos"), v.message());
+    }
 }

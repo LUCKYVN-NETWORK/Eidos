@@ -5,6 +5,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.event.server.RemoteServerCommandEvent;
 import org.bukkit.event.server.ServerCommandEvent;
 
 import java.util.ArrayList;
@@ -62,6 +63,17 @@ public final class ReloadGuard implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onServerCommand(ServerCommandEvent event) {
+        if (apply(event.getSender(), event.getCommand())) {
+            event.setCancelled(true);
+        }
+    }
+
+    /**
+     * RCON commands. {@link RemoteServerCommandEvent} has its own handler list, so a listener for
+     * {@link ServerCommandEvent} never receives it.
+     */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onRemoteCommand(RemoteServerCommandEvent event) {
         if (apply(event.getSender(), event.getCommand())) {
             event.setCancelled(true);
         }
@@ -135,7 +147,7 @@ public final class ReloadGuard implements Listener {
             return Verdict.allow();
         }
         return Verdict.block("Cannot " + action + (reloadsAll && !namesEidos ? " all plugins" : " " + eidosName)
-                + " while these plugins depend on it: " + String.join(", ", dependents)
+                + " while these plugins depend on " + eidosName + ": " + String.join(", ", dependents)
                 + ". Unload them first, or restart the server.");
     }
 
