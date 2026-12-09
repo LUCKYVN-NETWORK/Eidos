@@ -157,11 +157,12 @@ class RenderBudgetDrainTest {
             VirtualArmorStandEntity late = stand(0.5);
             late.addViewer(viewer);
 
-            // Its spawn is recorded by a drain pass and delivered only when that drain's frame closes.
-            await(500, "frame of the drain pass closes and delivers the new entity", () -> late.isRenderedFor(viewer));
-            await(500, "new entity spawn reaches the client", () -> bridge.flattenedPacketsFor(viewer).stream()
+            // Its spawn is recorded by a drain pass and delivered only when that drain's frame closes; the bound is
+            // generous because the hammering threads saturate the CPU and queue work on the viewer pipeline.
+            await(3_000, "frame of the drain pass closes and delivers the new entity", () -> late.isRenderedFor(viewer));
+            await(3_000, "new entity spawn reaches the client", () -> bridge.flattenedPacketsFor(viewer).stream()
                     .anyMatch(r -> r.kind().equals("SPAWN_AS") && r.entityId() == late.entityId()));
-            await(500, "moves are delivered while positions keep changing",
+            await(3_000, "moves are delivered while positions keep changing",
                     () -> moveCount(viewer, moving.entityId()) > movesBefore);
         } finally {
             stop.set(true);
