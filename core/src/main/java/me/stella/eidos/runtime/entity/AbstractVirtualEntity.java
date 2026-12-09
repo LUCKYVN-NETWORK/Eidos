@@ -58,7 +58,8 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
     /**
      * Seam for tests that need a re-add to land inside the render handshake: called with {@code "rendered"}
      * right after a spawn marks the viewer rendered and with {@code "abandon"} right before an abandoned
-     * spawn clears that mark. Always {@code null} in production.
+     * spawn clears that mark, and with {@code "sync"} after a logical-registration sync read the viewer set but
+     * before it updates the manager's index. Always {@code null} in production.
      */
     volatile Consumer<String> handshakeHook;
 
@@ -205,6 +206,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         boolean logical;
         do {
             logical = logicalViewers.contains(playerId);
+            handshake("sync");
             if (logical) {
                 manager.registerLogicalViewer(playerId, this);
             } else {

@@ -235,6 +235,42 @@ class RenderRaceTest {
                 () -> !clientShows(v, e) && !e.isRenderedFor(v) && !e.isDesiredFor(v));
     }
 
+    @SuppressWarnings("unchecked")
+    private boolean indexedForViewer(UUID viewer, VirtualArmorStandEntity e) throws Exception {
+        java.lang.reflect.Field f = VirtualEntityManager.class.getDeclaredField("playerLogicalViews");
+        f.setAccessible(true);
+        java.util.Set<?> set = ((Map<UUID, java.util.Set<?>>) f.get(manager)).get(viewer);
+        return set != null && set.contains(e);
+    }
+
+    /**
+     * A remove that completes between an add's viewer-set update and its index update leaves the add holding a
+     * stale "registered" decision; the sync loop must re-read the set and undo it. A single pass would leave the
+     * entity indexed for a viewer it no longer has.
+     */
+    @Test
+    void logicalRegistrationRetriesWhenRemoveInterleaves() throws Exception {
+        UUID v = viewer();
+        VirtualArmorStandEntity e = manager.createArmorStand(EntityPosition.of(world, 3, 64, 0), ArmorStandState.DEFAULT);
+        AtomicBoolean interleaved = new AtomicBoolean();
+        e.handshakeHook = point -> {
+            if (point.equals("sync") && interleaved.compareAndSet(false, true)) {
+                Thread other = new Thread(() -> e.removeViewer(v), "interleaved-remove");
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        e.addViewer(v);
+
+        assertTrue(interleaved.get(), "the interleaving point was reached");
+        assertTrue(e.logicalViewers().isEmpty(), "the viewer was removed");
+        assertTrue(!indexedForViewer(v, e), "the index agrees with the viewer set");
+    }
+
     @Test
     void reAddDuringAbandonedSpawnIsHealed() throws Exception {
         UUID v = viewer();
