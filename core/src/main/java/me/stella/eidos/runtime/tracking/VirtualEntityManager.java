@@ -244,17 +244,19 @@ public final class VirtualEntityManager {
     }
 
     public void registerLogicalViewer(UUID playerId, AbstractVirtualEntity entity) {
-        playerLogicalViews.computeIfAbsent(playerId, ignored -> ConcurrentHashMap.newKeySet()).add(entity);
+        // Atomic per key: a concurrent unregister cannot drop the set between its lookup and this add.
+        playerLogicalViews.compute(playerId, (ignored, set) -> {
+            Set<AbstractVirtualEntity> target = set != null ? set : ConcurrentHashMap.newKeySet();
+            target.add(entity);
+            return target;
+        });
     }
 
     public void unregisterLogicalViewer(UUID playerId, AbstractVirtualEntity entity) {
-        Set<AbstractVirtualEntity> set = playerLogicalViews.get(playerId);
-        if (set != null) {
+        playerLogicalViews.computeIfPresent(playerId, (ignored, set) -> {
             set.remove(entity);
-            if (set.isEmpty()) {
-                playerLogicalViews.remove(playerId, set);
-            }
-        }
+            return set.isEmpty() ? null : set;
+        });
     }
 
     public void unregisterEntity(AbstractVirtualEntity entity, Collection<UUID> logicalViewers) {

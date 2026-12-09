@@ -169,7 +169,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             return;
         }
         if (logicalViewers.add(playerId)) {
-            manager.registerLogicalViewer(playerId, this);
+            syncLogicalRegistration(playerId);
             manager.markBudgetDirty(playerId);
         }
     }
@@ -180,13 +180,31 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             return;
         }
         if (logicalViewers.remove(playerId)) {
-            manager.unregisterLogicalViewer(playerId, this);
+            syncLogicalRegistration(playerId);
             pinnedViewers.remove(playerId);
             instanceBlacklist.remove(playerId);
             decimatedViewers.remove(playerId);
             despawnFor(playerId);
             manager.markBudgetDirty(playerId);
         }
+    }
+
+    /**
+     * Makes the manager's per-viewer index agree with {@link #logicalViewers}. Concurrent add/remove calls for
+     * one viewer can apply their index updates in the opposite order of their set updates; re-reading the set
+     * after each update means the last updater to finish leaves the index matching it, so a quit finds every
+     * entity that still holds state for the viewer.
+     */
+    private void syncLogicalRegistration(UUID playerId) {
+        boolean logical;
+        do {
+            logical = logicalViewers.contains(playerId);
+            if (logical) {
+                manager.registerLogicalViewer(playerId, this);
+            } else {
+                manager.unregisterLogicalViewer(playerId, this);
+            }
+        } while (logical != logicalViewers.contains(playerId));
     }
 
     @Override
