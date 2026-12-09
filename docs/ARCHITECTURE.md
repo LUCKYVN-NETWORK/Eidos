@@ -64,6 +64,17 @@ Eidos/
   - `executor.fire(flow[, input[, onFailure]])` runs a flow nobody waits on with no result future; unhandled failures go to `onFailure` or `EidosExecutor.reportUnhandled` (logged by the engine). `PlayerSpatialIndex` refreshes this way: capture on `SYNC`, build and publish on `VIRTUAL`.
   - A single hop that needs no result can implement `AbandonableTask` and go through `tryExecute` (one object per hop); `PacketFrameCoordinator` hands each frame to the virtual lane this way.
 - **Per-Viewer Ordering**: `SerialPipeline` guarantees strict per-viewer FIFO delivery without blocking callers.
+- **Main-Thread `SYNC` Queue**: `BukkitSyncDispatcher` runs main-thread callers in place; off-main hops go through one `ConcurrentLinkedQueue` drained by a single on-demand Bukkit task (no idle timer, one scheduler task per burst rather than per hop).
+  - Hops run FIFO with per-task failure isolation. Each drain runs only the work queued when it started, so a busy producer cannot hold the tick.
+  - `markShuttingDown()` fails queued hops and pending `scheduleSync` / periodic statuses with `RejectedExecutionException`. Bukkit cancels a plugin's tasks at disable and never completes their futures, so consumers must call `EidosRuntime.close()` in `onDisable`. Each hop runs or is refused exactly once, including hops racing shutdown.
+  - Fire-and-forget `SYNC` hops are wrapped (`SyncHop`) so an `AbandonableTask` dropped unrun is told it was abandoned. Bukkit calls go through a package-private `MainThreadHost` seam so the queue is tested offline.
+- **Main-Thread `VIRTUAL` Spawner**: a `VIRTUAL` dispatch from the main thread is queued for one spawner virtual thread that starts the task threads in queue order; other threads start virtual threads directly, so creation stays parallel under load. The caller's context `ClassLoader` is captured on the calling thread.
+  - Main-thread caller cost is ~120 B and 80-130 ns per dispatch (direct start: ~600 B, ~1.4 us); idle start latency p50 is 18-37 us (direct: 10-16 us).
+  - `close()` drains the queue and settles each unstarted task exactly once.
+- **Close Settlement**: every status the engine hands out completes by `close()`. A one-shot status failed with `RejectedExecutionException` by close means the task never ran.
+  - `submit` hands pools a `StatusTask` (a `FutureTask`, keeping JDK cancel/interrupt semantics) that close fails when dropped unrun.
+  - One-shot timers carry a `PENDING` / `DISPATCHED` / `SETTLED` state decided by one CAS and register a settler before scheduling, so close finds every earlier timer and later ones are rejected and settled on the spot. The settlers registry is touched only by `schedule*` calls, not `submit` / `execute`.
+  - Periodic statuses fail when stopped. An `AbandonableTask` dropped unrun (a `LaneFlow` run, the `PacketFrameCoordinator` frame job) is told it was abandoned.
 
 ---
 
