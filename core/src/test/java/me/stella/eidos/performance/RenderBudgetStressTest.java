@@ -1,0 +1,388 @@
+package me.stella.eidos.performance;
+
+import me.stella.eidos.execution.contract.ExecutionMode;
+import me.stella.eidos.execution.engine.ResilientExecutionEngine;
+import me.stella.eidos.platform.bridge.ClientProtocolGate;
+import me.stella.eidos.platform.network.PacketFrameCoordinator;
+import me.stella.eidos.platform.spatial.PlayerSnapshot;
+import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
+import me.stella.eidos.runtime.entity.VirtualArmorStandEntity;
+import me.stella.eidos.runtime.model.ArmorStandState;
+import me.stella.eidos.runtime.model.EntityPosition;
+import me.stella.eidos.runtime.tracking.VirtualEntityManager;
+import me.stella.eidos.testsupport.FakePlatformBridge;
+import me.stella.eidos.testsupport.FakeSyncDispatcher;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.Random;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.concurrent.atomic.LongAdder;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Concurrency stress for render-budget bookkeeping: eight threads mix viewer, position, pin, destroy, create and
+ * viewer quit/rejoin operations on a shared entity pool, then the system quiesces and the end state must hold the
+ * ghost-entity invariants and agree with what the viewers' clients were sent.
+ */
+class RenderBudgetStressTest {
+
+    private static final int THREADS = 8;
+    private static final int POOL = 100;
+    private static final int VIEWERS = 16;
+    /** Viewers below this index never quit mid-run, so their client view can be compared with server state. */
+    private static final int STABLE_VIEWERS = 12;
+    private static final int VIEW_LIMIT = 10;
+    private static final long RUN_MILLIS = 3_000L;
+    private static final long QUIET_MILLIS = 300L;
+    private static final long QUIESCE_TIMEOUT_MILLIS = 30_000L;
+
+    private final Queue<String> problems = new ConcurrentLinkedQueue<>();
+    private final Logger log = Logger.getLogger("RenderBudgetStressTest");
+    private final Handler problemHandler = new Handler() {
+        @Override
+        public void publish(LogRecord record) {
+            if (record.getLevel().intValue() >= Level.WARNING.intValue() || record.getThrown() != null) {
+                problems.add("log " + record.getLevel() + ": " + record.getMessage()
+                        + (record.getThrown() == null ? "" : " / " + record.getThrown()));
+            }
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void close() {
+        }
+    };
+
+    private FakeSyncDispatcher sync;
+    private ResilientExecutionEngine engine;
+    private FakePlatformBridge bridge;
+    private PlayerSpatialIndex spatialIndex;
+    private PacketFrameCoordinator frameCoordinator;
+    private VirtualEntityManager manager;
+    private final UUID world = UUID.randomUUID();
+    private final List<UUID> viewers = new ArrayList<>();
+    private final List<VirtualArmorStandEntity> everCreated = new CopyOnWriteArrayList<>();
+    private final AtomicReferenceArray<VirtualArmorStandEntity> pool = new AtomicReferenceArray<>(POOL);
+    private final ReentrantReadWriteLock[] viewerLocks = new ReentrantReadWriteLock[VIEWERS];
+    private final boolean[] online = new boolean[VIEWERS]; // guarded by viewerLocks[i]
+
+    @BeforeEach
+    void setUp() {
+        log.setUseParentHandlers(false);
+        log.addHandler(problemHandler);
+        sync = new FakeSyncDispatcher();
+        engine = new ResilientExecutionEngine(log, sync, 8);
+        bridge = new FakePlatformBridge();
+        spatialIndex = new PlayerSpatialIndex(bridge, engine, log);
+        frameCoordinator = new PacketFrameCoordinator(bridge, engine, spatialIndex, log);
+        manager = new VirtualEntityManager(bridge, engine, spatialIndex, frameCoordinator, new ClientProtocolGate(),
+                VIEW_LIMIT, ExecutionMode.VIRTUAL);
+        Map<UUID, PlayerSnapshot> snapshot = new HashMap<>();
+        Random placement = new Random(7);
+        for (int i = 0; i < VIEWERS; i++) {
+            UUID v = UUID.randomUUID();
+            viewers.add(v);
+            viewerLocks[i] = new ReentrantReadWriteLock();
+            online[i] = true;
+            snapshot.put(v, new PlayerSnapshot(v, world, placement.nextDouble() * 20 - 10, 64,
+                    placement.nextDouble() * 20 - 10, bridge.createHandle(v)));
+        }
+        spatialIndex.setSnapshot(snapshot);
+    }
+
+    @AfterEach
+    void tearDown() {
+        log.removeHandler(problemHandler);
+        manager.despawnAll();
+        frameCoordinator.clearAllPipelines();
+        spatialIndex.shutdown();
+        engine.close();
+        sync.close();
+    }
+
+    @Test
+    void invariantsHoldAfterConcurrentChurnSeed1() throws Exception {
+        runScenario(1L);
+    }
+
+    @Test
+    void invariantsHoldAfterConcurrentChurnSeed2() throws Exception {
+        runScenario(20_240_607L);
+    }
+
+    @Test
+    void invariantsHoldAfterConcurrentChurnSeed3() throws Exception {
+        runScenario(0x5EEDL);
+    }
+
+    private EntityPosition randomPosition(Random random) {
+        return EntityPosition.of(world, random.nextDouble() * 40 - 20, 64, random.nextDouble() * 40 - 20);
+    }
+
+    private VirtualArmorStandEntity create(Random random) {
+        VirtualArmorStandEntity e = manager.createArmorStand(randomPosition(random), ArmorStandState.DEFAULT);
+        everCreated.add(e);
+        return e;
+    }
+
+    private void worker(int index, long seed, long endNanos, LongAdder ops, CountDownLatch start) {
+        Random random = new Random(seed * 31 + index);
+        try {
+            start.await();
+            while (System.nanoTime() < endNanos) {
+                try {
+                    oneOperation(random);
+                    ops.increment();
+                } catch (Throwable t) {
+                    problems.add("worker " + index + " threw " + t);
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void oneOperation(Random random) {
+        int slot = random.nextInt(POOL);
+        int viewerIndex = random.nextInt(VIEWERS);
+        UUID viewer = viewers.get(viewerIndex);
+        VirtualArmorStandEntity entity = pool.get(slot);
+        int roll = random.nextInt(100);
+        if (roll < 28) {
+            withOnlineViewer(viewerIndex, () -> entity.addViewer(viewer));
+        } else if (roll < 40) {
+            entity.removeViewer(viewer);
+        } else if (roll < 68) {
+            entity.setPosition(randomPosition(random));
+        } else if (roll < 76) {
+            withOnlineViewer(viewerIndex, () -> entity.pinViewer(viewer));
+        } else if (roll < 84) {
+            entity.unpinViewer(viewer);
+        } else if (roll < 90) {
+            entity.destroy();
+        } else if (roll < 96) {
+            VirtualArmorStandEntity replacement = create(random);
+            VirtualArmorStandEntity old = pool.getAndSet(slot, replacement);
+            if (old != null && random.nextBoolean()) {
+                old.destroy();
+            }
+            for (int i = 0; i < 3; i++) {
+                int vi = random.nextInt(VIEWERS);
+                UUID v = viewers.get(vi);
+                withOnlineViewer(vi, () -> replacement.addViewer(v));
+            }
+        } else if (roll < 98) {
+            quit(STABLE_VIEWERS + random.nextInt(VIEWERS - STABLE_VIEWERS));
+        } else {
+            rejoin(STABLE_VIEWERS + random.nextInt(VIEWERS - STABLE_VIEWERS));
+        }
+    }
+
+    /** Runs the action only while the viewer is online; a quit cannot interleave with the action itself. */
+    private void withOnlineViewer(int viewerIndex, Runnable action) {
+        ReentrantReadWriteLock.ReadLock lock = viewerLocks[viewerIndex].readLock();
+        lock.lock();
+        try {
+            if (online[viewerIndex]) {
+                action.run();
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void quit(int viewerIndex) {
+        ReentrantReadWriteLock.WriteLock lock = viewerLocks[viewerIndex].writeLock();
+        lock.lock();
+        try {
+            if (!online[viewerIndex]) {
+                return;
+            }
+            online[viewerIndex] = false;
+            UUID viewer = viewers.get(viewerIndex);
+            manager.handlePlayerQuit(viewer);
+            frameCoordinator.forgetViewer(viewer); // as BukkitLifecycleBridge does after the manager
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void rejoin(int viewerIndex) {
+        ReentrantReadWriteLock.WriteLock lock = viewerLocks[viewerIndex].writeLock();
+        lock.lock();
+        try {
+            online[viewerIndex] = true;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private boolean hasPipeline(UUID viewer) {
+        try {
+            // PacketFrameCoordinator has no pipeline presence accessor; read its private map.
+            Field field = PacketFrameCoordinator.class.getDeclaredField("pipelines");
+            field.setAccessible(true);
+            return ((Map<UUID, ?>) field.get(frameCoordinator)).containsKey(viewer);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** Fingerprint of everything observable; unchanged for {@link #QUIET_MILLIS} means the system settled. */
+    private long signature() {
+        long h = bridge.deliveries().size() * 1_000_003L;
+        for (VirtualArmorStandEntity e : everCreated) {
+            int local = 0;
+            for (UUID v : viewers) {
+                local = local * 3 + (e.isRenderedFor(v) ? 1 : 0) + (e.isDesiredFor(v) ? 2 : 0);
+            }
+            h = h * 31 + local + (e.isDestroyed() ? 7 : 0);
+        }
+        return h;
+    }
+
+    private void quiesce() throws InterruptedException {
+        long deadline = System.nanoTime() + QUIESCE_TIMEOUT_MILLIS * 1_000_000L;
+        long last = signature();
+        long stableSince = System.nanoTime();
+        while (System.nanoTime() < deadline) {
+            Thread.sleep(25);
+            long now = signature();
+            if (now != last) {
+                last = now;
+                stableSince = System.nanoTime();
+            } else if ((System.nanoTime() - stableSince) / 1_000_000L >= QUIET_MILLIS) {
+                return;
+            }
+        }
+        problems.add("did not quiesce within " + QUIESCE_TIMEOUT_MILLIS + " ms");
+    }
+
+    /** Entity ids a client believes exist: spawned minus removed, in delivery order. */
+    private Set<Integer> clientView(UUID viewer) {
+        Set<Integer> spawned = new HashSet<>();
+        for (FakePlatformBridge.PacketRecord record : bridge.flattenedPacketsFor(viewer)) {
+            switch (record.kind()) {
+                case "SPAWN_AS" -> spawned.add(record.entityId());
+                case "REMOVE" -> {
+                    for (int id : (int[]) record.detail()) {
+                        spawned.remove(id);
+                    }
+                }
+                default -> {
+                }
+            }
+        }
+        return spawned;
+    }
+
+    private void runScenario(long seed) throws Exception {
+        for (int i = 0; i < POOL; i++) {
+            pool.set(i, create(new Random(seed + i)));
+        }
+        Thread.UncaughtExceptionHandler handler = (t, e) -> problems.add("uncaught in " + t.getName() + ": " + e);
+        LongAdder ops = new LongAdder();
+        CountDownLatch start = new CountDownLatch(1);
+        long endNanos = System.nanoTime() + RUN_MILLIS * 1_000_000L;
+        List<Thread> threads = new ArrayList<>();
+        for (int i = 0; i < THREADS; i++) {
+            int index = i;
+            Thread t = new Thread(() -> worker(index, seed, endNanos, ops, start), "budget-stress-" + i);
+            t.setUncaughtExceptionHandler(handler);
+            threads.add(t);
+            t.start();
+        }
+        start.countDown();
+        for (Thread t : threads) {
+            t.join(RUN_MILLIS + 15_000L);
+            assertTrue(!t.isAlive(), "worker did not finish (deadlock?): " + t.getName());
+        }
+        // Final quits happen while asynchronous budget work from the run may still be in flight.
+        quit(STABLE_VIEWERS);
+        quit(STABLE_VIEWERS + 1);
+        quiesce();
+
+        List<String> violations = new ArrayList<>(problems);
+        int rendered = 0;
+        int destroyed = 0;
+        for (VirtualArmorStandEntity e : everCreated) {
+            if (e.isDestroyed()) {
+                destroyed++;
+            }
+            for (int vi = 0; vi < VIEWERS; vi++) {
+                UUID v = viewers.get(vi);
+                if (e.isRenderedFor(v)) {
+                    rendered++;
+                    if (e.isDestroyed()) {
+                        violations.add("ghost: destroyed entity " + e.entityId() + " rendered for viewer " + vi);
+                    }
+                    if (!e.logicalViewers().contains(v)) {
+                        violations.add("ghost: entity " + e.entityId() + " rendered for non-logical viewer " + vi);
+                    }
+                }
+                if (!online[vi] && (e.isRenderedFor(v) || e.isDesiredFor(v) || e.logicalViewers().contains(v))) {
+                    violations.add("quit viewer " + vi + " keeps state on entity " + e.entityId());
+                }
+            }
+        }
+        for (int vi = 0; vi < VIEWERS; vi++) {
+            UUID v = viewers.get(vi);
+            if (!online[vi] && hasPipeline(v)) {
+                violations.add("quit viewer " + vi + " has a packet pipeline");
+            }
+            int unpinned = 0;
+            Set<Integer> renderedIds = new HashSet<>();
+            for (VirtualArmorStandEntity e : everCreated) {
+                if (e.isRenderedFor(v)) {
+                    renderedIds.add(e.entityId());
+                    if (!e.isPinnedFor(v)) {
+                        unpinned++;
+                    }
+                }
+            }
+            if (unpinned > VIEW_LIMIT) {
+                violations.add("viewer " + vi + " has " + unpinned + " unpinned rendered entities, limit " + VIEW_LIMIT);
+            }
+            if (vi < STABLE_VIEWERS) {
+                Set<Integer> client = clientView(v);
+                Set<Integer> ghosts = new HashSet<>(client);
+                ghosts.removeAll(renderedIds);
+                Set<Integer> missing = new HashSet<>(renderedIds);
+                missing.removeAll(client);
+                if (!ghosts.isEmpty() || !missing.isEmpty()) {
+                    violations.add("client view of viewer " + vi + " diverges: ghosts(on client, not rendered)="
+                            + ghosts + " missing(rendered, not on client)=" + missing);
+                }
+            }
+        }
+        System.out.println("RenderBudgetStress seed=" + seed + " ops=" + ops.sum() + " entities=" + everCreated.size()
+                + " destroyed=" + destroyed + " renderedPairs=" + rendered + " deliveries=" + bridge.deliveries().size()
+                + " violations=" + violations.size());
+        assertTrue(violations.isEmpty(), () -> violations.size() + " violations, first: "
+                + violations.subList(0, Math.min(10, violations.size())));
+    }
+}
