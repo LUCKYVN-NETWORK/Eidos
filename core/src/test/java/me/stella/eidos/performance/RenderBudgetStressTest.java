@@ -320,6 +320,86 @@ class RenderBudgetStressTest {
         return spawned;
     }
 
+    /**
+     * Settled-state checks against what the viewer is supposed to see, not only against what the server
+     * believes it sent: desired and rendered agree, rendered implies logical, pinned entities are rendered,
+     * the unpinned rendered count is exactly the view limit (or every eligible entity), and each connected
+     * viewer's packet log orders spawn before updates and ends on a spawn exactly for rendered entities.
+     */
+    private void checkWantedState(List<String> violations) {
+        for (int vi = 0; vi < VIEWERS; vi++) {
+            if (!online[vi]) {
+                continue;
+            }
+            UUID v = viewers.get(vi);
+            int unpinnedRendered = 0;
+            int unpinnedEligible = 0;
+            for (VirtualArmorStandEntity e : everCreated) {
+                boolean rendered = e.isRenderedFor(v);
+                boolean desired = e.isDesiredFor(v);
+                boolean logical = e.logicalViewers().contains(v);
+                if (desired != rendered) {
+                    violations.add("desired=" + desired + " rendered=" + rendered + " for entity " + e.entityId()
+                            + " viewer " + vi + " destroyed=" + e.isDestroyed());
+                }
+                if (rendered && !logical) {
+                    violations.add("entity " + e.entityId() + " rendered for non-logical viewer " + vi);
+                }
+                if (e.isDestroyed() || !logical || !e.isVisible()) {
+                    continue;
+                }
+                if (e.isPinnedFor(v)) {
+                    if (!rendered) {
+                        violations.add("pinned entity " + e.entityId() + " not rendered for viewer " + vi);
+                    }
+                } else {
+                    unpinnedEligible++;
+                    if (rendered) {
+                        unpinnedRendered++;
+                    }
+                }
+            }
+            int expected = Math.min(VIEW_LIMIT, unpinnedEligible);
+            if (unpinnedRendered != expected) {
+                violations.add("viewer " + vi + " renders " + unpinnedRendered + " unpinned entities, expected "
+                        + expected + " (eligible " + unpinnedEligible + ")");
+            }
+            if (vi < STABLE_VIEWERS) {
+                checkPacketOrder(vi, v, violations);
+            }
+        }
+    }
+
+    private void checkPacketOrder(int viewerIndex, UUID viewer, List<String> violations) {
+        Map<Integer, Boolean> present = new HashMap<>(); // entity id -> last lifecycle packet was a spawn
+        Set<Integer> reportedEarly = new HashSet<>();
+        for (FakePlatformBridge.PacketRecord record : bridge.flattenedPacketsFor(viewer)) {
+            switch (record.kind()) {
+                case "SPAWN_AS" -> present.put(record.entityId(), true);
+                case "REMOVE" -> {
+                    for (int id : (int[]) record.detail()) {
+                        present.put(id, false);
+                    }
+                }
+                case "REL_MOVE", "POS_SYNC", "META_AS" -> {
+                    if (!present.containsKey(record.entityId()) && reportedEarly.add(record.entityId())) {
+                        violations.add(record.kind() + " before first spawn of entity " + record.entityId()
+                                + " for viewer " + viewerIndex);
+                    }
+                }
+                default -> {
+                }
+            }
+        }
+        for (VirtualArmorStandEntity e : everCreated) {
+            boolean lastIsSpawn = Boolean.TRUE.equals(present.get(e.entityId()));
+            if (lastIsSpawn != e.isRenderedFor(viewer)) {
+                violations.add("entity " + e.entityId() + " viewer " + viewerIndex + ": last lifecycle packet is "
+                        + (lastIsSpawn ? "SPAWN" : "REMOVE/none") + " but rendered=" + e.isRenderedFor(viewer));
+            }
+        }
+    }
+
     private void runScenario(long seed) throws Exception {
         for (int i = 0; i < POOL; i++) {
             pool.set(i, create(new Random(seed + i)));
@@ -369,6 +449,7 @@ class RenderBudgetStressTest {
                 }
             }
         }
+        checkWantedState(violations);
         for (int vi = 0; vi < VIEWERS; vi++) {
             UUID v = viewers.get(vi);
             if (!online[vi] && hasPipeline(v)) {

@@ -23,6 +23,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 /**
  * Shared thread-safe virtual entity base with UUID-only viewer tracking, dirty-flag coalescing,
@@ -55,6 +56,13 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
     private final Set<UUID> decimatedViewers = ConcurrentHashMap.newKeySet();
     private volatile boolean positionDirty;
     private volatile boolean metadataDirty;
+
+    /**
+     * Seam for tests that need a re-add to land inside the render handshake: called with {@code "rendered"}
+     * right after a spawn marks the viewer rendered and with {@code "abandon"} right before an abandoned
+     * spawn clears that mark. Always {@code null} in production.
+     */
+    volatile Consumer<String> handshakeHook;
 
     private volatile EntityPosition position;
     private volatile boolean visible = true;
@@ -331,7 +339,12 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
     }
 
     public final void spawnFor(UUID viewerId) {
-        if (destroyed || viewerId == null || !desiredRenderedViewers.add(viewerId)) {
+        if (destroyed || viewerId == null) {
+            return;
+        }
+        // A viewer that is desired but not rendered has no spawn in flight that is guaranteed to land (an earlier
+        // one may have been skipped or abandoned), so it is recorded again; duplicates collapse on the rendered mark.
+        if (!desiredRenderedViewers.add(viewerId) && renderedViewers.contains(viewerId)) {
             return;
         }
         if (destroyed || !logicalViewers.contains(viewerId)) {
@@ -346,6 +359,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             if (!renderedViewers.add(viewerId)) {
                 return;
             }
+            handshake("rendered");
             if (!stillWanted(viewerId)) {
                 abandonRender(viewerId);
                 return;
@@ -362,6 +376,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
                 if (destroyed || !desiredRenderedViewers.contains(viewerId) || !renderedViewers.add(viewerId)) {
                     return List.of();
                 }
+                handshake("rendered");
                 if (!stillWanted(viewerId)) {
                     abandonRender(viewerId);
                     return List.of();
@@ -380,11 +395,20 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         return !destroyed && logicalViewers.contains(viewerId) && desiredRenderedViewers.contains(viewerId);
     }
 
+    private void handshake(String point) {
+        Consumer<String> hook = handshakeHook;
+        if (hook != null) {
+            hook.accept(point);
+        }
+    }
+
     private void abandonRender(UUID viewerId) {
+        handshake("abandon");
         renderedViewers.remove(viewerId);
         decimatedViewers.remove(viewerId);
         lastPositionHashByViewer.remove(viewerId);
         lastMetadataHashByViewer.remove(viewerId);
+        healIfWantedUnrendered(viewerId);
     }
 
     public final void despawnFor(UUID viewerId) {
@@ -396,25 +420,52 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             return;
         }
         if (frameCoordinator.isFrameOpen()) {
-            frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.CRITICAL, () -> {
-                if (!renderedViewers.remove(viewerId)) {
-                    return List.of();
-                }
-                decimatedViewers.remove(viewerId);
-                lastPositionHashByViewer.remove(viewerId);
-                lastMetadataHashByViewer.remove(viewerId);
-                return List.of(bridge.createRemoveEntitiesPacket(new int[]{entityId}));
-            });
+            frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.CRITICAL, () ->
+                    settleDespawn(viewerId) ? List.of(bridge.createRemoveEntitiesPacket(new int[]{entityId})) : List.of());
         } else {
             frameCoordinator.pipelineFor(viewerId).schedule(() -> {
-                if (!renderedViewers.remove(viewerId)) {
-                    return;
+                if (settleDespawn(viewerId)) {
+                    sendToViewer(viewerId, List.of(bridge.createRemoveEntitiesPacket(new int[]{entityId})), PacketPriority.CRITICAL);
                 }
-                decimatedViewers.remove(viewerId);
-                lastPositionHashByViewer.remove(viewerId);
-                lastMetadataHashByViewer.remove(viewerId);
-                sendToViewer(viewerId, List.of(bridge.createRemoveEntitiesPacket(new int[]{entityId})), PacketPriority.CRITICAL);
             });
+        }
+    }
+
+    /**
+     * Decides at assembly time, from the current state, whether a recorded despawn still applies, and clears the
+     * viewer's rendered state when it does. The despawn was recorded when the viewer was last unwanted, but
+     * operations of different frames and threads assemble in no fixed order: the viewer may have been wanted
+     * again since, and that spawn was skipped because the viewer was still marked rendered. Removing the entity
+     * then would leave a wanted entity missing on the client with nothing left to restore it. So the wanted
+     * check runs before the mark is cleared and again after it; a viewer wanted by then keeps the entity and its
+     * mark, and only an unwanted viewer is sent the remove.
+     *
+     * @return {@code true} when the entity must be removed from the viewer's client
+     */
+    private boolean settleDespawn(UUID viewerId) {
+        while (true) {
+            if (stillWanted(viewerId) || !renderedViewers.remove(viewerId)) {
+                return false;
+            }
+            if (!stillWanted(viewerId)) {
+                break;
+            }
+            renderedViewers.add(viewerId);
+            if (stillWanted(viewerId)) {
+                return false;
+            }
+        }
+        decimatedViewers.remove(viewerId);
+        lastPositionHashByViewer.remove(viewerId);
+        lastMetadataHashByViewer.remove(viewerId);
+        healIfWantedUnrendered(viewerId);
+        return true;
+    }
+
+    /** A wanted viewer without a rendered mark is recalculated by the next budget drain, which records its spawn. */
+    private void healIfWantedUnrendered(UUID viewerId) {
+        if (stillWanted(viewerId) && !renderedViewers.contains(viewerId)) {
+            manager.markBudgetDirty(viewerId);
         }
     }
 
