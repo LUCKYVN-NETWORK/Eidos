@@ -49,6 +49,14 @@ class PacketFrameCoordinatorTest {
         sync.close();
     }
 
+    /** Reserved viewers' pipelines wait for their frame to build, which only a virtual thread can do cheaply. */
+    @Test
+    void viewerPipelinesRunOnVirtualThreads() throws Exception {
+        CompletableFuture<Boolean> virtual = new CompletableFuture<>();
+        coordinator.pipelineFor(UUID.randomUUID()).schedule(() -> virtual.complete(Thread.currentThread().isVirtual()));
+        assertTrue(virtual.get(2, TimeUnit.SECONDS), "viewer pipeline ran on a platform thread");
+    }
+
     @Test
     void coalescesNestedFramesAndDeduplicatesCoalesceAcrossManyViewers() throws Exception {
         UUID world = UUID.randomUUID();

@@ -37,6 +37,12 @@ import java.util.logging.Logger;
 public final class PacketFrameCoordinator {
 
     private static final long BUILD_WAIT_SECONDS = 5L;
+    /**
+     * Lane of every viewer pipeline. A reserved viewer's pipeline waits for its frame to build (see
+     * {@link #awaitBuilt}); that wait parks a virtual thread cheaply, but on a pooled lane it would hold a
+     * pool thread per waiting viewer and could starve the pool that builds the frame.
+     */
+    private static final ExecutionMode PIPELINE_LANE = ExecutionMode.VIRTUAL;
 
     private record Op(
             List<UUID> viewers,
@@ -141,7 +147,7 @@ public final class PacketFrameCoordinator {
     public SerialPipeline pipelineFor(UUID viewerId) {
         Objects.requireNonNull(viewerId, "viewerId cannot be null");
         return pipelines.computeIfAbsent(viewerId, ignored ->
-                new SerialPipeline(executor, ExecutionMode.VIRTUAL, logger));
+                new SerialPipeline(executor, PIPELINE_LANE, logger));
     }
 
     public void forgetViewer(UUID viewerId) {
@@ -303,6 +309,8 @@ public final class PacketFrameCoordinator {
     }
 
     private Delivery awaitBuilt(CompletableFuture<Map<UUID, Delivery>> built, UUID viewer) {
+        assert built.isDone() || Thread.currentThread().isVirtual()
+                : "packet frame pipeline blocked a platform thread; pipelines must run on " + PIPELINE_LANE;
         try {
             Map<UUID, Delivery> result = built.get(BUILD_WAIT_SECONDS, TimeUnit.SECONDS);
             return result == null ? null : result.get(viewer);
