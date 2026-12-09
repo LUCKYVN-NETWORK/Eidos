@@ -164,6 +164,15 @@ public final class VirtualEntityManager {
      * @return number of entities destroyed
      */
     public int destroyOwnedBy(Object owner) {
+        return destroyOwnedBy(owner, false);
+    }
+
+    /**
+     * Like {@link #destroyOwnedBy(Object)}. With {@code immediate}, the remove packets are sent on the calling
+     * thread instead of each viewer's pipeline, as {@link #despawnAll()} does: use it when the runtime is
+     * about to stop and queued pipeline work may never run.
+     */
+    public int destroyOwnedBy(Object owner, boolean immediate) {
         Objects.requireNonNull(owner, "owner cannot be null");
         Map<UUID, List<Integer>> idsByViewer = new HashMap<>();
         int destroyed = 0;
@@ -183,6 +192,14 @@ public final class VirtualEntityManager {
         for (Map.Entry<UUID, List<Integer>> entry : idsByViewer.entrySet()) {
             UUID viewerId = entry.getKey();
             int[] ids = entry.getValue().stream().mapToInt(Integer::intValue).toArray();
+            if (immediate) {
+                PlayerSnapshot point = spatialIndex.point(viewerId);
+                Object handle = point == null ? null : point.connectionHandle();
+                if (handle != null && bridge.isHandleConnected(handle)) {
+                    bridge.sendPacketToHandle(handle, bridge.createRemoveEntitiesPacket(ids));
+                }
+                continue;
+            }
             List<Object> packets = List.of(bridge.createRemoveEntitiesPacket(ids));
             if (!frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.CRITICAL, () -> packets)) {
                 frameCoordinator.pipelineFor(viewerId).schedule(() -> deliverRemove(viewerId, packets));
