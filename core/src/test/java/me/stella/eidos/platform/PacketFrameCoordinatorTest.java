@@ -53,8 +53,25 @@ class PacketFrameCoordinatorTest {
     @Test
     void viewerPipelinesRunOnVirtualThreads() throws Exception {
         CompletableFuture<Boolean> virtual = new CompletableFuture<>();
-        coordinator.pipelineFor(UUID.randomUUID()).schedule(() -> virtual.complete(Thread.currentThread().isVirtual()));
+        UUID viewer = UUID.randomUUID();
+        spatialIndex.setSnapshot(Map.of(viewer, new PlayerSnapshot(viewer, UUID.randomUUID(), 0, 64, 0,
+                bridge.createHandle(viewer))));
+        coordinator.pipelineFor(viewer).schedule(() -> virtual.complete(Thread.currentThread().isVirtual()));
         assertTrue(virtual.get(2, TimeUnit.SECONDS), "viewer pipeline ran on a platform thread");
+    }
+
+    @Test
+    void viewerUnknownToTheSpatialIndexGetsNoPipeline() throws Exception {
+        UUID departed = UUID.randomUUID();
+        CompletableFuture<Boolean> ran = new CompletableFuture<>();
+        coordinator.pipelineFor(departed).schedule(() -> ran.complete(true));
+        assertThrows(java.util.concurrent.TimeoutException.class, () -> ran.get(200, TimeUnit.MILLISECONDS));
+        assertEquals(0, coordinator.pipelineFor(departed).pendingCount());
+        coordinator.forgetViewer(departed);
+        coordinator.pipelineFor(departed);
+        java.lang.reflect.Field field = PacketFrameCoordinator.class.getDeclaredField("pipelines");
+        field.setAccessible(true);
+        assertFalse(((Map<?, ?>) field.get(coordinator)).containsKey(departed));
     }
 
     @Test
