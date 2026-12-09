@@ -25,7 +25,6 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
@@ -220,7 +219,6 @@ public final class PlayerSpatialIndex {
 
     private final PlatformBridge bridge;
     private final EidosExecutor executor;
-    private final Logger logger;
     private final long refreshPeriodMillis;
     private final Object updateLock = new Object();
     private final AtomicBoolean refreshInFlight = new AtomicBoolean(false);
@@ -254,7 +252,7 @@ public final class PlayerSpatialIndex {
                        @Nullable Supplier<List<PlayerSnapshot>> capture) {
         this.bridge = Objects.requireNonNull(bridge, "bridge cannot be null");
         this.executor = Objects.requireNonNull(executor, "executor cannot be null");
-        this.logger = Objects.requireNonNull(logger, "logger cannot be null");
+        Objects.requireNonNull(logger, "logger cannot be null");
         this.refreshPeriodMillis = Math.max(50L, refreshPeriodMillis);
         this.capture = capture != null ? capture : this::captureOnlinePlayers;
         this.refreshFlow = LaneFlow
@@ -313,8 +311,9 @@ public final class PlayerSpatialIndex {
             endCapture();
         }
         refreshInFlight.set(false);
-        if (running && !executor.isClosed()) {
-            logger.log(Level.WARNING, "Failed to refresh PlayerSpatialIndex", error);
+        if (running) {
+            // The executor stays quiet once shutdown has begun: a refresh refused then is expected.
+            executor.reportUnhandled("PlayerSpatialIndex refresh", error);
         }
     }
 

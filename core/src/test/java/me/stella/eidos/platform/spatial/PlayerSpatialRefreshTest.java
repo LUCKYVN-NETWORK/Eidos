@@ -153,6 +153,47 @@ class PlayerSpatialRefreshTest {
         assertNotNull(index.snapshot());
     }
 
+    /** A refresh refused because the runtime is shutting down is expected and must not log a warning. */
+    @Test
+    void refreshRefusedDuringShutdownLogsNothing() throws Exception {
+        List<java.util.logging.LogRecord> warnings = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.logging.Handler capture = new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord record) {
+                if (record.getLevel().intValue() >= Level.WARNING.intValue()) {
+                    warnings.add(record);
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        logger.setLevel(Level.ALL);
+        logger.setUseParentHandlers(false);
+        logger.addHandler(capture);
+        try {
+            index = index(() -> players(1));
+            index.start();
+            awaitSize(1);
+
+            engine.markShuttingDown();
+            index.refreshNow();
+            Thread.sleep(100);
+
+            assertTrue(warnings.isEmpty(), "warnings logged during shutdown: " + warnings.stream()
+                    .map(java.util.logging.LogRecord::getMessage).toList());
+        } finally {
+            logger.removeHandler(capture);
+            logger.setUseParentHandlers(true);
+            logger.setLevel(Level.OFF);
+        }
+    }
+
     private PlayerSpatialIndex index(Supplier<List<PlayerSnapshot>> capture) {
         return new PlayerSpatialIndex(bridge, engine, logger, NO_TIMER, capture);
     }
