@@ -1,0 +1,217 @@
+package me.stella.eidos.execution.flow;
+
+import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.ExecutionMode;
+import me.stella.eidos.execution.contract.TaskHandle;
+
+import java.util.Arrays;
+import java.util.Objects;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletionStage;
+import java.util.function.Consumer;
+import java.util.function.Function;
+
+/**
+ * An immutable, reusable chain of work items, each pinned to an {@link ExecutionMode} lane, that passes one
+ * value from item to item. Method names mirror {@link java.util.concurrent.CompletableFuture}.
+ *
+ * <pre>{@code
+ * LaneFlow<Void, Void> refresh = LaneFlow
+ *         .supply(ExecutionMode.SYNC, this::captureOnlineSnapshot)
+ *         .thenApply(ExecutionMode.VIRTUAL, WorldSpatialSnapshot::fromMap)
+ *         .thenAccept(ExecutionMode.ASYNC, snapshot -> current = snapshot);
+ *
+ * TaskHandle<Void> handle = executor.start(refresh);
+ * }</pre>
+ *
+ * <h2>Execution</h2>
+ * <ul>
+ *     <li>Consecutive items on the same lane run back-to-back on the same thread; a lane change costs one
+ *     dispatch. A {@code SYNC} item reached on the main thread runs in place.</li>
+ *     <li>{@link #thenCompose} waits for the returned stage without blocking any thread, then dispatches the
+ *     next item to its lane.</li>
+ *     <li>The first failure skips the remaining items up to the next {@link #exceptionally} handler; without
+ *     one, the run completes exceptionally.</li>
+ *     <li>{@link TaskHandle#cancel(boolean)} stops the run before its next item and cancels a stage it is
+ *     waiting on. An item already running is not interrupted.</li>
+ *     <li>If a lane rejects work (engine closed or shutting down, main thread unavailable) the run completes
+ *     exceptionally instead of waiting forever.</li>
+ *     <li>The caller's context class loader is captured once per run and installed around every item.</li>
+ * </ul>
+ * Building a flow allocates; running a pre-built flow allocates one run object, its result future, and the
+ * values the items return. Build flows once and keep them in fields on hot paths.
+ *
+ * @param <I> input value type ({@code Void} for flows started without input)
+ * @param <O> output value type
+ */
+public final class LaneFlow<I, O> {
+
+    enum Kind {
+        APPLY,
+        COMPOSE,
+        RECOVER
+    }
+
+    record Node(Kind kind, ExecutionMode lane, Function<Object, Object> fn) {
+    }
+
+    private static final Node[] NO_NODES = new Node[0];
+    private static final LaneFlow<Object, Object> INPUT = new LaneFlow<>(NO_NODES);
+
+    private final Node[] nodes;
+
+    private LaneFlow(Node[] nodes) {
+        this.nodes = nodes;
+    }
+
+    // ------------------------------------------------------------------ entry points
+
+    /**
+     * A flow that starts from an input value and passes it on unchanged; append items to it.
+     */
+    @SuppressWarnings("unchecked")
+    public static <T> LaneFlow<T, T> input() {
+        return (LaneFlow<T, T>) (LaneFlow<?, ?>) INPUT;
+    }
+
+    /**
+     * A flow whose first item produces a value on {@code lane}.
+     */
+    public static <O> LaneFlow<Void, O> supply(ExecutionMode lane, Callable<? extends O> task) {
+        Objects.requireNonNull(task, "task");
+        return LaneFlow.<Void>input().append(Kind.APPLY, lane, ignored -> {
+            try {
+                return task.call();
+            } catch (RuntimeException | Error ex) {
+                throw ex;
+            } catch (Exception ex) {
+                throw new LaneFlowException(ex);
+            }
+        });
+    }
+
+    /**
+     * A flow whose first item runs {@code task} on {@code lane}.
+     */
+    public static LaneFlow<Void, Void> run(ExecutionMode lane, Runnable task) {
+        Objects.requireNonNull(task, "task");
+        return LaneFlow.<Void>input().append(Kind.APPLY, lane, ignored -> {
+            task.run();
+            return null;
+        });
+    }
+
+    // ------------------------------------------------------------------ chaining
+
+    public <R> LaneFlow<I, R> thenApply(ExecutionMode lane, Function<? super O, ? extends R> fn) {
+        Objects.requireNonNull(fn, "fn");
+        return append(Kind.APPLY, lane, erase(fn));
+    }
+
+    public LaneFlow<I, Void> thenAccept(ExecutionMode lane, Consumer<? super O> action) {
+        Objects.requireNonNull(action, "action");
+        return append(Kind.APPLY, lane, value -> {
+            action.accept(cast(value));
+            return null;
+        });
+    }
+
+    public LaneFlow<I, Void> thenRun(ExecutionMode lane, Runnable action) {
+        Objects.requireNonNull(action, "action");
+        return append(Kind.APPLY, lane, ignored -> {
+            action.run();
+            return null;
+        });
+    }
+
+    /**
+     * Runs {@code fn} on {@code lane}; the flow continues when the returned stage completes, without blocking.
+     * A {@code null} stage continues with {@code null}.
+     */
+    public <R> LaneFlow<I, R> thenCompose(ExecutionMode lane, Function<? super O, ? extends CompletionStage<R>> fn) {
+        Objects.requireNonNull(fn, "fn");
+        return append(Kind.COMPOSE, lane, erase(fn));
+    }
+
+    /**
+     * Handles a failure from any earlier item on {@code lane} and continues with the returned value.
+     * Skipped when no failure occurred.
+     */
+    public LaneFlow<I, O> exceptionally(ExecutionMode lane, Function<Throwable, ? extends O> fn) {
+        Objects.requireNonNull(fn, "fn");
+        return append(Kind.RECOVER, lane, erase(fn));
+    }
+
+    /**
+     * Appends every item of {@code next}, feeding it this flow's output.
+     */
+    public <R> LaneFlow<I, R> thenFlow(LaneFlow<? super O, R> next) {
+        Objects.requireNonNull(next, "next");
+        if (next.nodes.length == 0) {
+            return cast(this);
+        }
+        Node[] merged = Arrays.copyOf(nodes, nodes.length + next.nodes.length);
+        System.arraycopy(next.nodes, 0, merged, nodes.length, next.nodes.length);
+        return new LaneFlow<>(merged);
+    }
+
+    // ------------------------------------------------------------------ running
+
+    /**
+     * Starts this flow on {@code executor} with {@code input}. Equivalent to {@link EidosExecutor#start}.
+     */
+    public TaskHandle<O> startOn(EidosExecutor executor, I input) {
+        return LaneFlowRun.start(executor, nodes, input);
+    }
+
+    /**
+     * Starts this flow on {@code executor} with the value of {@code source} once it completes, without
+     * blocking. A failed or cancelled source counts as a failure before the first item, so only
+     * {@link #exceptionally} handlers run.
+     */
+    public TaskHandle<O> startAfter(EidosExecutor executor, CompletionStage<? extends I> source) {
+        return LaneFlowRun.startAfter(executor, nodes, source);
+    }
+
+    public int size() {
+        return nodes.length;
+    }
+
+    /**
+     * Lane of the item at {@code index}, in chain order.
+     */
+    public ExecutionMode lane(int index) {
+        return nodes[index].lane();
+    }
+
+    @Override
+    public String toString() {
+        StringBuilder out = new StringBuilder("LaneFlow[");
+        for (int i = 0; i < nodes.length; i++) {
+            if (i > 0) {
+                out.append(" -> ");
+            }
+            out.append(nodes[i].kind().name().toLowerCase()).append('@').append(nodes[i].lane());
+        }
+        return out.append(']').toString();
+    }
+
+    // ------------------------------------------------------------------ internals
+
+    private <R> LaneFlow<I, R> append(Kind kind, ExecutionMode lane, Function<Object, Object> fn) {
+        Objects.requireNonNull(lane, "lane");
+        Node[] next = Arrays.copyOf(nodes, nodes.length + 1);
+        next[nodes.length] = new Node(kind, lane, fn);
+        return new LaneFlow<>(next);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Function<Object, Object> erase(Function<?, ?> fn) {
+        return (Function<Object, Object>) fn;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> T cast(Object value) {
+        return (T) value;
+    }
+}

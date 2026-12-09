@@ -127,6 +127,20 @@ public final class ResilientExecutionEngine implements EidosExecutor {
     }
 
     @Override
+    public boolean tryExecute(ExecutionMode mode, Runnable task) {
+        Objects.requireNonNull(mode, "mode cannot be null");
+        Objects.requireNonNull(task, "task cannot be null");
+        if (closed || shuttingDown) {
+            return false;
+        }
+        return switch (mode) {
+            case SYNC -> !syncDispatcher.runSync(task).isCompletedExceptionally();
+            case ASYNC -> executeOn(asyncExecutor, task, "async-fire");
+            case VIRTUAL -> executeOn(virtualExecutor, task, "virtual-fire");
+        };
+    }
+
+    @Override
     public TaskHandle<Void> schedule(ExecutionMode mode, Duration delay, Runnable task) {
         Objects.requireNonNull(mode, "mode cannot be null");
         Objects.requireNonNull(delay, "delay cannot be null");
@@ -275,9 +289,9 @@ public final class ResilientExecutionEngine implements EidosExecutor {
         });
     }
 
-    private void executeOn(Executor executor, Runnable task, String taskType) {
+    private boolean executeOn(Executor executor, Runnable task, String taskType) {
         if (closed || shuttingDown) {
-            return;
+            return false;
         }
         AtomicBoolean awaiting = beginAwaiting();
         try {
@@ -291,11 +305,13 @@ public final class ResilientExecutionEngine implements EidosExecutor {
                     finishExecution();
                 }
             });
+            return true;
         } catch (Throwable t) {
             stopAwaiting(awaiting);
             if (!shuttingDown) {
                 logger.log(Level.WARNING, "Failed to execute " + taskType + " task", t);
             }
+            return false;
         }
     }
 
