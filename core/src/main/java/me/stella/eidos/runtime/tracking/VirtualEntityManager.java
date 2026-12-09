@@ -75,7 +75,9 @@ public final class VirtualEntityManager {
     private final ConcurrentHashMap<UUID, Set<AbstractVirtualEntity>> pendingDespawns = new ConcurrentHashMap<>();
     /** Entities with an unflushed position or metadata change; the drain flushes them inside its frame. */
     private final Set<AbstractVirtualEntity> dirtyEntities = ConcurrentHashMap.newKeySet();
-    private final AtomicBoolean drainScheduled = new AtomicBoolean(false);
+    /** Ids the last drain took from {@link #pendingRemoves} for its frame; sent again at shutdown in case the frame never ran. */
+    private final ConcurrentHashMap<UUID, List<Integer>> inFlightRemoves = new ConcurrentHashMap<>();
+    private final AtomicBoolean drainScheduled =new AtomicBoolean(false);
     /** Set while a tick-end callback is wired to {@link #onTickEnd()}; main-thread requests then wait for it. */
     private volatile boolean tickAligned;
     private final AtomicBoolean drainAtTickEnd = new AtomicBoolean(false);
@@ -437,12 +439,27 @@ public final class VirtualEntityManager {
         requestDrain();
     }
 
-    /** Moves every owed remove into {@code into}, per viewer, for a synchronous send. */
+    /**
+     * Moves every owed remove, and the ids a drain took whose frame may never have run, into {@code into}, per
+     * viewer, for a synchronous send. A client ignores a remove for an id it does not know, so naming one twice
+     * is harmless.
+     */
     private void takePendingRemoves(Map<UUID, List<Integer>> into) {
         for (UUID viewerId : List.copyOf(pendingRemoves.keySet())) {
             ConcurrentLinkedQueue<Integer> queue = pendingRemoves.remove(viewerId);
             if (queue != null) {
                 into.computeIfAbsent(viewerId, ignored -> new ArrayList<>()).addAll(queue);
+            }
+        }
+        for (UUID viewerId : List.copyOf(inFlightRemoves.keySet())) {
+            List<Integer> ids = inFlightRemoves.remove(viewerId);
+            if (ids != null) {
+                List<Integer> target = into.computeIfAbsent(viewerId, ignored -> new ArrayList<>());
+                for (Integer id : ids) {
+                    if (!target.contains(id)) {
+                        target.add(id);
+                    }
+                }
             }
         }
     }
@@ -456,12 +473,20 @@ public final class VirtualEntityManager {
      * quit and are dropped. Identical id lists share one packet instance so the frame coalesces them once.
      */
     private void drainRemoves(Map<List<Integer>, Object> removePackets) {
+        inFlightRemoves.clear();
         for (UUID viewerId : List.copyOf(pendingRemoves.keySet())) {
-            ConcurrentLinkedQueue<Integer> queue = pendingRemoves.remove(viewerId);
-            if (queue == null || spatialIndex.point(viewerId) == null) {
+            List<Integer> ids = new ArrayList<>();
+            // Atomic with leaving the owed map, so a shutdown always finds the ids in one of the two.
+            pendingRemoves.computeIfPresent(viewerId, (ignored, queue) -> {
+                ids.addAll(queue);
+                inFlightRemoves.put(viewerId, ids);
+                return null;
+            });
+            if (ids.isEmpty() || spatialIndex.point(viewerId) == null) {
+                inFlightRemoves.remove(viewerId, ids);
                 continue;
             }
-            List<Object> packets = List.of(removePacket(removePackets, new ArrayList<>(queue)));
+            List<Object> packets = List.of(removePacket(removePackets, new ArrayList<>(ids)));
             frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.CRITICAL, () -> packets);
         }
     }
@@ -565,6 +590,7 @@ public final class VirtualEntityManager {
         globalViewerBlacklist.remove(viewerId);
         dirtyBudgets.remove(viewerId);
         pendingRemoves.remove(viewerId);
+        inFlightRemoves.remove(viewerId);
         pendingDespawns.remove(viewerId);
         Set<AbstractVirtualEntity> logical = playerLogicalViews.remove(viewerId);
         if (logical != null) {
@@ -616,6 +642,7 @@ public final class VirtualEntityManager {
         }
         dirtyBudgets.clear();
         pendingRemoves.clear();
+        inFlightRemoves.clear();
         dirtyEntities.clear();
         pendingDespawns.clear();
         activeEntities.clear();
