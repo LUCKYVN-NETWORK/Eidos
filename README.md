@@ -68,7 +68,6 @@
 | `nms/v1_21_4/` | `eidos-nms-1.21.4` | `PaperBridge2104` (`Vector3f`/`Quaternionf`, `ResourceLocation`, `parseOptional`) |
 | `nms/v1_21_8/` | `eidos-nms-1.21.8` | `PaperBridge2108` (`Vector3f`/`Quaternionf`, `ResourceLocation`, `MAP_CODEC`) |
 | `nms/v1_21_11/` | `eidos-nms-1.21.11` | `PaperBridge2111` (`Vector3fc`/`Quaternionfc`, `Identifier`, `MAP_CODEC`) |
-| `nms/v1_21_11_folia/` | `eidos-nms-1.21.11-folia` | `PaperBridge2111Folia` (`isFolia() = true`, CanvasMC `1.21.11`) |
 | `global/` | `Eidos` | Shades `core` + `nms/*` into `global/target/Eidos.jar` (`me.stella.Eidos`) |
 
 <details>

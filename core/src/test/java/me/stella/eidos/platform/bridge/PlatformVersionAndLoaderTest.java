@@ -39,7 +39,7 @@ class PlatformVersionAndLoaderTest {
     }
 
     @Test
-    void resolvesPaperAndFoliaCandidatesInPriorityOrder() {
+    void resolvesCandidatesNewestFirstWithinTheVersionLine() {
         List<PlatformBridgeLoader.AdapterDescriptor> defaults = PlatformBridgeLoader.defaultAdapters();
 
         List<PlatformBridgeLoader.AdapterDescriptor> paper2111 = PlatformBridgeLoader.resolveCandidates(
@@ -50,11 +50,18 @@ class PlatformVersionAndLoaderTest {
                         "me.stella.eidos.nms.v1_21_4.PaperBridge2104"),
                 paper2111.stream().map(PlatformBridgeLoader.AdapterDescriptor::className).toList());
 
-        List<PlatformBridgeLoader.AdapterDescriptor> folia2111 = PlatformBridgeLoader.resolveCandidates(
-                PlatformVersion.parse("1.21.11-R0.1-SNAPSHOT", true), defaults
-        );
-        assertEquals("me.stella.eidos.nms.v1_21_11_folia.PaperBridge2111Folia", folia2111.get(0).className());
-        assertEquals("me.stella.eidos.nms.v1_21_11.PaperBridge2111", folia2111.get(1).className());
+        assertTrue(defaults.stream().noneMatch(PlatformBridgeLoader.AdapterDescriptor::folia),
+                "Folia adapters are not shipped");
+
+        List<PlatformBridgeLoader.AdapterDescriptor> foliaOnly = List.of(
+                new PlatformBridgeLoader.AdapterDescriptor(1, 21, 2111, true, "folia.Bridge"),
+                new PlatformBridgeLoader.AdapterDescriptor(1, 21, 2111, false, "paper.Bridge"));
+        assertEquals(List.of("folia.Bridge", "paper.Bridge"), PlatformBridgeLoader.resolveCandidates(
+                PlatformVersion.parse("1.21.11-R0.1-SNAPSHOT", true), foliaOnly
+        ).stream().map(PlatformBridgeLoader.AdapterDescriptor::className).toList());
+        assertEquals(List.of("paper.Bridge"), PlatformBridgeLoader.resolveCandidates(
+                PlatformVersion.parse("1.21.11-R0.1-SNAPSHOT", false), foliaOnly
+        ).stream().map(PlatformBridgeLoader.AdapterDescriptor::className).toList());
 
         List<PlatformBridgeLoader.AdapterDescriptor> fallback2110 = PlatformBridgeLoader.resolveCandidates(
                 PlatformVersion.parse("1.21.10-R0.1-SNAPSHOT", false), defaults

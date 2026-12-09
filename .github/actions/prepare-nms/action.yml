@@ -1,5 +1,5 @@
 name: Prepare NMS Server JARs
-description: Fetch and cook Mojang-mapped Paper and Folia server JARs into libs/nms
+description: Fetch and cook Mojang-mapped Paper server JARs into libs/nms
 
 runs:
   using: composite
@@ -9,9 +9,9 @@ runs:
       uses: actions/cache@v4
       with:
         path: libs/nms/*.jar
-        key: eidos-nms-paper-folia-1.21.4-1.21.8-1.21.11-v1
+        key: eidos-nms-paper-1.21.4-1.21.8-1.21.11-v2
 
-    - name: Fetch and cook Paper and Folia bundles
+    - name: Fetch and cook Paper bundles
       if: steps.nms-cache.outputs.cache-hit != 'true'
       shell: bash
       run: |
@@ -42,7 +42,6 @@ runs:
         fetch_and_cook paper 1.21.4 leaf-1.21.4.jar
         fetch_and_cook paper 1.21.8 leaf-1.21.8.jar
         fetch_and_cook paper 1.21.11 leaf-1.21.11.jar
-        fetch_and_cook folia 1.21.11 canvas-1.21.11.jar
 
         rm -rf libs/dist-server cook-nms/instances cook-nms/nms
 
@@ -50,7 +49,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        for f in leaf-1.21.4.jar leaf-1.21.8.jar leaf-1.21.11.jar canvas-1.21.11.jar; do
+        for f in leaf-1.21.4.jar leaf-1.21.8.jar leaf-1.21.11.jar; do
           test -s "libs/nms/${f}"
         done
         ls -lh libs/nms/*.jar

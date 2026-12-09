@@ -91,20 +91,18 @@ class initialization, so one renamed accessor no longer turns the whole accessor
 
 ## Remaining work
 
-1. Port `v1_21_8` and `v1_21_4` onto `ComposedPlatformBridge` (needs their server jars to compile).
-2. Decide how `v1_21_11_folia` reuses the 1.21.11 facets (see open questions).
-3. Delete `nms/common/{access,codec,packet}` and `AbstractPaper21Bridge`; remove the `leaf` system
+1. Port `v1_21_8` onto `ComposedPlatformBridge` (needs its server jar to compile), or drop it.
+2. Delete `nms/common/{access,codec,packet}` and `AbstractPaper21Bridge`; remove the `leaf` system
    dependency, `datafixerupper` and `netty-buffer` from `nms/common/pom.xml` so `javac` enforces the rule.
-4. Update `AGENTS.md` §3/§4 (package list, `AbstractPaper21Bridge` references) and
+3. Update `AGENTS.md` §3/§4 (package list, `AbstractPaper21Bridge` references) and
    `PackageStructureRuleTest` for the new packages.
-5. Add a facet-overhead regression benchmark under `core/src/test/java/me/stella/eidos/performance`.
+4. Add a facet-overhead regression benchmark under `core/src/test/java/me/stella/eidos/performance`.
 
 ## Open questions
 
-- **Folia reuse.** `PaperBridge2111.bindings(true)` already produces Folia bindings. Depending on
-  `v1_21_11` from the Folia module reuses classes compiled against Leaf on a Canvas server: same Minecraft
-  version, so low risk, but not compile-checked against Canvas. Alternative: compile the `v1_21_11`
-  sources a second time against the Canvas jar.
+- **Folia.** Not supported for now; the Folia module was removed and `plugin.yml` does not declare
+  `folia-supported`. `PaperBridge2111.bindings(true)` keeps the hook for a future Folia bridge, which
+  should compile the facets against a Folia server jar rather than reuse the Leaf-compiled classes.
 - **Duplication across versions.** Leaf facets are near-identical across 1.21.x. If duplication becomes a
   burden, shared facet *source* can be compiled into each version module (each against its own jar);
   a version that diverges then fails to compile and overrides that facet.

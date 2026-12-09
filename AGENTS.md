@@ -61,7 +61,7 @@ Do **not** place `.java` files directly inside flat parent packages (`me.stella.
 - `me.stella.eidos.effects.{contract,sound,particle,hud}` — effect contracts, sound/particle dispatchers, HUD patch DTOs
 - `me.stella.eidos.data.{contract,registry}` — component keys, providers, thread policies, registry
 - `me.stella.eidos.nms.common.{access,codec,packet,bridge}` — shared Mojang-mapped NMS accessors, type converters, packet factories, and `AbstractPaper21Bridge`
-- `me.stella.eidos.nms.{v1_21_4,v1_21_8,v1_21_11,v1_21_11_folia}` — thin per-version/platform adapters
+- `me.stella.eidos.nms.{v1_21_4,v1_21_8,v1_21_11}` — thin per-version adapters
 
 `PackageStructureRuleTest` enforces this rule in CI.
 

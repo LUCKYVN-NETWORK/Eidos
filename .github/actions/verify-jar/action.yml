@@ -36,7 +36,6 @@ runs:
           "me/stella/eidos/nms/v1_21_4/PaperBridge2104.class"
           "me/stella/eidos/nms/v1_21_8/PaperBridge2108.class"
           "me/stella/eidos/nms/v1_21_11/PaperBridge2111.class"
-          "me/stella/eidos/nms/v1_21_11_folia/PaperBridge2111Folia.class"
         )
         for cls in "${REQUIRED_CLASSES[@]}"; do
           if ! grep -qxF "${cls}" "${ENTRIES_FILE}"; then

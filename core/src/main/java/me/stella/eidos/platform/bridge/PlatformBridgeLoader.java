@@ -21,7 +21,6 @@ public final class PlatformBridgeLoader {
     }
 
     private static final List<AdapterDescriptor> DEFAULT_ADAPTERS = List.of(
-            new AdapterDescriptor(1, 21, 2111, true, "me.stella.eidos.nms.v1_21_11_folia.PaperBridge2111Folia"),
             new AdapterDescriptor(1, 21, 2111, false, "me.stella.eidos.nms.v1_21_11.PaperBridge2111"),
             new AdapterDescriptor(1, 21, 2108, false, "me.stella.eidos.nms.v1_21_8.PaperBridge2108"),
             new AdapterDescriptor(1, 21, 2104, false, "me.stella.eidos.nms.v1_21_4.PaperBridge2104")
