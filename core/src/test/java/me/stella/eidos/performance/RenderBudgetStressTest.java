@@ -80,6 +80,8 @@ class RenderBudgetStressTest {
     private ResilientExecutionEngine engine;
     private FakePlatformBridge bridge;
     private PlayerSpatialIndex spatialIndex;
+    private final Object spatialLock = new Object();
+    private final List<PlayerSnapshot> spatialPoints = new ArrayList<>();
     private PacketFrameCoordinator frameCoordinator;
     private VirtualEntityManager manager;
     private final UUID world = UUID.randomUUID();
@@ -107,8 +109,10 @@ class RenderBudgetStressTest {
             viewers.add(v);
             viewerLocks[i] = new ReentrantReadWriteLock();
             online[i] = true;
-            snapshot.put(v, new PlayerSnapshot(v, world, placement.nextDouble() * 20 - 10, 64,
-                    placement.nextDouble() * 20 - 10, bridge.createHandle(v)));
+            PlayerSnapshot point = new PlayerSnapshot(v, world, placement.nextDouble() * 20 - 10, 64,
+                    placement.nextDouble() * 20 - 10, bridge.createHandle(v));
+            spatialPoints.add(point);
+            snapshot.put(v, point);
         }
         spatialIndex.setSnapshot(snapshot);
     }
@@ -223,8 +227,9 @@ class RenderBudgetStressTest {
             }
             online[viewerIndex] = false;
             UUID viewer = viewers.get(viewerIndex);
+            removeFromSpatialIndex(viewer); // as BukkitLifecycleBridge does first, so no pipeline is recreated
             manager.handlePlayerQuit(viewer);
-            frameCoordinator.forgetViewer(viewer); // as BukkitLifecycleBridge does after the manager
+            frameCoordinator.forgetViewer(viewer);
         } finally {
             lock.unlock();
         }
@@ -234,9 +239,24 @@ class RenderBudgetStressTest {
         ReentrantReadWriteLock.WriteLock lock = viewerLocks[viewerIndex].writeLock();
         lock.lock();
         try {
+            addToSpatialIndex(viewerIndex);
             online[viewerIndex] = true;
         } finally {
             lock.unlock();
+        }
+    }
+
+    private void removeFromSpatialIndex(UUID viewer) {
+        synchronized (spatialLock) {
+            spatialIndex.removePlayer(viewer);
+        }
+    }
+
+    private void addToSpatialIndex(int viewerIndex) {
+        synchronized (spatialLock) {
+            Map<UUID, PlayerSnapshot> next = new HashMap<>(spatialIndex.snapshot().byPlayer());
+            next.put(viewers.get(viewerIndex), spatialPoints.get(viewerIndex));
+            spatialIndex.setSnapshot(next);
         }
     }
 

@@ -90,6 +90,7 @@ public final class PacketFrameCoordinator {
     private final ConnectionTrafficShaper trafficShaper;
     private final Logger logger;
     private final ConcurrentHashMap<UUID, SerialPipeline> pipelines = new ConcurrentHashMap<>();
+    private final SerialPipeline discardingPipeline;
     private final ThreadLocal<List<Op>> openFrame = new ThreadLocal<>();
 
     private final LongAdder frames = new LongAdder();
@@ -114,6 +115,7 @@ public final class PacketFrameCoordinator {
         this.spatialIndex = Objects.requireNonNull(spatialIndex, "spatialIndex cannot be null");
         this.trafficShaper = Objects.requireNonNull(trafficShaper, "trafficShaper cannot be null");
         this.logger = Objects.requireNonNull(logger, "logger cannot be null");
+        this.discardingPipeline = SerialPipeline.discarding(executor, PIPELINE_LANE, logger);
     }
 
     public ConnectionTrafficShaper trafficShaper() {
@@ -144,10 +146,17 @@ public final class PacketFrameCoordinator {
         return openFrame.get() != null;
     }
 
+    /**
+     * The viewer's ordered delivery pipeline. A viewer the spatial index does not know (not yet joined, or
+     * already departed) has no connection to deliver to, so it gets a shared pipeline that drops every task
+     * and no mapping is created; this keeps in-flight work from recreating a pipeline after
+     * {@link #forgetViewer}.
+     */
     public SerialPipeline pipelineFor(UUID viewerId) {
         Objects.requireNonNull(viewerId, "viewerId cannot be null");
-        return pipelines.computeIfAbsent(viewerId, ignored ->
-                new SerialPipeline(executor, PIPELINE_LANE, logger));
+        SerialPipeline pipeline = pipelines.computeIfAbsent(viewerId, ignored ->
+                spatialIndex.point(viewerId) == null ? null : new SerialPipeline(executor, PIPELINE_LANE, logger));
+        return pipeline != null ? pipeline : discardingPipeline;
     }
 
     public void forgetViewer(UUID viewerId) {

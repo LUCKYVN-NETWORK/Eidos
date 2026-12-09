@@ -22,8 +22,21 @@ public final class SerialPipeline {
     private final Queue<Runnable> queue = new ConcurrentLinkedQueue<>();
     private final AtomicBoolean processing = new AtomicBoolean(false);
     private final LongAdder dispatched = new LongAdder();
+    private final boolean discarding;
+
+    /**
+     * A pipeline that accepts and silently drops every task. Safe to share across keys.
+     */
+    public static SerialPipeline discarding(EidosExecutor executor, ExecutionMode executionMode, Logger logger) {
+        return new SerialPipeline(executor, executionMode, logger, true);
+    }
 
     public SerialPipeline(EidosExecutor executor, ExecutionMode executionMode, Logger logger) {
+        this(executor, executionMode, logger, false);
+    }
+
+    private SerialPipeline(EidosExecutor executor, ExecutionMode executionMode, Logger logger, boolean discarding) {
+        this.discarding = discarding;
         this.executor = Objects.requireNonNull(executor, "executor cannot be null");
         this.executionMode = Objects.requireNonNull(executionMode, "executionMode cannot be null");
         this.logger = Objects.requireNonNull(logger, "logger cannot be null");
@@ -31,6 +44,9 @@ public final class SerialPipeline {
 
     public void schedule(Runnable task) {
         Objects.requireNonNull(task, "task cannot be null");
+        if (discarding) {
+            return;
+        }
         queue.offer(task);
         tryProcess();
     }

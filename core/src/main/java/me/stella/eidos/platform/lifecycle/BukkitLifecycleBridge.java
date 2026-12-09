@@ -64,6 +64,7 @@ public final class BukkitLifecycleBridge implements Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerQuit(PlayerQuitEvent event) {
         UUID playerId = event.getPlayer().getUniqueId();
+        spatialIndex.removePlayer(playerId);
         entityManager.handlePlayerQuit(playerId);
         soundDispatcher.forgetPlayer(playerId);
         frameCoordinator.forgetViewer(playerId);
@@ -71,7 +72,6 @@ public final class BukkitLifecycleBridge implements Listener {
             trafficShaper.forgetViewer(playerId);
         }
         protocolGate.forget(playerId);
-        spatialIndex.removePlayer(playerId);
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
