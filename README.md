@@ -36,7 +36,7 @@
   <tr>
     <td width="50%" valign="top">
       <h3>&#9889; Configurable 3-Lane Execution</h3>
-      <p><code>EidosExecutor</code> and <code>ResilientExecutionEngine</code> parameterize work by <code>ExecutionMode</code> (<code>SYNC</code>, <code>ASYNC</code>, <code>VIRTUAL</code>), isolating timer triggers from CPU pools and Java 21 virtual threads. Includes <code>ExecutionContext</code> ClassLoader propagation, explicit <code>transition(...)</code> hops, <code>assertMainThread(...)</code> guards, lock-free <code>AtomicSlot</code> CAS holders, and <code>SerialPipeline</code> per-viewer FIFO actors.</p>
+      <p><code>EidosExecutor</code> and <code>ResilientExecutionEngine</code> parameterize work by <code>ExecutionMode</code> (<code>SYNC</code>, <code>ASYNC</code>, <code>VIRTUAL</code>), isolating timer triggers from CPU pools and Java 21 virtual threads. Includes <code>ExecutionContext</code> ClassLoader propagation, typed reusable <code>LaneFlow</code> lane chains and one-off <code>switchLane(...)</code> hops, <code>assertMainThread(...)</code> guards, lock-free <code>AtomicSlot</code> CAS holders, and <code>SerialPipeline</code> per-viewer FIFO actors.</p>
     </td>
     <td width="50%" valign="top">
       <h3>&#129514; Packet-Backed Virtual Entities</h3>
@@ -81,6 +81,7 @@ me.stella.eidos
 ├── execution
 │   ├── contract                            # ExecutionMode, ExecutionContext, EidosExecutor, TaskHandle, SyncDispatcher
 │   ├── engine                              # ResilientExecutionEngine, BukkitSyncDispatcher
+│   ├── flow                                # LaneFlow typed lane chains
 │   └── primitive                           # AtomicSlot, SerialPipeline
 ├── platform
 │   ├── bridge                              # PlatformBridge, HudPacketBridge, WorldPacketBridge, ItemNbtBridge, Loader
@@ -120,7 +121,7 @@ Optional properties:
 - `-Dcook.skip=true` skips `cook-nms`; `-Dcook.force=true` forces re-extraction.
 - `-Deidos.nms.1_21_4=...`, `-Deidos.nms.1_21_8=...`, `-Deidos.nms.1_21_11=...` override individual NMS server JAR paths.
 
-The build produces **`global/target/Eidos.jar`** and runs **35 offline JUnit 5 tests** across 10 suites in `core/` covering execution lanes, `SerialPipeline` ordering, chunk-bucketed spatial queries, version & Folia fallback resolution, `PacketFrameCoordinator` coalescing, virtual entity culling/cleanup, sound throttling, multi-plugin runtime integration, connection-quality backpressure/pacing, package-structure rules, and baseline performance/stress benchmarks.
+The build produces **`global/target/Eidos.jar`** and runs **59 offline JUnit 5 tests** across 12 suites in `core/` covering execution lanes, `LaneFlow` chaining and shutdown, `SerialPipeline` ordering, chunk-bucketed spatial queries, version & Folia fallback resolution, `PacketFrameCoordinator` coalescing, virtual entity culling/cleanup, sound throttling, multi-plugin runtime integration, connection-quality backpressure/pacing, package-structure rules, and baseline performance/stress benchmarks.
 
 ---
 
@@ -153,12 +154,15 @@ runtime.shutdown();
 ### Usage Snippets
 
 ```java
-// 1. Configurable execution & explicit thread transition
-eidos.executor().transition(
-        eidos.executor().supply(ExecutionMode.VIRTUAL, () -> computeExpensiveState()),
-        ExecutionMode.SYNC,
-        state -> applyToBukkitWorld(state)
-);
+// 1. Explicit lane hops: build a chain once, start it many times
+LaneFlow<Void, Void> refresh = LaneFlow
+        .supply(ExecutionMode.SYNC, () -> captureBukkitState())
+        .thenApply(ExecutionMode.VIRTUAL, state -> computeExpensiveState(state))
+        .thenAccept(ExecutionMode.SYNC, result -> applyToBukkitWorld(result));
+eidos.executor().start(refresh);
+
+// ...or a single hop
+eidos.executor().switchLane(loadFuture, ExecutionMode.SYNC, data -> applyToBukkitWorld(data));
 
 // 2. Coalesced virtual entity + particle frame
 try (PacketFrame frame = eidos.openPacketFrame()) {

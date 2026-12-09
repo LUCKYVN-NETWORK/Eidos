@@ -57,7 +57,12 @@ Eidos/
   - `ASYNC`: Bounded daemon thread pool (`eidos-async-*`) for CPU-bound async work.
   - `VIRTUAL`: Java 21 virtual threads (`eidos-virtual-*`) with automatic `ExecutionContext` `ClassLoader` propagation for I/O, spatial filtering, packet assembly, and Netty writes.
 - **Timer Isolation**: `ScheduledThreadPoolExecutor` (`eidos-timer-*`) only triggers scheduling and dispatches work onto `ASYNC` or `VIRTUAL` with `inFlight` non-overlap guards.
-- **Explicit Transitions**: `EidosExecutor.transition(future, targetMode, mapper)` makes cross-thread hops explicit; `EidosExecutor.assertMainThread(op)` protects main-thread-only Bukkit operations.
+- **Explicit Lane Hops**: `EidosExecutor.switchLane(source, lane, fn)` is the one-off hop; `EidosExecutor.assertMainThread(op)` protects main-thread-only Bukkit operations.
+- **Lane Chains (`LaneFlow`)**: an immutable, typed, reusable chain of lane-pinned items (`thenApply`, `thenAccept`, `thenRun`, `thenCompose`, `exceptionally`) started with `executor.start(flow[, input])` or `startAfter(flow, source)`.
+  - One run allocates one run object and one result future; consecutive items on one lane run inline, a lane change costs one dispatch, and a `SYNC` item reached on the main thread runs in place.
+  - `thenCompose` parks the run on the returned stage without holding a thread. The first failure skips to the next `exceptionally` handler. `cancel()` stops before the next item and cancels an awaited stage.
+  - A lane that rejects work, or an engine closing while a run is queued (`AbandonableTask`), fails the run with `RejectedExecutionException` instead of leaving it pending.
+  - The starter's context `ClassLoader` is captured once and installed around every item.
 - **Per-Viewer Ordering**: `SerialPipeline` guarantees strict per-viewer FIFO delivery without blocking callers.
 
 ---

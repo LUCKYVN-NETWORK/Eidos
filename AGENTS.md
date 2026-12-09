@@ -55,7 +55,7 @@ Do **not** place `.java` files directly inside flat parent packages (`me.stella.
 
 - `me.stella.Eidos` — plugin bootstrap (`global/` only)
 - `me.stella.eidos.api` — public service entrypoints (`EidosService`, `EidosRuntime`, `EidosConfig`)
-- `me.stella.eidos.execution.{contract,engine,primitive}` — execution modes, 3-lane engine, `AtomicSlot`, `SerialPipeline`
+- `me.stella.eidos.execution.{contract,engine,flow,primitive}` — execution modes, 3-lane engine, `LaneFlow` lane chains, `AtomicSlot`, `SerialPipeline`
 - `me.stella.eidos.platform.{bridge,network,spatial,lifecycle}` — version bridges, traffic shaper & packet frames, spatial index, Bukkit lifecycle
 - `me.stella.eidos.runtime.{entity,model,tracking}` — virtual entity types, immutable state/transform models, entity manager & move tracking
 - `me.stella.eidos.effects.{contract,sound,particle,hud}` — effect contracts, sound/particle dispatchers, HUD patch DTOs
@@ -71,7 +71,7 @@ Do **not** place `.java` files directly inside flat parent packages (`me.stella.
 
 1. **Zero Main-Thread Blocking:**
    - Never construct NMS packets, run spatial distance filtering, or perform disk/network I/O on the Bukkit main thread.
-   - Use `EidosExecutor` (`ExecutionMode.SYNC`, `ASYNC`, `VIRTUAL`) and explicit `transition(...)` hops.
+   - Use `EidosExecutor` (`ExecutionMode.SYNC`, `ASYNC`, `VIRTUAL`) with explicit hops: `switchLane(...)` for a single hop, a prebuilt `LaneFlow` started via `executor.start(...)` for multi-lane chains. Never wait on one lane for another; use `thenCompose` instead.
    - Never call `.join()` or `.get()` on a `SYNC` future from an `ASYNC` pool thread (pool starvation / shutdown deadlock risk), and never block on `ParticleDispatcher` futures inside an open `PacketFrame`.
 2. **Strict `core` ↔ `nms` Boundary:**
    - `core` (`eidos-core`) must have zero compile-time NMS or ProtocolLib dependencies; all NMS packets and connection handles remain opaque `Object`s behind `PlatformBridge`.
