@@ -13,6 +13,7 @@ import me.stella.eidos.platform.bridge.WorldPacketBridge;
 import me.stella.eidos.platform.network.PacketFrame;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
 import me.stella.eidos.runtime.tracking.VirtualEntityManager;
+import org.bukkit.plugin.Plugin;
 
 /**
  * Primary public service contract exposed by Eidos to consuming LuckyVN core plugins.
@@ -54,4 +55,15 @@ public interface EidosService {
     }
 
     boolean isRunning();
+
+    /**
+     * The scope that owns what {@code owner} creates in this runtime; see {@link EidosScope}. Returns the same
+     * scope until it closes, which happens automatically when {@code owner} starts disabling.
+     *
+     * @throws IllegalStateException when the runtime is shutting down
+     */
+    EidosScope scope(Plugin owner);
+
+    /** Like {@link #scope(Plugin)}, by plugin name; for code that has no Plugin instance (and for tests). */
+    EidosScope scope(String owner);
 }

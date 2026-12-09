@@ -2,23 +2,24 @@ package me.stella.eidos.api;
 
 import me.stella.eidos.data.registry.ComponentRegistry;
 import me.stella.eidos.effects.particle.PacketParticleDispatcher;
-import me.stella.eidos.effects.sound.PacketSoundDispatcher;
 import me.stella.eidos.effects.particle.ParticleDispatcher;
+import me.stella.eidos.effects.sound.PacketSoundDispatcher;
 import me.stella.eidos.effects.sound.SoundDispatcher;
-import me.stella.eidos.execution.engine.BukkitSyncDispatcher;
 import me.stella.eidos.execution.contract.EidosExecutor;
-import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.execution.contract.SyncDispatcher;
-import me.stella.eidos.platform.lifecycle.BukkitLifecycleBridge;
+import me.stella.eidos.execution.engine.BukkitSyncDispatcher;
+import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
+import me.stella.eidos.platform.bridge.PlatformBridge;
+import me.stella.eidos.platform.bridge.PlatformBridgeLoader;
+import me.stella.eidos.platform.bridge.PlatformVersion;
+import me.stella.eidos.platform.lifecycle.BukkitLifecycleBridge;
+import me.stella.eidos.platform.lifecycle.PluginScopes;
 import me.stella.eidos.platform.network.ConnectionTrafficShaper;
 import me.stella.eidos.platform.network.PacketFrame;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
 import me.stella.eidos.platform.network.SwiftNetworkProfile;
 import me.stella.eidos.platform.network.ViewerBackpressure;
-import me.stella.eidos.platform.bridge.PlatformBridge;
-import me.stella.eidos.platform.bridge.PlatformBridgeLoader;
-import me.stella.eidos.platform.bridge.PlatformVersion;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
 import me.stella.eidos.runtime.tracking.VirtualEntityManager;
 import org.bukkit.Bukkit;
@@ -27,6 +28,8 @@ import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.Nullable;
 
+import java.time.Duration;
+import java.util.List;
 import java.util.Objects;
 import java.util.logging.Logger;
 
@@ -50,6 +53,10 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
     private final BukkitLifecycleBridge lifecycleBridge;
     private final SwiftNetworkProfile swiftProfile;
     private final ConnectionTrafficShaper trafficShaper;
+    private final PluginScopes scopes;
+
+    /** How long closing a plugin's scope waits for that plugin's running Eidos tasks. */
+    private static final Duration SCOPE_CLOSE_WAIT = Duration.ofSeconds(2);
 
     private volatile boolean started;
     private volatile boolean stopped;
@@ -84,6 +91,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
                 config.defaultEffectExecutionMode()
         );
         this.componentRegistry = new ComponentRegistry();
+        this.scopes = new PluginScopes(executor, entityManager, componentRegistry, logger, SCOPE_CLOSE_WAIT);
         this.lifecycleBridge = registerBukkitLifecycle
                 ? new BukkitLifecycleBridge(spatialIndex, protocolGate, frameCoordinator, trafficShaper, entityManager, soundDispatcher)
                 : null;
@@ -106,6 +114,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         spatialIndex.start();
         if (ownerPlugin != null && lifecycleBridge != null) {
             Bukkit.getPluginManager().registerEvents(lifecycleBridge, ownerPlugin);
+            Bukkit.getPluginManager().registerEvents(scopes, ownerPlugin);
             for (Player online : Bukkit.getOnlinePlayers()) {
                 spatialIndex.seedPlayer(online);
                 protocolGate.observe(online);
@@ -123,6 +132,8 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         }
         stopped = true;
         started = false;
+        // Consumers' hooks and tasks still run against a live runtime before it stops.
+        scopes.closeAll();
         executor.markShuttingDown();
         soundDispatcher.shutdown();
         particleDispatcher.shutdown();
@@ -133,6 +144,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         protocolGate.clear();
         if (lifecycleBridge != null) {
             HandlerList.unregisterAll(lifecycleBridge);
+            HandlerList.unregisterAll(scopes);
         }
         bridge.shutdown();
         executor.close();
@@ -176,6 +188,22 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
     @Override
     public ComponentRegistry components() {
         return componentRegistry;
+    }
+
+    @Override
+    public EidosScope scope(Plugin owner) {
+        Objects.requireNonNull(owner, "owner cannot be null");
+        return scope(owner.getName());
+    }
+
+    @Override
+    public EidosScope scope(String owner) {
+        return scopes.scope(owner);
+    }
+
+    /** Names of plugins holding an open {@link EidosScope}. */
+    public List<String> scopeOwners() {
+        return scopes.owners();
     }
 
     @Override
