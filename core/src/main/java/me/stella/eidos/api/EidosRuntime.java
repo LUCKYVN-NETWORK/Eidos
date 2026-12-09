@@ -1,5 +1,6 @@
 package me.stella.eidos.api;
 
+import io.papermc.paper.plugin.configuration.PluginMeta;
 import me.stella.eidos.data.registry.ComponentRegistry;
 import me.stella.eidos.effects.particle.PacketParticleDispatcher;
 import me.stella.eidos.effects.particle.ParticleDispatcher;
@@ -15,6 +16,7 @@ import me.stella.eidos.platform.bridge.PlatformBridgeLoader;
 import me.stella.eidos.platform.bridge.PlatformVersion;
 import me.stella.eidos.platform.lifecycle.BukkitLifecycleBridge;
 import me.stella.eidos.platform.lifecycle.PluginScopes;
+import me.stella.eidos.platform.lifecycle.ReloadGuard;
 import me.stella.eidos.platform.network.ConnectionTrafficShaper;
 import me.stella.eidos.platform.network.PacketFrame;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
@@ -29,8 +31,11 @@ import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.Nullable;
 
 import java.time.Duration;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.logging.Logger;
 
 /**
@@ -54,6 +59,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
     private final SwiftNetworkProfile swiftProfile;
     private final ConnectionTrafficShaper trafficShaper;
     private final PluginScopes scopes;
+    private final @Nullable ReloadGuard reloadGuard;
 
     /** How long closing a plugin's scope waits for that plugin's running Eidos tasks. */
     private static final Duration SCOPE_CLOSE_WAIT = Duration.ofSeconds(2);
@@ -92,6 +98,9 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         );
         this.componentRegistry = new ComponentRegistry();
         this.scopes = new PluginScopes(executor, entityManager, componentRegistry, logger, SCOPE_CLOSE_WAIT);
+        this.reloadGuard = ownerPlugin != null && registerBukkitLifecycle && config.reloadGuardEnabled()
+                ? new ReloadGuard(ownerPlugin.getName(), this::dependents, logger)
+                : null;
         this.lifecycleBridge = registerBukkitLifecycle
                 ? new BukkitLifecycleBridge(spatialIndex, protocolGate, frameCoordinator, trafficShaper, entityManager, soundDispatcher)
                 : null;
@@ -115,6 +124,9 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         if (ownerPlugin != null && lifecycleBridge != null) {
             Bukkit.getPluginManager().registerEvents(lifecycleBridge, ownerPlugin);
             Bukkit.getPluginManager().registerEvents(scopes, ownerPlugin);
+            if (reloadGuard != null) {
+                Bukkit.getPluginManager().registerEvents(reloadGuard, ownerPlugin);
+            }
             for (Player online : Bukkit.getOnlinePlayers()) {
                 spatialIndex.seedPlayer(online);
                 protocolGate.observe(online);
@@ -145,6 +157,9 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         if (lifecycleBridge != null) {
             HandlerList.unregisterAll(lifecycleBridge);
             HandlerList.unregisterAll(scopes);
+            if (reloadGuard != null) {
+                HandlerList.unregisterAll(reloadGuard);
+            }
         }
         bridge.shutdown();
         executor.close();
@@ -199,6 +214,38 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
     @Override
     public EidosScope scope(String owner) {
         return scopes.scope(owner);
+    }
+
+    /**
+     * Names of enabled plugins that would keep stale Eidos classes if Eidos were reloaded under them: those
+     * declaring Eidos as a dependency or soft dependency, and those holding an open {@link EidosScope}.
+     */
+    public List<String> dependents() {
+        Set<String> names = new LinkedHashSet<>();
+        if (ownerPlugin != null) {
+            String self = ownerPlugin.getName();
+            for (Plugin plugin : Bukkit.getPluginManager().getPlugins()) {
+                if (plugin == ownerPlugin || !plugin.isEnabled()) {
+                    continue;
+                }
+                PluginMeta meta = plugin.getPluginMeta();
+                if (containsIgnoreCase(meta.getPluginDependencies(), self)
+                        || containsIgnoreCase(meta.getPluginSoftDependencies(), self)) {
+                    names.add(plugin.getName());
+                }
+            }
+        }
+        names.addAll(scopes.owners());
+        return List.copyOf(names);
+    }
+
+    private static boolean containsIgnoreCase(Collection<String> names, String name) {
+        for (String candidate : names) {
+            if (candidate.equalsIgnoreCase(name)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Names of plugins holding an open {@link EidosScope}. */
