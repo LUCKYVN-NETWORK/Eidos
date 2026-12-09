@@ -24,7 +24,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -300,15 +299,18 @@ public final class VirtualEntityManager {
         }
         try {
             long wait = DRAIN_INTERVAL_NANOS - (System.nanoTime() - lastDrainStartNanos);
-            boolean accepted;
             if (wait <= 0) {
-                accepted = executor.tryExecute(ExecutionMode.ASYNC, this::drainDirtyBudgets);
+                if (!executor.tryExecute(ExecutionMode.ASYNC, this::drainDirtyBudgets)) {
+                    abandonDrain();
+                }
             } else {
-                executor.schedule(ExecutionMode.ASYNC, Duration.ofNanos(wait), this::drainDirtyBudgets);
-                accepted = true;
-            }
-            if (!accepted) {
-                abandonDrain();
+                // A start that never runs (engine closed, lane refused) settles its status exceptionally.
+                executor.schedule(ExecutionMode.ASYNC, Duration.ofNanos(wait), this::drainDirtyBudgets)
+                        .status().whenComplete((ignored, failure) -> {
+                            if (failure != null) {
+                                abandonDrain();
+                            }
+                        });
             }
         } catch (RejectedExecutionException e) {
             abandonDrain();
@@ -323,17 +325,17 @@ public final class VirtualEntityManager {
     private void drainDirtyBudgets() {
         lastDrainStartNanos = System.nanoTime();
         try (PacketFrame frame = frameCoordinator.openFrame()) {
-            Iterator<UUID> iterator = dirtyBudgets.iterator();
-            while (iterator.hasNext()) {
-                UUID viewerId = iterator.next();
-                iterator.remove();
+            // One pass over the viewers dirty at the start: a viewer marked again meanwhile (moving entities
+            // mark continuously) waits for the next drain, so the frame always closes and delivers.
+            List<UUID> pass = new ArrayList<>(dirtyBudgets);
+            for (UUID viewerId : pass) {
+                if (!dirtyBudgets.remove(viewerId)) {
+                    continue;
+                }
                 try {
                     recalculateRenderBudget(viewerId);
                 } catch (Throwable t) {
                     executor.reportUnhandled("VirtualEntityManager budget", t);
-                }
-                if (!iterator.hasNext()) {
-                    iterator = dirtyBudgets.iterator();
                 }
             }
         } catch (Throwable t) {
