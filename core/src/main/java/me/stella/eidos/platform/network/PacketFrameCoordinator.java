@@ -1,5 +1,6 @@
 package me.stella.eidos.platform.network;
 
+import me.stella.eidos.execution.contract.AbandonableTask;
 import me.stella.eidos.execution.contract.EidosExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.primitive.SerialPipeline;
@@ -19,6 +20,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.LongAdder;
@@ -230,8 +232,40 @@ public final class PacketFrameCoordinator {
         for (UUID viewer : reserved) {
             pipelineFor(viewer).schedule(() -> deliver(viewer, awaitBuilt(built, viewer)));
         }
+        FrameJob job = new FrameJob(ops, built, reserved);
         try {
-            executor.submit(ExecutionMode.VIRTUAL, () -> {
+            if (!executor.tryExecute(ExecutionMode.VIRTUAL, job)) {
+                fail(ops, built, new RejectedExecutionException("Virtual lane rejected the packet frame"));
+            }
+        } catch (RuntimeException failure) {
+            fail(ops, built, failure);
+        }
+    }
+
+    /**
+     * One frame's assembly and delivery: a single object handed straight to the virtual lane, settled
+     * through {@link #fail} if the lane drops it.
+     */
+    private final class FrameJob implements AbandonableTask {
+
+        private final List<Op> ops;
+        private final CompletableFuture<Map<UUID, Delivery>> built;
+        private final Set<UUID> reserved;
+        private final ClassLoader loader;
+
+        private FrameJob(List<Op> ops, CompletableFuture<Map<UUID, Delivery>> built, Set<UUID> reserved) {
+            this.ops = ops;
+            this.built = built;
+            this.reserved = reserved;
+            this.loader = Thread.currentThread().getContextClassLoader();
+        }
+
+        @Override
+        public void run() {
+            Thread thread = Thread.currentThread();
+            ClassLoader previous = thread.getContextClassLoader();
+            thread.setContextClassLoader(loader);
+            try {
                 Map<UUID, Delivery> perViewer = assemble(ops);
                 built.complete(perViewer);
                 perViewer.forEach((viewer, delivery) -> {
@@ -244,13 +278,16 @@ public final class PacketFrameCoordinator {
                         logger.log(Level.WARNING, "Packet frame delivery failed for " + viewer, failure);
                     }
                 });
-            }).status().whenComplete((ignored, failure) -> {
-                if (failure != null) {
-                    fail(ops, built, failure);
-                }
-            });
-        } catch (RuntimeException failure) {
-            fail(ops, built, failure);
+            } catch (Throwable failure) {
+                fail(ops, built, failure);
+            } finally {
+                thread.setContextClassLoader(previous);
+            }
+        }
+
+        @Override
+        public void abandoned(Throwable reason) {
+            fail(ops, built, reason);
         }
     }
 
