@@ -18,6 +18,9 @@ spatial-index:
 virtual-entities:
   # Maximum non-pinned virtual entities rendered simultaneously per viewer
   client-view-limit: 50
+  # Horizontal distance (blocks) beyond which a virtual entity is not sent to a viewer; pinned entities ignore it.
+  # auto = server view distance x 16 blocks, a number = blocks, 0 = unlimited
+  render-range: auto
 
 effects:
   sound:

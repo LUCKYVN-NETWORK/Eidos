@@ -85,6 +85,9 @@ class RenderBudgetStressTest {
     private PacketFrameCoordinator frameCoordinator;
     private VirtualEntityManager manager;
     private final UUID world = UUID.randomUUID();
+    /** Entities spread over +-spread blocks; the render range applies only when {@code range} is above zero. */
+    private double spread = 20;
+    private double range = 0;
     private final List<UUID> viewers = new ArrayList<>();
     private final List<VirtualArmorStandEntity> everCreated = new CopyOnWriteArrayList<>();
     private final AtomicReferenceArray<VirtualArmorStandEntity> pool = new AtomicReferenceArray<>(POOL);
@@ -142,8 +145,42 @@ class RenderBudgetStressTest {
         runScenario(0x5EEDL);
     }
 
+    @Test
+    void invariantsHoldWithRenderRangeAndViewerTeleportsSeed1() throws Exception {
+        runRangeScenario(1L);
+    }
+
+    @Test
+    void invariantsHoldWithRenderRangeAndViewerTeleportsSeed2() throws Exception {
+        runRangeScenario(20_240_607L);
+    }
+
+    @Test
+    void invariantsHoldWithRenderRangeAndViewerTeleportsSeed3() throws Exception {
+        runRangeScenario(0x5EEDL);
+    }
+
+    private void runRangeScenario(long seed) throws Exception {
+        spread = 250;
+        range = 100;
+        manager.setRenderRange(range);
+        // Start the viewers spread out too, so the range splits each viewer's entities from the first operation.
+        Random placement = new Random(seed);
+        synchronized (spatialLock) {
+            Map<UUID, PlayerSnapshot> next = new HashMap<>();
+            for (int i = 0; i < VIEWERS; i++) {
+                PlayerSnapshot moved = new PlayerSnapshot(viewers.get(i), world, (placement.nextDouble() * 2 - 1) * spread,
+                        64, (placement.nextDouble() * 2 - 1) * spread, bridge.createHandle(viewers.get(i)));
+                spatialPoints.set(i, moved);
+                next.put(viewers.get(i), moved);
+            }
+            spatialIndex.setSnapshot(next);
+        }
+        runScenario(seed);
+    }
+
     private EntityPosition randomPosition(Random random) {
-        return EntityPosition.of(world, random.nextDouble() * 40 - 20, 64, random.nextDouble() * 40 - 20);
+        return EntityPosition.of(world, (random.nextDouble() * 2 - 1) * spread, 64, (random.nextDouble() * 2 - 1) * spread);
     }
 
     private VirtualArmorStandEntity create(Random random) {
@@ -187,6 +224,8 @@ class RenderBudgetStressTest {
             entity.unpinViewer(viewer);
         } else if (roll < 90) {
             entity.destroy();
+        } else if (range > 0 && roll < 93) {
+            teleportViewer(viewerIndex, random);
         } else if (roll < 96) {
             VirtualArmorStandEntity replacement = create(random);
             VirtualArmorStandEntity old = pool.getAndSet(slot, replacement);
@@ -244,6 +283,23 @@ class RenderBudgetStressTest {
         } finally {
             lock.unlock();
         }
+    }
+
+    /** Moves an online viewer to a random point and marks it dirty, as a teleport event does. */
+    private void teleportViewer(int viewerIndex, Random random) {
+        double x = (random.nextDouble() * 2 - 1) * spread;
+        double z = (random.nextDouble() * 2 - 1) * spread;
+        withOnlineViewer(viewerIndex, () -> {
+            UUID viewer = viewers.get(viewerIndex);
+            synchronized (spatialLock) {
+                PlayerSnapshot moved = new PlayerSnapshot(viewer, world, x, 64, z, bridge.createHandle(viewer));
+                spatialPoints.set(viewerIndex, moved);
+                Map<UUID, PlayerSnapshot> next = new HashMap<>(spatialIndex.snapshot().byPlayer());
+                next.put(viewer, moved);
+                spatialIndex.setSnapshot(next);
+            }
+            manager.markBudgetDirty(viewer);
+        });
     }
 
     private void removeFromSpatialIndex(UUID viewer) {
@@ -334,6 +390,9 @@ class RenderBudgetStressTest {
             UUID v = viewers.get(vi);
             int unpinnedRendered = 0;
             int unpinnedEligible = 0;
+            int inRange = 0;
+            int inBand = 0;
+            int bandRendered = 0;
             for (VirtualArmorStandEntity e : everCreated) {
                 boolean rendered = e.isRenderedFor(v);
                 boolean desired = e.isDesiredFor(v);
@@ -352,12 +411,45 @@ class RenderBudgetStressTest {
                     if (!rendered) {
                         violations.add("pinned entity " + e.entityId() + " not rendered for viewer " + vi);
                     }
+                } else if (range > 0) {
+                    PlayerSnapshot at = spatialIndex.point(v);
+                    double dx = e.position().x() - at.x();
+                    double dz = e.position().z() - at.z();
+                    double horizontalSq = dx * dx + dz * dz;
+                    double exit = range * 1.1;
+                    if (horizontalSq <= range * range) {
+                        inRange++;
+                    } else if (horizontalSq <= exit * exit) {
+                        inBand++;
+                    }
+                    if (rendered) {
+                        unpinnedRendered++;
+                        if (horizontalSq > exit * exit) {
+                            violations.add("entity " + e.entityId() + " rendered for viewer " + vi
+                                    + " beyond the exit margin, horizontal " + Math.sqrt(horizontalSq));
+                        }
+                        if (horizontalSq > range * range) {
+                            bandRendered++;
+                        }
+                    }
                 } else {
                     unpinnedEligible++;
                     if (rendered) {
                         unpinnedRendered++;
                     }
                 }
+            }
+            if (range > 0) {
+                int lowest = Math.min(VIEW_LIMIT, inRange);
+                int highest = Math.min(VIEW_LIMIT, inRange + bandRendered);
+                if (unpinnedRendered < lowest || unpinnedRendered > highest) {
+                    violations.add("viewer " + vi + " renders " + unpinnedRendered + " unpinned entities, expected "
+                            + lowest + ".." + highest + " (in range " + inRange + ", in margin " + inBand + ")");
+                }
+                if (vi < STABLE_VIEWERS) {
+                    checkPacketOrder(vi, v, violations);
+                }
+                continue;
             }
             int expected = Math.min(VIEW_LIMIT, unpinnedEligible);
             if (unpinnedRendered != expected) {

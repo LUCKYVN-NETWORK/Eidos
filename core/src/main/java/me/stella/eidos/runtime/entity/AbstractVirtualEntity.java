@@ -73,6 +73,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
     volatile Consumer<String> handshakeHook;
 
     private volatile EntityPosition position;
+    private volatile double renderRange;
     private volatile boolean visible = true;
     private volatile boolean visibilityLocked = false;
     private volatile boolean destroyed = false;
@@ -145,6 +146,30 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         this.positionDirty = true;
         scheduleFlush();
         return true;
+    }
+
+    @Override
+    public final double renderRange() {
+        return renderRange;
+    }
+
+    @Override
+    public final void setRenderRange(double blocks) {
+        double next = Double.isNaN(blocks) || blocks <= 0.0d ? 0.0d : blocks;
+        if (destroyed || next == renderRange) {
+            return;
+        }
+        renderRange = next;
+        manager.markBudgetsDirty(logicalViewers);
+    }
+
+    /** The range in blocks that applies to this entity, {@code 0} for unlimited. */
+    public final double effectiveRenderRange(double globalRange) {
+        double own = renderRange;
+        if (own == 0.0d) {
+            return globalRange;
+        }
+        return Double.isInfinite(own) ? 0.0d : own;
     }
 
     @Override

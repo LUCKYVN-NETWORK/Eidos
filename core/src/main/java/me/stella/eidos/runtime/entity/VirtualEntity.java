@@ -28,6 +28,18 @@ public interface VirtualEntity {
      */
     void setPositionFast(EntityPosition position);
 
+    /**
+     * Horizontal distance in blocks beyond which this entity is not sent to a viewer, overriding the global
+     * render range; {@code 0} when the global value applies. Pinned viewers ignore the range.
+     */
+    double renderRange();
+
+    /**
+     * Overrides the global render range for this entity. Zero, a negative value or NaN restores the global value;
+     * {@link Double#POSITIVE_INFINITY} means never out of range. Re-ranks the logical viewers.
+     */
+    void setRenderRange(double blocks);
+
     boolean isVisible();
 
     void setVisible(boolean visible);

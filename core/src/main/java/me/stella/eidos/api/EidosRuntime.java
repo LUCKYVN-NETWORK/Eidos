@@ -63,6 +63,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
     private final PluginScopes scopes;
     private final @Nullable ReloadGuard reloadGuard;
     private final @Nullable TickEndDrainTrigger tickEndDrainTrigger;
+    private final EidosConfig config;
 
     /** How long closing a plugin's scope waits for that plugin's running Eidos tasks. */
     private static final Duration SCOPE_CLOSE_WAIT = Duration.ofSeconds(2);
@@ -77,6 +78,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
                          SyncDispatcher syncDispatcher,
                          EidosConfig config,
                          boolean registerBukkitLifecycle) {
+        this.config = Objects.requireNonNull(config, "config cannot be null");
         this.ownerPlugin = ownerPlugin;
         this.logger = Objects.requireNonNull(logger, "logger cannot be null");
         this.platformVersion = Objects.requireNonNull(platformVersion, "platformVersion cannot be null");
@@ -125,6 +127,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
             return;
         }
         started = true;
+        entityManager.setRenderRange(config.resolveRenderRange(Bukkit::getViewDistance));
         spatialIndex.start();
         if (ownerPlugin != null && lifecycleBridge != null) {
             Bukkit.getPluginManager().registerEvents(lifecycleBridge, ownerPlugin);

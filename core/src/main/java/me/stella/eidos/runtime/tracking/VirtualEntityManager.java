@@ -43,6 +43,8 @@ public final class VirtualEntityManager {
 
     /** Squared-distance factor for entities already rendered: a newcomer must be roughly 10% closer to displace one. */
     private static final double INCUMBENT_DISTANCE_FACTOR = 0.826;
+    /** A rendered entity stays in range until its horizontal distance exceeds this multiple of the range. */
+    static final double RANGE_EXIT_FACTOR = 1.1d;
     private static final long DRAIN_INTERVAL_NANOS = 50_000_000L;
 
     private record RankedEntity(AbstractVirtualEntity entity, boolean pinned, double distanceSq)
@@ -84,6 +86,7 @@ public final class VirtualEntityManager {
     private volatile long lastDrainStartNanos = System.nanoTime() - DRAIN_INTERVAL_NANOS;
 
     private volatile int clientViewLimit;
+    private volatile double renderRange;
     private volatile ExecutionMode executionMode;
 
     public VirtualEntityManager(PlatformBridge bridge,
@@ -93,6 +96,22 @@ public final class VirtualEntityManager {
                                 ClientProtocolGate protocolGate,
                                 int clientViewLimit,
                                 ExecutionMode executionMode) {
+        this(bridge, executor, spatialIndex, frameCoordinator, protocolGate, clientViewLimit, 0.0d, executionMode);
+    }
+
+    /**
+     * @param renderRange horizontal distance in blocks beyond which an unpinned entity is not sent to a viewer;
+     *                    {@code 0} or below is unlimited
+     */
+    public VirtualEntityManager(PlatformBridge bridge,
+                                EidosExecutor executor,
+                                PlayerSpatialIndex spatialIndex,
+                                PacketFrameCoordinator frameCoordinator,
+                                ClientProtocolGate protocolGate,
+                                int clientViewLimit,
+                                double renderRange,
+                                ExecutionMode executionMode) {
+        this.renderRange = normalizeRange(renderRange);
         this.bridge = Objects.requireNonNull(bridge, "bridge cannot be null");
         this.executor = Objects.requireNonNull(executor, "executor cannot be null");
         this.spatialIndex = Objects.requireNonNull(spatialIndex, "spatialIndex cannot be null");
@@ -125,6 +144,27 @@ public final class VirtualEntityManager {
 
     public void setClientViewLimit(int clientViewLimit) {
         this.clientViewLimit = Math.max(1, clientViewLimit);
+    }
+
+    /** Horizontal render range in blocks; {@code 0} when unlimited. */
+    public double renderRange() {
+        return renderRange;
+    }
+
+    /**
+     * Sets the horizontal distance in blocks beyond which an unpinned entity is not sent to a viewer
+     * ({@code 0} or below, NaN or infinite: unlimited) and re-ranks every viewer.
+     */
+    public void setRenderRange(double renderRange) {
+        double next = normalizeRange(renderRange);
+        if (next != this.renderRange) {
+            this.renderRange = next;
+            markBudgetsDirty(playerLogicalViews.keySet());
+        }
+    }
+
+    private static double normalizeRange(double range) {
+        return Double.isNaN(range) || Double.isInfinite(range) || range <= 0.0d ? 0.0d : range;
     }
 
     public ExecutionMode executionMode() {
@@ -550,6 +590,7 @@ public final class VirtualEntityManager {
         boolean globallyBlocked = globalViewerBlacklist.contains(viewerId) || viewerPoint == null;
         boolean supportsDisplay = protocolGate.supportsDisplayEntities(viewerId);
 
+        double globalRange = renderRange;
         List<RankedEntity> candidates = new ArrayList<>(logical.size());
         for (AbstractVirtualEntity entity : logical) {
             if (globallyBlocked
@@ -567,7 +608,21 @@ public final class VirtualEntityManager {
             }
             double distSq = pos.distanceSquared(viewerPoint.x(), viewerPoint.y(), viewerPoint.z());
             boolean pinned = entity.isPinnedFor(viewerId);
-            if (!pinned && entity.isDesiredFor(viewerId)) {
+            boolean desired = entity.isDesiredFor(viewerId);
+            if (!pinned) {
+                double range = entity.effectiveRenderRange(globalRange);
+                if (range > 0.0d) {
+                    double dx = pos.x() - viewerPoint.x();
+                    double dz = pos.z() - viewerPoint.z();
+                    double horizontalSq = dx * dx + dz * dz;
+                    double bound = desired ? range * RANGE_EXIT_FACTOR : range;
+                    if (horizontalSq > bound * bound) {
+                        entity.despawnFor(viewerId);
+                        continue;
+                    }
+                }
+            }
+            if (!pinned && desired) {
                 distSq *= INCUMBENT_DISTANCE_FACTOR;
             }
             candidates.add(new RankedEntity(entity, pinned, distSq));
