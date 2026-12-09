@@ -24,12 +24,12 @@ nms/common  (version-neutral)
               EntityPacketComposer, BundleComposer, PacketBudget, HudComposer
   bridge/     ComposedPlatformBridge implements PlatformBridge from VersionBindings
 
-nms/v1_21_11  (compiled against leaf-1.21.11)
-  PaperBridge2111          extends ComposedPlatformBridge, builds VersionBindings
-  packet/                  EntityPackets2111, BundleCodec2111, HudPackets2111, WorldPackets2111, EffectPackets2111
-  metadata/                MetadataBindings2111 (MetaField -> EntityDataAccessor), MetadataWriter2111
-  network/                 Connections2111
-  codec/                   Types2111, ItemNbt2111
+nms/v1_21_4, nms/v1_21_11  (each compiled against its own server jar)
+  PaperBridge21XX          extends ComposedPlatformBridge, builds VersionBindings
+  packet/                  EntityPackets21XX, BundleCodec21XX, HudPackets21XX, WorldPackets21XX, EffectPackets21XX
+  metadata/                MetadataBindings21XX (MetaField -> EntityDataAccessor), MetadataWriter21XX
+  network/                 Connections21XX
+  codec/                   Types21XX, ItemNbt21XX
 ```
 
 What goes where:
@@ -79,9 +79,9 @@ class initialization, so one renamed accessor no longer turns the whole accessor
 
 ## Divergences found while porting 1.21.11
 
-- `org.bukkit.inventory.EquipmentSlot.SADDLE` exists in the 1.21.11 API but not 1.21.4. The shared
-  `NmsTypeConverter.toNmsSlot` switch is compiled against 1.21.4, so on 1.21.8+ a `SADDLE` entry
-  throws at runtime. The 1.21.11 module maps it.
+- `org.bukkit.inventory.EquipmentSlot.SADDLE` exists in the 1.21.11 API but not 1.21.4. The former shared
+  slot converter was compiled against 1.21.4, so a `SADDLE` entry threw at runtime on newer servers.
+  Each version now maps slots against its own API; 1.21.11 maps it.
 - `ClientboundUpdateAttributesPacket(int, List)` is public on 1.21.11; the reflective constructor is only
   needed where it is private.
 - `ItemDisplayContext.ON_SHELF` exists on 1.21.11; `putDisplayContext` lets each version clamp ids with
@@ -92,10 +92,9 @@ class initialization, so one renamed accessor no longer turns the whole accessor
 ## Remaining work
 
 1. ~~Port or drop `v1_21_8`~~: dropped. 1.21.5–1.21.10 servers have no bridge.
-2. Delete `nms/common/{access,codec,packet}` and `AbstractPaper21Bridge`; remove the `leaf` system
-   dependency, `datafixerupper` and `netty-buffer` from `nms/common/pom.xml` so `javac` enforces the rule.
-3. Update `AGENTS.md` §3/§4 (package list, `AbstractPaper21Bridge` references) and
-   `PackageStructureRuleTest` for the new packages.
+2. ~~Delete the legacy NMS-bound classes from `nms/common`~~: done; `common` compiles without a server
+   jar, so `javac` enforces the rule.
+3. ~~Update `AGENTS.md` §3/§4~~: done; `PackageStructureRuleTest` already covers `nms/common`.
 4. Add a facet-overhead regression benchmark under `core/src/test/java/me/stella/eidos/performance`.
 
 ## Open questions

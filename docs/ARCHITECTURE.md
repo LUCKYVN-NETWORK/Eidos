@@ -17,7 +17,7 @@ Eidos consolidates and hardens systems previously duplicated across five sibling
 | **EntityDisplay** | Paper/Leaf 1.21.4 / 1.21.11, multi-module Maven | `core` (zero NMS) ↔ `nms/v*` via opaque `Object` packets/handles, `PacketFrames` tick-scoped `ClientboundBundlePacket` coalescing, `ClientProtocolSupport` |
 
 ### Key Improvements Over Reference Implementations
-1. **Shared `nms/common` Base (`AbstractPaper21Bridge`)**: Eliminates 99% code duplication across `v1_21_4`, `v1_21_8`, and `v1_21_11`; only version-divergent JOML accessor types and resource key factories live in subclasses.
+1. **Version-Neutral `nms/common` (`ComposedPlatformBridge`)**: Packet sequencing, diffing and budgets are shared; packet construction lives in per-version facets compiled against each server jar (see `NMS_LAYERING.md`).
 2. **Exact + Compatible Fallback Binding (`PlatformBridgeLoader`)**: Resolves exact `major.minor.patch` first and falls back to the newest compatible bridge within `1.21.x` after running `verifyCompatibility()`.
 3. **Chunk-Bucketed `PlayerSpatialIndex`**: Replaces `O(N)` full-player scans with 16x16 chunk-grid buckets (`O(local)`) and synchronizes snapshot updates so `seedPlayer`/`removePlayer` never race with periodic `SYNC` refreshes.
 4. **Collision-Free Entity IDs**: `VirtualEntityIdAllocator` delegates to NMS `Entity.ENTITY_COUNTER` via `PlatformBridge.nextEntityId()`.
@@ -34,15 +34,14 @@ Eidos/
 ├── core/                      # Zero-NMS, offline-testable engine & public APIs
 │   └── me.stella.eidos/
 │       ├── api/               # EidosService, EidosRuntime, EidosConfig
-│       ├── execution/{contract,engine,primitive}
+│       ├── execution/{contract,engine,flow,primitive}
 │       ├── platform/{bridge,network,spatial,lifecycle}
 │       ├── runtime/{entity,model,tracking}
 │       ├── effects/{contract,sound,particle,hud}
 │       └── data/{contract,registry}
 ├── nms/
 │   ├── common/                # contract + compose + ComposedPlatformBridge (version-neutral; see NMS_LAYERING.md)
-│   │                          # legacy {access,codec,packet} + AbstractPaper21Bridge until all versions are ported
-│   ├── v1_21_4/               # PaperBridge2104
+│   ├── v1_21_4/               # PaperBridge2104 (composed facets: packet, metadata, network, codec)
 │   └── v1_21_11/              # PaperBridge2111 (composed facets: packet, metadata, network, codec)
 └── global/                    # Shaded plugin jar (me.stella.Eidos + plugin.yml + config.yml)
 ```

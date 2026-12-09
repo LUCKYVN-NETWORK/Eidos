@@ -27,12 +27,10 @@ runs:
 
         REQUIRED_CLASSES=(
           "me/stella/Eidos.class"
-          "me/stella/eidos/nms/common/bridge/AbstractPaper21Bridge.class"
-          "me/stella/eidos/nms/common/packet/EntityPacketFactory.class"
-          "me/stella/eidos/nms/common/packet/HudAndWorldPacketFactory.class"
-          "me/stella/eidos/nms/common/access/EntityMetadataAccessors.class"
-          "me/stella/eidos/nms/common/codec/NmsTypeConverter.class"
-          "me/stella/eidos/nms/common/codec/PacketSizeEstimator.class"
+          "me/stella/eidos/nms/common/bridge/ComposedPlatformBridge.class"
+          "me/stella/eidos/nms/common/compose/EntityPacketComposer.class"
+          "me/stella/eidos/nms/common/compose/BundleComposer.class"
+          "me/stella/eidos/nms/common/contract/VersionBindings.class"
           "me/stella/eidos/nms/v1_21_4/PaperBridge2104.class"
           "me/stella/eidos/nms/v1_21_11/PaperBridge2111.class"
         )

@@ -50,7 +50,7 @@
     </td>
     <td width="50%" valign="top">
       <h3>&#129513; Version Isolation &amp; Data Foundation</h3>
-      <p><code>AbstractPaper21Bridge</code> factors shared 1.21.x Mojang-mapped NMS packet logic into <code>nms/common</code>, leaving thin version subclasses for JOML accessor and resource-key differences. <code>PlatformBridgeLoader</code> supports exact matches and newest-compatible fallback with startup probing. <code>me.stella.eidos.data</code> establishes <code>ComponentKey</code>, <code>DataComponent</code>, <code>ComponentProvider</code>, and <code>ComponentRegistry</code>.</p>
+      <p><code>nms/common</code> holds version-neutral packet facets and sequencing (<code>ComposedPlatformBridge</code>) and compiles without a server jar; each version module implements the facets against its own Mojang-mapped server jar, so signature drift fails at compile time. <code>PlatformBridgeLoader</code> supports exact matches and newest-compatible fallback with startup probing. <code>me.stella.eidos.data</code> establishes <code>ComponentKey</code>, <code>DataComponent</code>, <code>ComponentProvider</code>, and <code>ComponentRegistry</code>.</p>
     </td>
   </tr>
 </table>
@@ -64,7 +64,7 @@
 | `/` | `eidos-parent` | Parent / aggregator POM (`Java 21`, `enforcer`, shared dependency management) |
 | `cook-nms/` | `eidos-cook-nms` | Optional Paperclip/Leaper Mojang-mapped server JAR extractor (`Cook.java`) |
 | `core/` | `eidos-core` | Version-independent engine, execution, spatial index, virtual entities, SFX, data contracts, and `EidosService` |
-| `nms/common/` | `eidos-nms-common` | `AbstractPaper21Bridge` shared 1.21.x Mojang-mapped `PlatformBridge` implementation |
+| `nms/common/` | `eidos-nms-common` | Version-neutral facet contract, packet composers, and `ComposedPlatformBridge` (no NMS) |
 | `nms/v1_21_4/` | `eidos-nms-1.21.4` | `PaperBridge2104` (`Vector3f`/`Quaternionf`, `ResourceLocation`, `parseOptional`) |
 | `nms/v1_21_11/` | `eidos-nms-1.21.11` | `PaperBridge2111` (`Vector3fc`/`Quaternionfc`, `Identifier`, `MAP_CODEC`) |
 | `global/` | `Eidos` | Shades `core` + `nms/*` into `global/target/Eidos.jar` (`me.stella.Eidos`) |
@@ -222,7 +222,7 @@ network:
 
 ## Adding a Server Version
 
-1. Create `nms/v1_21_X/` with a `PaperBridge21XX` class extending `AbstractPaper21Bridge` (implementing only the JOML `DataValue` and keyed-sound hooks).
+1. Create `nms/v1_21_X/` compiled against that version's server jar, implement the `nms/common` contract facets, and add a `PaperBridge21XX` extending `ComposedPlatformBridge` (see the port checklist in [docs/NMS_LAYERING.md](docs/NMS_LAYERING.md)).
 2. Add the module to `nms/pom.xml`, `pom.xml` (`<dependencyManagement>`), and `global/pom.xml`.
 3. Register a new `AdapterDescriptor` entry in `PlatformBridgeLoader.DEFAULT_ADAPTERS`.
 

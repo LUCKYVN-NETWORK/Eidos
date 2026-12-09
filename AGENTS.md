@@ -60,7 +60,7 @@ Do **not** place `.java` files directly inside flat parent packages (`me.stella.
 - `me.stella.eidos.runtime.{entity,model,tracking}` — virtual entity types, immutable state/transform models, entity manager & move tracking
 - `me.stella.eidos.effects.{contract,sound,particle,hud}` — effect contracts, sound/particle dispatchers, HUD patch DTOs
 - `me.stella.eidos.data.{contract,registry}` — component keys, providers, thread policies, registry
-- `me.stella.eidos.nms.common.{access,codec,packet,bridge}` — shared Mojang-mapped NMS accessors, type converters, packet factories, and `AbstractPaper21Bridge`
+- `me.stella.eidos.nms.common.{contract,compose,bridge}` — version-neutral packet facets, packet sequencing, and `ComposedPlatformBridge` (no server internals; see [docs/NMS_LAYERING.md](docs/NMS_LAYERING.md))
 - `me.stella.eidos.nms.{v1_21_4,v1_21_11}` — thin per-version adapters
 
 `PackageStructureRuleTest` enforces this rule in CI.
@@ -75,7 +75,7 @@ Do **not** place `.java` files directly inside flat parent packages (`me.stella.
    - Never call `.join()` or `.get()` on a `SYNC` future from an `ASYNC` pool thread (pool starvation / shutdown deadlock risk), and never block on `ParticleDispatcher` futures inside an open `PacketFrame`.
 2. **Strict `core` ↔ `nms` Boundary:**
    - `core` (`eidos-core`) must have zero compile-time NMS or ProtocolLib dependencies; all NMS packets and connection handles remain opaque `Object`s behind `PlatformBridge`.
-   - Shared 1.21.x Mojang-mapped NMS logic belongs in `nms/common` (`AbstractPaper21Bridge`); version modules (`v1_21_4`, `v1_21_11`) override only version-divergent hooks.
+   - `nms/common` names no `net.minecraft`, `com.mojang`, CraftBukkit or Netty types and compiles without a server jar. Packet order and diffing live in its `compose` layer; each version module (`v1_21_4`, `v1_21_11`) implements the `contract` facets against its own server jar and extends `ComposedPlatformBridge`.
    - Never shade `net.minecraft.*`, `org.bukkit.*`, `io.netty.*`, or `com.comphenix.*` into `global/target/Eidos.jar`. Keep `paperweight-mappings-namespace: mojang` in `MANIFEST.MF`.
 3. **Resource & Lifecycle Hygiene:**
    - Track viewers strictly by `UUID` (never store `Player` references in long-lived sets/maps).
