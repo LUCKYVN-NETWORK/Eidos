@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -54,13 +55,27 @@ public final class PacketFrameCoordinator {
             boolean ordered,
             PacketPriority priority,
             Supplier<List<Object>> build,
+            Supplier<int[]> removeIds,
             CompletableFuture<Integer> reached
     ) {
     }
 
-    private record ViewerBuffers(List<Object> core, List<Object> cosmetic) {
-        ViewerBuffers() {
-            this(new ArrayList<>(), new ArrayList<>());
+    /**
+     * One viewer's packets in assembly order. {@code removeRun} holds the entity ids of the adjacent remove ops
+     * seen since the viewer's last non-remove packets; it becomes a single remove packet in {@code core} when
+     * the viewer next receives other core packets, and at the end of assembly.
+     */
+    private static final class ViewerBuffers {
+        final List<Object> core = new ArrayList<>();
+        final List<Object> cosmetic = new ArrayList<>();
+        final TreeSet<Integer> removeRun = new TreeSet<>();
+
+        List<Object> core() {
+            return core;
+        }
+
+        List<Object> cosmetic() {
+            return cosmetic;
         }
     }
 
@@ -186,7 +201,26 @@ public final class PacketFrameCoordinator {
             return false;
         }
         PacketPriority safePriority = priority == null ? PacketPriority.NORMAL : priority;
-        ops.add(new Op(copyNonNull(viewers), null, 0, 0, 0, 0, true, safePriority, build, null));
+        ops.add(new Op(copyNonNull(viewers), null, 0, 0, 0, 0, true, safePriority, build, null, null));
+        return true;
+    }
+
+    /**
+     * Records entity removals in the open frame. Adjacent remove ops for the same viewer merge into one
+     * {@code ClientboundRemoveEntitiesPacket} naming each id once; any other core packet to that viewer ends the
+     * run, so order against spawns and updates is preserved. Viewers whose runs hold the same ids share one
+     * packet instance within the frame, so the coalesce step runs once for them. The supplier runs at assembly
+     * and may return {@code null} or an empty array when the removal no longer applies.
+     *
+     * @return {@code false} when no frame is open
+     */
+    public boolean addOrderedRemoves(Collection<UUID> viewers, Supplier<int[]> ids) {
+        List<Op> ops = openFrame.get();
+        if (ops == null) {
+            return false;
+        }
+        Objects.requireNonNull(ids, "ids cannot be null");
+        ops.add(new Op(copyNonNull(viewers), null, 0, 0, 0, 0, true, PacketPriority.CRITICAL, null, ids, null));
         return true;
     }
 
@@ -202,7 +236,7 @@ public final class PacketFrameCoordinator {
         }
         CompletableFuture<Integer> reached = new CompletableFuture<>();
         PacketPriority safePriority = priority == null ? PacketPriority.COSMETIC : priority;
-        ops.add(new Op(copyNonNull(viewers), worldId, 0, 0, 0, 0, false, safePriority, build, reached));
+        ops.add(new Op(copyNonNull(viewers), worldId, 0, 0, 0, 0, false, safePriority, build, null, reached));
         return reached;
     }
 
@@ -219,7 +253,7 @@ public final class PacketFrameCoordinator {
         }
         CompletableFuture<Integer> reached = new CompletableFuture<>();
         PacketPriority safePriority = priority == null ? PacketPriority.COSMETIC : priority;
-        ops.add(new Op(null, worldId, x, y, z, radius, false, safePriority, build, reached));
+        ops.add(new Op(null, worldId, x, y, z, radius, false, safePriority, build, null, reached));
         return reached;
     }
 
@@ -336,21 +370,39 @@ public final class PacketFrameCoordinator {
         Map<UUID, ViewerBuffers> buffersByViewer = new LinkedHashMap<>();
         Map<UUID, PacketPriority> corePriorityByViewer = new HashMap<>();
 
+        Map<List<Integer>, Object> removePackets = new HashMap<>();
+
         for (Op op : ops) {
             int reached = 0;
             try {
-                List<Object> packets = op.build().get();
-                if (packets != null && !packets.isEmpty()) {
-                    for (UUID viewer : resolveTargets(op, snapshot)) {
-                        ViewerBuffers buffers = buffersByViewer.computeIfAbsent(viewer, ignored -> new ViewerBuffers());
-                        if (op.priority() == PacketPriority.COSMETIC) {
-                            buffers.cosmetic().addAll(packets);
-                        } else {
-                            buffers.core().addAll(packets);
+                if (op.removeIds() != null) {
+                    int[] ids = op.removeIds().get();
+                    if (ids != null && ids.length > 0) {
+                        for (UUID viewer : resolveTargets(op, snapshot)) {
+                            ViewerBuffers buffers = buffersByViewer.computeIfAbsent(viewer, ignored -> new ViewerBuffers());
+                            for (int id : ids) {
+                                buffers.removeRun.add(id);
+                            }
                             corePriorityByViewer.merge(viewer, op.priority(),
-                                    (a, b) -> a.ordinal() <= b.ordinal() ? a : b);
+                                    (x, y) -> x.ordinal() <= y.ordinal() ? x : y);
+                            reached++;
                         }
-                        reached++;
+                    }
+                } else {
+                    List<Object> packets = op.build().get();
+                    if (packets != null && !packets.isEmpty()) {
+                        for (UUID viewer : resolveTargets(op, snapshot)) {
+                            ViewerBuffers buffers = buffersByViewer.computeIfAbsent(viewer, ignored -> new ViewerBuffers());
+                            if (op.priority() == PacketPriority.COSMETIC) {
+                                buffers.cosmetic().addAll(packets);
+                            } else {
+                                flushRemoveRun(buffers, removePackets);
+                                buffers.core().addAll(packets);
+                                corePriorityByViewer.merge(viewer, op.priority(),
+                                        (x, y) -> x.ordinal() <= y.ordinal() ? x : y);
+                            }
+                            reached++;
+                        }
                     }
                 }
             } catch (RuntimeException failure) {
@@ -358,6 +410,14 @@ public final class PacketFrameCoordinator {
             }
             if (op.reached() != null) {
                 op.reached().complete(reached);
+            }
+        }
+        for (ViewerBuffers buffers : buffersByViewer.values()) {
+            try {
+                flushRemoveRun(buffers, removePackets);
+            } catch (RuntimeException failure) {
+                logger.log(Level.WARNING, "Packet frame remove failed to build; skipped", failure);
+                buffers.removeRun.clear();
             }
         }
         if (buffersByViewer.isEmpty()) {
@@ -397,6 +457,17 @@ public final class PacketFrameCoordinator {
             ));
         }
         return perViewer;
+    }
+
+    /** Emits the viewer's pending remove ids as one packet, shared across viewers with the same ids. */
+    private void flushRemoveRun(ViewerBuffers buffers, Map<List<Integer>, Object> removePackets) {
+        if (buffers.removeRun.isEmpty()) {
+            return;
+        }
+        List<Integer> key = List.copyOf(buffers.removeRun);
+        buffers.removeRun.clear();
+        buffers.core().add(removePackets.computeIfAbsent(key,
+                ids -> bridge.createRemoveEntitiesPacket(ids.stream().mapToInt(Integer::intValue).toArray())));
     }
 
     private static List<UUID> resolveTargets(Op op, PlayerSpatialIndex.WorldSpatialSnapshot snapshot) {

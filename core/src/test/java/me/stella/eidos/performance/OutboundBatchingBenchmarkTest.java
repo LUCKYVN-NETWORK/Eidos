@@ -3,6 +3,7 @@ package me.stella.eidos.performance;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
+import me.stella.eidos.platform.network.PacketFrame;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
 import me.stella.eidos.platform.spatial.PlayerSnapshot;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
@@ -185,6 +186,54 @@ class OutboundBatchingBenchmarkTest {
         assertTrue(r.idsTotal >= VIEW_LIMIT, "every rendered entity is removed: " + r.idsTotal);
         assertTrue(r.removePackets <= 2.0 && r.maxSends <= 2,
                 "removes batch per drain, not per entity: " + r.removePackets + " packets, max " + r.maxSends + " sends");
+    }
+
+    @Test
+    void framedDestroyLoop() throws Exception {
+        Result r = measure("framed destroy loop", () -> {
+            try (PacketFrame frame = frameCoordinator.openFrame()) {
+                stands.forEach(VirtualArmorStandEntity::destroy);
+            }
+        });
+        assertEquals(1.0, r.removePackets, 0.0, "adjacent removes in one frame merge into one packet per viewer");
+        assertEquals(VIEW_LIMIT, r.idsPerRemove, 0.0, "the merged packet names every rendered entity");
+        assertEquals(1, r.maxSends, "one send per viewer per frame");
+        assertTrue(r.coalesceCalls <= VIEWERS, "at most one coalesce per distinct viewer list: " + r.coalesceCalls);
+    }
+
+    @Test
+    void orbitBudgetChurn() throws Exception {
+        int rounds = 12;
+        long removes = 0;
+        long ids = 0;
+        for (int round = 1; round <= rounds; round++) {
+            Map<UUID, PlayerSnapshot> moved = new HashMap<>();
+            int index = 0;
+            for (UUID v : viewers) {
+                double angle = round * 0.5 + index++ * 0.31;
+                moved.put(v, new PlayerSnapshot(v, world, Math.cos(angle) * 9, 64, Math.sin(angle) * 9,
+                        bridge.createHandle(v)));
+            }
+            spatialIndex.setSnapshot(moved);
+            for (UUID v : viewers) {
+                manager.markBudgetDirty(v);
+            }
+            settle();
+        }
+        for (UUID v : viewers) {
+            for (FakePlatformBridge.PacketRecord p : bridge.flattenedPacketsFor(v)) {
+                if (p.kind().equals("REMOVE")) {
+                    removes++;
+                    ids += ((int[]) p.detail()).length;
+                }
+            }
+        }
+        System.out.printf("[OutboundBatching] orbit churn: %d rounds, remove packets per viewer per drain %.2f,"
+                        + " ids per viewer per drain %.2f%n",
+                rounds, removes / (double) (VIEWERS * rounds), ids / (double) (VIEWERS * rounds));
+        assertTrue(ids > 0, "the orbit must churn the render budget");
+        assertTrue(removes <= (long) VIEWERS * rounds,
+                "budget churn despawns merge into at most one remove per viewer per drain: " + removes);
     }
 
     @Test

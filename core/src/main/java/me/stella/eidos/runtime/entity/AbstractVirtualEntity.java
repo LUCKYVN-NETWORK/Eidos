@@ -329,8 +329,8 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         List<UUID> affectedRendered = retire();
         if (affectedRendered != null && !affectedRendered.isEmpty()) {
             if (frameCoordinator.isFrameOpen()) {
-                List<Object> packets = List.of(bridge.createRemoveEntitiesPacket(new int[]{entityId}));
-                frameCoordinator.addOrdered(affectedRendered, PacketPriority.CRITICAL, () -> packets);
+                int[] ids = {entityId};
+                frameCoordinator.addOrderedRemoves(affectedRendered, () -> ids);
             } else {
                 // Built on the drain thread: one remove per viewer naming every entity destroyed since the last drain.
                 manager.queueRemoves(affectedRendered, entityId);
@@ -470,8 +470,8 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             return;
         }
         if (frameCoordinator.isFrameOpen()) {
-            frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.CRITICAL, () ->
-                    settleDespawn(viewerId) ? List.of(bridge.createRemoveEntitiesPacket(new int[]{entityId})) : List.of());
+            frameCoordinator.addOrderedRemoves(List.of(viewerId), () ->
+                    settleDespawn(viewerId) ? new int[]{entityId} : new int[0]);
         } else {
             manager.queueDespawn(viewerId, this);
         }

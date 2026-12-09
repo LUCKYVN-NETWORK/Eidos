@@ -267,8 +267,8 @@ public final class VirtualEntityManager {
                 }
                 continue;
             }
-            List<Object> packets = List.of(bridge.createRemoveEntitiesPacket(ids));
-            if (!frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.CRITICAL, () -> packets)) {
+            if (!frameCoordinator.addOrderedRemoves(List.of(viewerId), () -> ids)) {
+                List<Object> packets = List.of(bridge.createRemoveEntitiesPacket(ids));
                 frameCoordinator.pipelineFor(viewerId).schedule(() -> deliverRemove(viewerId, packets));
             }
         }
@@ -425,10 +425,9 @@ public final class VirtualEntityManager {
     private void drainDirtyBudgets() {
         lastDrainStartNanos = System.nanoTime();
         try (PacketFrame frame = frameCoordinator.openFrame()) {
-            Map<List<Integer>, Object> removePackets = new ConcurrentHashMap<>();
             try {
-                drainRemoves(removePackets);
-                drainDespawns(removePackets);
+                drainRemoves();
+                drainDespawns();
                 drainDirtyEntities();
             } catch (Throwable t) {
                 executor.reportUnhandled("VirtualEntityManager drain", t);
@@ -519,9 +518,9 @@ public final class VirtualEntityManager {
 
     /**
      * Records one remove per viewer naming every id owed to it. Viewers the spatial index no longer knows have
-     * quit and are dropped. Identical id lists share one packet instance so the frame coalesces them once.
+     * quit and are dropped. The frame merges them with adjacent removes and shares identical id lists.
      */
-    private void drainRemoves(Map<List<Integer>, Object> removePackets) {
+    private void drainRemoves() {
         inFlightRemoves.clear();
         for (UUID viewerId : List.copyOf(pendingRemoves.keySet())) {
             List<Integer> ids = new ArrayList<>();
@@ -535,8 +534,8 @@ public final class VirtualEntityManager {
                 inFlightRemoves.remove(viewerId, ids);
                 continue;
             }
-            List<Object> packets = List.of(removePacket(removePackets, new ArrayList<>(ids)));
-            frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.CRITICAL, () -> packets);
+            int[] owed = ids.stream().mapToInt(Integer::intValue).toArray();
+            frameCoordinator.addOrderedRemoves(List.of(viewerId), () -> owed);
         }
     }
 
@@ -554,28 +553,23 @@ public final class VirtualEntityManager {
         }
     }
 
-    private void drainDespawns(Map<List<Integer>, Object> removePackets) {
+    private void drainDespawns() {
         for (UUID viewerId : List.copyOf(pendingDespawns.keySet())) {
             Set<AbstractVirtualEntity> entities = pendingDespawns.remove(viewerId);
             if (entities == null || spatialIndex.point(viewerId) == null) {
                 continue;
             }
-            frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.CRITICAL, () -> {
-                List<Integer> ids = new ArrayList<>(entities.size());
+            frameCoordinator.addOrderedRemoves(List.of(viewerId), () -> {
+                int[] ids = new int[entities.size()];
+                int count = 0;
                 for (AbstractVirtualEntity entity : entities) {
                     if (entity.settleDespawn(viewerId)) {
-                        ids.add(entity.entityId());
+                        ids[count++] = entity.entityId();
                     }
                 }
-                return ids.isEmpty() ? List.of() : List.of(removePacket(removePackets, ids));
+                return count == ids.length ? ids : java.util.Arrays.copyOf(ids, count);
             });
         }
-    }
-
-    private Object removePacket(Map<List<Integer>, Object> removePackets, List<Integer> ids) {
-        List<Integer> key = ids.stream().distinct().sorted().toList();
-        return removePackets.computeIfAbsent(key,
-                list -> bridge.createRemoveEntitiesPacket(list.stream().mapToInt(Integer::intValue).toArray()));
     }
 
     public void recalculateRenderBudget(UUID viewerId) {
