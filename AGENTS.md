@@ -34,7 +34,7 @@ Every change must use atomic Conventional Commits: one logical change per commit
   - `build` — Maven POMs, `cook-nms`, shading, enforcer rules
   - `chore` / `ci` — maintenance or CI configuration
 - **Allowed `<scope>`:**
-  `execution`, `platform`, `runtime`, `effects`, `data`, `api`, `nms`, `nms-common`, `nms-2104`, `nms-2108`, `nms-2111`, `cook-nms`, `global`, `bench`, `deps`.
+  `execution`, `platform`, `runtime`, `effects`, `data`, `api`, `nms`, `nms-common`, `nms-2104`, `nms-2111`, `cook-nms`, `global`, `bench`, `deps`.
 - **Body (when non-trivial):** Explain *why* the change is needed and include before/after metrics for `perf` commits. Never include internal phase/tier labels or AI attribution.
 
 ### Examples
@@ -61,7 +61,7 @@ Do **not** place `.java` files directly inside flat parent packages (`me.stella.
 - `me.stella.eidos.effects.{contract,sound,particle,hud}` — effect contracts, sound/particle dispatchers, HUD patch DTOs
 - `me.stella.eidos.data.{contract,registry}` — component keys, providers, thread policies, registry
 - `me.stella.eidos.nms.common.{access,codec,packet,bridge}` — shared Mojang-mapped NMS accessors, type converters, packet factories, and `AbstractPaper21Bridge`
-- `me.stella.eidos.nms.{v1_21_4,v1_21_8,v1_21_11}` — thin per-version adapters
+- `me.stella.eidos.nms.{v1_21_4,v1_21_11}` — thin per-version adapters
 
 `PackageStructureRuleTest` enforces this rule in CI.
 
@@ -75,7 +75,7 @@ Do **not** place `.java` files directly inside flat parent packages (`me.stella.
    - Never call `.join()` or `.get()` on a `SYNC` future from an `ASYNC` pool thread (pool starvation / shutdown deadlock risk), and never block on `ParticleDispatcher` futures inside an open `PacketFrame`.
 2. **Strict `core` ↔ `nms` Boundary:**
    - `core` (`eidos-core`) must have zero compile-time NMS or ProtocolLib dependencies; all NMS packets and connection handles remain opaque `Object`s behind `PlatformBridge`.
-   - Shared 1.21.x Mojang-mapped NMS logic belongs in `nms/common` (`AbstractPaper21Bridge`); version modules (`v1_21_4`, `v1_21_8`, `v1_21_11`) override only version-divergent hooks.
+   - Shared 1.21.x Mojang-mapped NMS logic belongs in `nms/common` (`AbstractPaper21Bridge`); version modules (`v1_21_4`, `v1_21_11`) override only version-divergent hooks.
    - Never shade `net.minecraft.*`, `org.bukkit.*`, `io.netty.*`, or `com.comphenix.*` into `global/target/Eidos.jar`. Keep `paperweight-mappings-namespace: mojang` in `MANIFEST.MF`.
 3. **Resource & Lifecycle Hygiene:**
    - Track viewers strictly by `UUID` (never store `Player` references in long-lived sets/maps).
@@ -129,4 +129,4 @@ Every PR touching hot paths, concurrency, packets, or lifecycle must include:
 # Run full reactor build, all unit/integration/performance tests, and shaded JAR packaging
 mvn -B -o "-Dcook.skip=true" clean test package
 ```
-Pass `-Deidos.nms.1_21_4=...`, `-Deidos.nms.1_21_8=...`, `-Deidos.nms.1_21_11=...` if NMS server JARs are located outside `libs/nms/`.
+Pass `-Deidos.nms.1_21_4=...`, `-Deidos.nms.1_21_11=...` if NMS server JARs are located outside `libs/nms/`.

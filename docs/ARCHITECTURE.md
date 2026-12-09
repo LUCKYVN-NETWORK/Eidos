@@ -43,7 +43,6 @@ Eidos/
 │   ├── common/                # contract + compose + ComposedPlatformBridge (version-neutral; see NMS_LAYERING.md)
 │   │                          # legacy {access,codec,packet} + AbstractPaper21Bridge until all versions are ported
 │   ├── v1_21_4/               # PaperBridge2104
-│   ├── v1_21_8/               # PaperBridge2108
 │   └── v1_21_11/              # PaperBridge2111 (composed facets: packet, metadata, network, codec)
 └── global/                    # Shaded plugin jar (me.stella.Eidos + plugin.yml + config.yml)
 ```

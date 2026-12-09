@@ -34,7 +34,6 @@ runs:
           "me/stella/eidos/nms/common/codec/NmsTypeConverter.class"
           "me/stella/eidos/nms/common/codec/PacketSizeEstimator.class"
           "me/stella/eidos/nms/v1_21_4/PaperBridge2104.class"
-          "me/stella/eidos/nms/v1_21_8/PaperBridge2108.class"
           "me/stella/eidos/nms/v1_21_11/PaperBridge2111.class"
         )
         for cls in "${REQUIRED_CLASSES[@]}"; do

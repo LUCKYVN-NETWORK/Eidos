@@ -46,7 +46,6 @@ class PlatformVersionAndLoaderTest {
                 PlatformVersion.parse("1.21.11-R0.1-SNAPSHOT", false), defaults
         );
         assertEquals(List.of("me.stella.eidos.nms.v1_21_11.PaperBridge2111",
-                        "me.stella.eidos.nms.v1_21_8.PaperBridge2108",
                         "me.stella.eidos.nms.v1_21_4.PaperBridge2104"),
                 paper2111.stream().map(PlatformBridgeLoader.AdapterDescriptor::className).toList());
 
@@ -66,7 +65,7 @@ class PlatformVersionAndLoaderTest {
         List<PlatformBridgeLoader.AdapterDescriptor> fallback2110 = PlatformBridgeLoader.resolveCandidates(
                 PlatformVersion.parse("1.21.10-R0.1-SNAPSHOT", false), defaults
         );
-        assertEquals(List.of(2108, 2104), fallback2110.stream().map(PlatformBridgeLoader.AdapterDescriptor::key).toList());
+        assertEquals(List.of(2104), fallback2110.stream().map(PlatformBridgeLoader.AdapterDescriptor::key).toList());
 
         List<PlatformBridgeLoader.AdapterDescriptor> unsupported2004 = PlatformBridgeLoader.resolveCandidates(
                 PlatformVersion.parse("1.20.4-R0.1-SNAPSHOT", false), defaults

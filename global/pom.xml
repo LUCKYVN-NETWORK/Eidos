@@ -29,10 +29,6 @@
         </dependency>
         <dependency>
             <groupId>me.stella</groupId>
-            <artifactId>eidos-nms-1.21.8</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>me.stella</groupId>
             <artifactId>eidos-nms-1.21.11</artifactId>
         </dependency>
         <dependency>

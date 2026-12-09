@@ -38,7 +38,6 @@
 
         <eidos.nms.dir>${maven.multiModuleProjectDirectory}/libs/nms</eidos.nms.dir>
         <eidos.nms.1_21_4>${eidos.nms.dir}/leaf-1.21.4.jar</eidos.nms.1_21_4>
-        <eidos.nms.1_21_8>${eidos.nms.dir}/leaf-1.21.8.jar</eidos.nms.1_21_8>
         <eidos.nms.1_21_11>${eidos.nms.dir}/leaf-1.21.11.jar</eidos.nms.1_21_11>
     </properties>
 
@@ -74,11 +73,6 @@
             <dependency>
                 <groupId>me.stella</groupId>
                 <artifactId>eidos-nms-1.21.4</artifactId>
-                <version>${project.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>me.stella</groupId>
-                <artifactId>eidos-nms-1.21.8</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

@@ -66,7 +66,6 @@
 | `core/` | `eidos-core` | Version-independent engine, execution, spatial index, virtual entities, SFX, data contracts, and `EidosService` |
 | `nms/common/` | `eidos-nms-common` | `AbstractPaper21Bridge` shared 1.21.x Mojang-mapped `PlatformBridge` implementation |
 | `nms/v1_21_4/` | `eidos-nms-1.21.4` | `PaperBridge2104` (`Vector3f`/`Quaternionf`, `ResourceLocation`, `parseOptional`) |
-| `nms/v1_21_8/` | `eidos-nms-1.21.8` | `PaperBridge2108` (`Vector3f`/`Quaternionf`, `ResourceLocation`, `MAP_CODEC`) |
 | `nms/v1_21_11/` | `eidos-nms-1.21.11` | `PaperBridge2111` (`Vector3fc`/`Quaternionfc`, `Identifier`, `MAP_CODEC`) |
 | `global/` | `Eidos` | Shades `core` + `nms/*` into `global/target/Eidos.jar` (`me.stella.Eidos`) |
 
@@ -108,7 +107,7 @@ me.stella.eidos
 
 ## Build &amp; Verification
 
-**Prerequisites:** JDK `21+`, Maven `3.9+`, and Mojang-mapped Paper/Leaf server JARs (`1.21.4`, `1.21.8`, `1.21.11`).
+**Prerequisites:** JDK `21+`, Maven `3.9+`, and Mojang-mapped Paper/Leaf server JARs (`1.21.4`, `1.21.11`).
 
 Place the server JARs in `libs/nms/` (see [libs/nms/README.md](libs/nms/README.md)) or extract them from Paperclip/Leaper bundles in `libs/dist-server/` via `cook-nms`:
 
@@ -119,7 +118,7 @@ mvn -B -Dcook.skip=true clean test package
 
 Optional properties:
 - `-Dcook.skip=true` skips `cook-nms`; `-Dcook.force=true` forces re-extraction.
-- `-Deidos.nms.1_21_4=...`, `-Deidos.nms.1_21_8=...`, `-Deidos.nms.1_21_11=...` override individual NMS server JAR paths.
+- `-Deidos.nms.1_21_4=...`, `-Deidos.nms.1_21_11=...` override individual NMS server JAR paths.
 
 The build produces **`global/target/Eidos.jar`** and runs **59 offline JUnit 5 tests** across 12 suites in `core/` covering execution lanes, `LaneFlow` chaining and shutdown, `SerialPipeline` ordering, chunk-bucketed spatial queries, version & Folia fallback resolution, `PacketFrameCoordinator` coalescing, virtual entity culling/cleanup, sound throttling, multi-plugin runtime integration, connection-quality backpressure/pacing, package-structure rules, and baseline performance/stress benchmarks.
 

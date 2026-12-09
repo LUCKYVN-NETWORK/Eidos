@@ -91,7 +91,7 @@ class initialization, so one renamed accessor no longer turns the whole accessor
 
 ## Remaining work
 
-1. Port `v1_21_8` onto `ComposedPlatformBridge` (needs its server jar to compile), or drop it.
+1. ~~Port or drop `v1_21_8`~~: dropped. 1.21.5–1.21.10 servers have no bridge.
 2. Delete `nms/common/{access,codec,packet}` and `AbstractPaper21Bridge`; remove the `leaf` system
    dependency, `datafixerupper` and `netty-buffer` from `nms/common/pom.xml` so `javac` enforces the rule.
 3. Update `AGENTS.md` §3/§4 (package list, `AbstractPaper21Bridge` references) and
