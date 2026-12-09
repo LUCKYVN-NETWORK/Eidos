@@ -9,12 +9,14 @@ import me.stella.eidos.execution.contract.TaskHandle;
 import me.stella.eidos.execution.contract.TaskMetrics;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -30,6 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -43,6 +46,9 @@ public final class ResilientExecutionEngine implements EidosExecutor {
     private final SyncDispatcher syncDispatcher;
     private final ExecutorService asyncExecutor;
     private final ExecutorService virtualExecutor;
+    /** VIRTUAL entry point for dispatches: main-thread callers go through the spawner. */
+    private final Executor virtualLane = this::dispatchVirtual;
+    private final VirtualSpawner spawner = new VirtualSpawner();
     private final ScheduledExecutorService timingExecutor;
 
     private final AtomicLong lastHeartbeatMillis = new AtomicLong(System.currentTimeMillis());
@@ -101,7 +107,7 @@ public final class ResilientExecutionEngine implements EidosExecutor {
             }, "async");
             case VIRTUAL -> {
                 ExecutionContext ctx = ExecutionContext.capture("virtual");
-                yield submitToExecutor(virtualExecutor, ctx.wrap(() -> {
+                yield submitToExecutor(virtualLane, ctx.wrap(() -> {
                     task.run();
                     return null;
                 }), "virtual");
@@ -118,7 +124,7 @@ public final class ResilientExecutionEngine implements EidosExecutor {
             case ASYNC -> submitToExecutor(asyncExecutor, task, "async-callable");
             case VIRTUAL -> {
                 ExecutionContext ctx = ExecutionContext.capture("virtual-callable");
-                yield submitToExecutor(virtualExecutor, ctx.wrap(task), "virtual-callable");
+                yield submitToExecutor(virtualLane, ctx.wrap(task), "virtual-callable");
             }
         };
     }
@@ -132,7 +138,7 @@ public final class ResilientExecutionEngine implements EidosExecutor {
             case ASYNC -> executeOn(asyncExecutor, task, "async-fire");
             case VIRTUAL -> {
                 ExecutionContext ctx = ExecutionContext.capture("virtual-fire");
-                executeOn(virtualExecutor, ctx.wrap(task), "virtual-fire");
+                executeOn(virtualLane, ctx.wrap(task), "virtual-fire");
             }
         }
     }
@@ -154,7 +160,7 @@ public final class ResilientExecutionEngine implements EidosExecutor {
         return switch (mode) {
             case SYNC -> !syncDispatcher.runSync(task).isCompletedExceptionally();
             case ASYNC -> executeOn(asyncExecutor, task, "async-fire");
-            case VIRTUAL -> executeOn(virtualExecutor, task, "virtual-fire");
+            case VIRTUAL -> executeOn(virtualLane, task, "virtual-fire");
         };
     }
 
@@ -262,12 +268,100 @@ public final class ResilientExecutionEngine implements EidosExecutor {
         timingExecutor.shutdownNow();
         abandon(virtualExecutor.shutdownNow());
         abandon(asyncExecutor.shutdownNow());
+        spawner.stop();
         for (Runnable settler : closeSettlers.toArray(Runnable[]::new)) {
             closeSettlers.remove(settler);
             try {
                 settler.run();
             } catch (Throwable t) {
                 logger.log(Level.WARNING, "Scheduled task failed to settle at close", t);
+            }
+        }
+    }
+
+    /**
+     * Starts a virtual thread for {@code task}. Creating one costs the calling thread a few hundred bytes and
+     * about a microsecond, so main-thread callers hand the task to a spawner thread instead; other callers
+     * start the thread themselves, which keeps creation parallel under load.
+     */
+    private void dispatchVirtual(Runnable task) {
+        if (syncDispatcher.isMainThread()) {
+            spawner.offer(task);
+        } else {
+            virtualExecutor.execute(task);
+        }
+    }
+
+    /**
+     * One virtual thread that starts virtual threads for tasks queued by the main thread, in queue order.
+     * <p>
+     * Wake-up protocol: a producer offers, then reads {@code sleeping}; the spawner sets {@code sleeping}, then
+     * re-reads the queue before parking. Each side writes before reading the other's state, so either the
+     * producer sees {@code sleeping} and unparks, or the spawner sees the task. An unpark before park leaves a
+     * permit. Every queued task is polled exactly once, by the spawner or by a close-time drain, so it is
+     * started or settled exactly once.
+     */
+    private final class VirtualSpawner {
+
+        private final ConcurrentLinkedQueue<Runnable> queue = new ConcurrentLinkedQueue<>();
+        private final AtomicBoolean sleeping = new AtomicBoolean();
+        private final Thread thread = Thread.ofVirtual().name("eidos-virtual-spawner").unstarted(this::loop);
+        private final AtomicBoolean started = new AtomicBoolean();
+        private volatile boolean stopped;
+
+        void offer(Runnable task) {
+            if (!started.get() && started.compareAndSet(false, true)) {
+                thread.start();
+            }
+            queue.offer(task);
+            if (sleeping.get() && sleeping.compareAndSet(true, false)) {
+                LockSupport.unpark(thread);
+            }
+            if (stopped) {
+                drainUnstarted();
+            }
+        }
+
+        void stop() {
+            stopped = true;
+            LockSupport.unpark(thread);
+            drainUnstarted();
+        }
+
+        private void loop() {
+            while (!stopped) {
+                Runnable task;
+                while ((task = queue.poll()) != null) {
+                    start(task);
+                }
+                sleeping.set(true);
+                if (queue.isEmpty() && !stopped) {
+                    LockSupport.park(this);
+                }
+                sleeping.set(false);
+            }
+            drainUnstarted();
+        }
+
+        private void start(Runnable task) {
+            try {
+                virtualExecutor.execute(task);
+            } catch (Throwable t) {
+                abandon(List.of(task));
+                if (!shuttingDown) {
+                    logger.log(Level.WARNING, "Failed to start virtual task", t);
+                }
+            }
+        }
+
+        private void drainUnstarted() {
+            List<Runnable> unstarted = new ArrayList<>();
+            Runnable task;
+            while ((task = queue.poll()) != null) {
+                unstarted.add(task);
+            }
+            if (!unstarted.isEmpty()) {
+                abandon(unstarted);
             }
         }
     }
@@ -282,8 +376,11 @@ public final class ResilientExecutionEngine implements EidosExecutor {
             AbandonableTask abandonable = null;
             if (dropped instanceof AbandonableTask direct) {
                 abandonable = direct;
-            } else if (dropped instanceof LaneTask laneTask && laneTask.task instanceof AbandonableTask wrapped) {
-                abandonable = wrapped;
+            } else if (dropped instanceof LaneTask laneTask) {
+                stopAwaiting(laneTask.awaiting);
+                if (laneTask.task instanceof AbandonableTask wrapped) {
+                    abandonable = wrapped;
+                }
             }
             if (abandonable == null) {
                 continue;
@@ -377,7 +474,7 @@ public final class ResilientExecutionEngine implements EidosExecutor {
         }
     }
 
-    private <T> TaskHandle<T> submitToExecutor(ExecutorService executor, Callable<T> task, String taskType) {
+    private <T> TaskHandle<T> submitToExecutor(Executor executor, Callable<T> task, String taskType) {
         CompletableFuture<T> status = new CompletableFuture<>();
         if (closed || shuttingDown) {
             status.completeExceptionally(new IllegalStateException("Eidos execution engine is closed"));
