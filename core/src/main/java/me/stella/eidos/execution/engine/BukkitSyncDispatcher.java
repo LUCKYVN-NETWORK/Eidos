@@ -17,6 +17,8 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import java.util.logging.Level;
 
 /**
@@ -66,12 +68,34 @@ public final class BukkitSyncDispatcher implements SyncDispatcher {
     private final Set<Runnable> shutdownSettlers = ConcurrentHashMap.newKeySet();
     private volatile boolean shuttingDown;
 
+    private static final int BACKLOG_ITEMS = 20_000;
+    private static final int BACKLOG_DRAINS = 5;
+    private static final long BACKLOG_WARN_INTERVAL_NANOS = TimeUnit.MINUTES.toNanos(1);
+
+    private final int backlogItems;
+    private final int backlogDrains;
+    private final long backlogWarnIntervalNanos;
+    private final LongSupplier nanoClock;
+    /** Main thread only: consecutive drains that started with more than {@code backlogItems} queued. */
+    private int backlogStreak;
+    private long lastBacklogWarnNanos;
+    private boolean backlogWarned;
+
     public BukkitSyncDispatcher(Plugin plugin) {
         this(bukkitHost(Objects.requireNonNull(plugin, "plugin cannot be null")));
     }
 
     BukkitSyncDispatcher(MainThreadHost host) {
+        this(host, BACKLOG_ITEMS, BACKLOG_DRAINS, BACKLOG_WARN_INTERVAL_NANOS, System::nanoTime);
+    }
+
+    BukkitSyncDispatcher(MainThreadHost host, int backlogItems, int backlogDrains, long backlogWarnIntervalNanos,
+                         LongSupplier nanoClock) {
         this.host = Objects.requireNonNull(host, "host cannot be null");
+        this.backlogItems = backlogItems;
+        this.backlogDrains = backlogDrains;
+        this.backlogWarnIntervalNanos = backlogWarnIntervalNanos;
+        this.nanoClock = Objects.requireNonNull(nanoClock, "nanoClock cannot be null");
     }
 
     /**
@@ -169,6 +193,7 @@ public final class BukkitSyncDispatcher implements SyncDispatcher {
         // Reset first: work offered from here on schedules the next drain itself.
         drainScheduled.set(false);
         int limit = queued.get();
+        noteBacklog(limit);
         for (int i = 0; i < limit; i++) {
             SyncWork<?> work = queue.poll();
             if (work == null) {
@@ -180,6 +205,29 @@ public final class BukkitSyncDispatcher implements SyncDispatcher {
         if (!queue.isEmpty() && !shuttingDown && drainScheduled.compareAndSet(false, true)) {
             scheduleDrain();
         }
+    }
+
+    /**
+     * Main thread, once per drain. Warns, at most once per interval, when {@code backlogDrains} drains in a row
+     * each started with more than {@code backlogItems} queued: producers outpace the main thread or its work
+     * overruns the tick. Costs one comparison per drain and nothing per task.
+     */
+    private void noteBacklog(int depth) {
+        if (depth <= backlogItems) {
+            backlogStreak = 0;
+            return;
+        }
+        if (++backlogStreak < backlogDrains) {
+            return;
+        }
+        long now = nanoClock.getAsLong();
+        if (backlogWarned && now - lastBacklogWarnNanos < backlogWarnIntervalNanos) {
+            return;
+        }
+        backlogWarned = true;
+        lastBacklogWarnNanos = now;
+        host.warn("SYNC queue for " + host.name() + " holds " + depth + " tasks after " + backlogStreak
+                + " consecutive ticks; main-thread work is arriving faster than it drains", null);
     }
 
     private void settleQueued() {
