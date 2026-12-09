@@ -6,6 +6,7 @@ import me.stella.eidos.platform.network.ConnectionTrafficShaper;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
 import me.stella.eidos.runtime.tracking.VirtualEntityManager;
+import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -14,6 +15,7 @@ import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
@@ -59,6 +61,25 @@ public final class BukkitLifecycleBridge implements Listener {
         Player player = event.getPlayer();
         spatialIndex.seedPlayer(player);
         protocolGate.observe(player);
+        if (entityManager.hasLogicalViews(player.getUniqueId())) {
+            entityManager.markBudgetDirty(player.getUniqueId());
+        }
+    }
+
+    /**
+     * A same-world teleport moves the viewer without a world change. The event fires before the move, so the
+     * index is seeded with the destination and the viewer's render budget is re-ranked from there.
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onTeleport(PlayerTeleportEvent event) {
+        Location to = event.getTo();
+        Location from = event.getFrom();
+        if (to == null || to.getWorld() == null || !to.getWorld().equals(from.getWorld())) {
+            return;
+        }
+        Player player = event.getPlayer();
+        spatialIndex.seedPlayer(player, to);
+        entityManager.markBudgetDirty(player.getUniqueId());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

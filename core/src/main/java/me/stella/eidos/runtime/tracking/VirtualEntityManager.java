@@ -253,6 +253,15 @@ public final class VirtualEntityManager {
         }
     }
 
+    /** Whether {@code playerId} is a logical viewer of at least one entity. */
+    public boolean hasLogicalViews(UUID playerId) {
+        if (playerId == null) {
+            return false;
+        }
+        Set<AbstractVirtualEntity> logical = playerLogicalViews.get(playerId);
+        return logical != null && !logical.isEmpty();
+    }
+
     public boolean isGlobalViewerBlacklisted(UUID playerId) {
         return playerId != null && globalViewerBlacklist.contains(playerId);
     }

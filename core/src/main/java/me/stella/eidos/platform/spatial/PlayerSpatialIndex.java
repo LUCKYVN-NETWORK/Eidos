@@ -235,6 +235,7 @@ public final class PlayerSpatialIndex {
     private final Map<UUID, Optional<PlayerSnapshot>> changedSinceCapture = new HashMap<>();
 
     private volatile boolean running;
+    private volatile @Nullable Consumer<Collection<UUID>> movementListener;
     private volatile WorldSpatialSnapshot currentSnapshot = WorldSpatialSnapshot.EMPTY;
 
     public PlayerSpatialIndex(PlatformBridge bridge, EidosExecutor executor, Logger logger) {
@@ -293,16 +294,64 @@ public final class PlayerSpatialIndex {
         return points;
     }
 
+    /**
+     * Registers a listener told, after each refresh publishes, which players are in another world or another
+     * chunk (16x16 blocks) than in the snapshot it replaced. Runs on the refresh's virtual thread, never on the
+     * main thread, and costs O(online players) per refresh. Players who only moved within a chunk, joined or
+     * left are not reported. Pass {@code null} to remove it.
+     */
+    public void setMovementListener(@Nullable Consumer<Collection<UUID>> listener) {
+        this.movementListener = listener;
+    }
+
     private void publishRefresh(WorldSpatialSnapshot built) {
+        WorldSpatialSnapshot previous = null;
+        WorldSpatialSnapshot published = null;
         try {
             synchronized (updateLock) {
                 if (running && !replacedSinceCapture) {
-                    currentSnapshot = overlay(built, changedSinceCapture);
+                    previous = currentSnapshot;
+                    published = overlay(built, changedSinceCapture);
+                    currentSnapshot = published;
                 }
                 endCapture();
             }
         } finally {
             refreshInFlight.set(false);
+        }
+        Consumer<Collection<UUID>> listener = movementListener;
+        if (listener != null && previous != null) {
+            notifyMoved(listener, previous, published);
+        }
+    }
+
+    private void notifyMoved(Consumer<Collection<UUID>> listener,
+                             WorldSpatialSnapshot previous,
+                             WorldSpatialSnapshot published) {
+        if (previous.size() == 0) {
+            return;
+        }
+        List<UUID> moved = null;
+        for (PlayerSnapshot now : published.byPlayer().values()) {
+            PlayerSnapshot before = previous.point(now.playerId());
+            if (before == null) {
+                continue;
+            }
+            if (!before.worldId().equals(now.worldId())
+                    || chunkCoord(before.x()) != chunkCoord(now.x())
+                    || chunkCoord(before.z()) != chunkCoord(now.z())) {
+                if (moved == null) {
+                    moved = new ArrayList<>();
+                }
+                moved.add(now.playerId());
+            }
+        }
+        if (moved != null) {
+            try {
+                listener.accept(moved);
+            } catch (RuntimeException e) {
+                executor.reportUnhandled("PlayerSpatialIndex movement listener", e);
+            }
         }
     }
 
@@ -392,6 +441,24 @@ public final class PlayerSpatialIndex {
         Object handle = bridge.resolveConnectionHandle(player);
         seed(new PlayerSnapshot(
                 player.getUniqueId(), world.getUID(), loc.getX(), loc.getY(), loc.getZ(), handle
+        ));
+    }
+
+    /**
+     * Adds or moves a player to {@code at} instead of where the player currently is; for a teleport event,
+     * which fires while the player is still at the origin. Visible to queries as soon as this returns.
+     */
+    public void seedPlayer(Player player, Location at) {
+        if (player == null || at == null || !player.isOnline()) {
+            return;
+        }
+        World world = at.getWorld();
+        if (world == null) {
+            return;
+        }
+        Object handle = bridge.resolveConnectionHandle(player);
+        seed(new PlayerSnapshot(
+                player.getUniqueId(), world.getUID(), at.getX(), at.getY(), at.getZ(), handle
         ));
     }
 
