@@ -90,6 +90,35 @@ public record ArmorStandState(
         return passengers.clone();
     }
 
+    /** Value equality: array components compare by content, so an equal state built anew is equal. */
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof ArmorStandState s)) {
+            return false;
+        }
+        return small == s.small && marker == s.marker && noBasePlate == s.noBasePlate && arms == s.arms
+                && invisible == s.invisible && noGravity == s.noGravity
+                && customNameVisible == s.customNameVisible
+                && Double.compare(scale, s.scale) == 0
+                && Objects.equals(customName, s.customName)
+                && Arrays.equals(headPose, s.headPose)
+                && Arrays.equals(bodyPose, s.bodyPose)
+                && Arrays.equals(leftArmPose, s.leftArmPose)
+                && Arrays.equals(rightArmPose, s.rightArmPose)
+                && Arrays.equals(leftLegPose, s.leftLegPose)
+                && Arrays.equals(rightLegPose, s.rightLegPose)
+                && equipment.equals(s.equipment)
+                && Arrays.equals(passengers, s.passengers);
+    }
+
+    @Override
+    public int hashCode() {
+        return stateFingerprint();
+    }
+
     public int stateFingerprint() {
         int h = Objects.hash(small, marker, noBasePlate, arms, invisible, noGravity,
                 customName, customNameVisible, scale, equipment);
