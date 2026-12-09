@@ -1,7 +1,6 @@
 package me.stella.eidos.runtime.entity;
 
 import me.stella.eidos.execution.contract.EidosExecutor;
-import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.platform.bridge.PlatformBridge;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
 import me.stella.eidos.platform.network.PacketPriority;
@@ -13,7 +12,6 @@ import me.stella.eidos.runtime.tracking.RelativeMoveTracker;
 import me.stella.eidos.runtime.tracking.VirtualEntityManager;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -498,10 +496,16 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             flushDirty();
             return;
         }
+        // Unframed changes leave with the manager's shared drain, which flushes every dirty entity inside one frame so a
+        // viewer gets one bundle for all of them. The flag dedups: the entity is queued once until it is flushed.
         if (flushScheduled.compareAndSet(false, true)) {
-            ExecutionMode mode = manager.executionMode();
-            executor.execute(mode, this::flushDirty);
+            manager.markEntityDirty(this);
         }
+    }
+
+    /** Flushes pending position and metadata changes into the frame open on the calling thread. */
+    public final void flushPending() {
+        flushDirty();
     }
 
     private void flushDirty() {
@@ -528,9 +532,6 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         Object movePacket = flushPos ? moveTracker.buildMovePacket(bridge, entityId, posSnapshot) : null;
         List<Object> metaPackets = flushMeta ? buildDirtyMetadataPackets() : List.of();
 
-        boolean framed = frameCoordinator.isFrameOpen();
-        int maxBundle = frameCoordinator.trafficShaper().config().maxBundlePackets();
-        Map<List<Object>, List<Object>> coalescedCache = framed ? null : new HashMap<>(4);
         long seq = updateSequence.incrementAndGet();
         ViewerBackpressure backpressure = frameCoordinator.trafficShaper().backpressure();
 
@@ -580,16 +581,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             if (viewerPackets.isEmpty()) {
                 continue;
             }
-            if (framed) {
-                frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.NORMAL, () -> viewerPackets);
-            } else {
-                List<Object> coalesced = coalescedCache.computeIfAbsent(
-                        viewerPackets, list -> bridge.coalesceBounded(list, maxBundle)
-                );
-                frameCoordinator.pipelineFor(viewerId).schedule(
-                        () -> sendToViewer(viewerId, coalesced, PacketPriority.NORMAL)
-                );
-            }
+            frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.NORMAL, () -> viewerPackets);
         }
     }
 

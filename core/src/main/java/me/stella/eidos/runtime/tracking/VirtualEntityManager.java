@@ -73,6 +73,8 @@ public final class VirtualEntityManager {
     private final ConcurrentHashMap<UUID, ConcurrentLinkedQueue<Integer>> pendingRemoves = new ConcurrentHashMap<>();
     /** Entities a viewer stopped wanting; each is settled when the drain assembles the viewer's remove packet. */
     private final ConcurrentHashMap<UUID, Set<AbstractVirtualEntity>> pendingDespawns = new ConcurrentHashMap<>();
+    /** Entities with an unflushed position or metadata change; the drain flushes them inside its frame. */
+    private final Set<AbstractVirtualEntity> dirtyEntities = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean drainScheduled = new AtomicBoolean(false);
     private volatile long lastDrainStartNanos = System.nanoTime() - DRAIN_INTERVAL_NANOS;
 
@@ -341,8 +343,9 @@ public final class VirtualEntityManager {
             try {
                 drainRemoves(removePackets);
                 drainDespawns(removePackets);
+                drainDirtyEntities();
             } catch (Throwable t) {
-                executor.reportUnhandled("VirtualEntityManager removes", t);
+                executor.reportUnhandled("VirtualEntityManager drain", t);
             }
             // One pass over the viewers dirty at the start: a viewer marked again meanwhile (moving entities
             // mark continuously) waits for the next drain, so the frame always closes and delivers.
@@ -383,6 +386,12 @@ public final class VirtualEntityManager {
         requestDrain();
     }
 
+    /** Queues {@code entity} so the next drain flushes its pending position and metadata changes. */
+    public void markEntityDirty(AbstractVirtualEntity entity) {
+        dirtyEntities.add(entity);
+        requestDrain();
+    }
+
     /** Queues {@code entity} for a despawn check against {@code viewerId} in the next drain. */
     public void queueDespawn(UUID viewerId, AbstractVirtualEntity entity) {
         pendingDespawns.compute(viewerId, (ignored, set) -> {
@@ -404,7 +413,7 @@ public final class VirtualEntityManager {
     }
 
     private boolean hasPendingOutput() {
-        return !dirtyBudgets.isEmpty() || !pendingRemoves.isEmpty() || !pendingDespawns.isEmpty();
+        return !dirtyBudgets.isEmpty() || !dirtyEntities.isEmpty() || !pendingRemoves.isEmpty() || !pendingDespawns.isEmpty();
     }
 
     /**
@@ -419,6 +428,20 @@ public final class VirtualEntityManager {
             }
             List<Object> packets = List.of(removePacket(removePackets, new ArrayList<>(queue)));
             frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.CRITICAL, () -> packets);
+        }
+    }
+
+    private void drainDirtyEntities() {
+        // One pass over the entities dirty at the start; a change made while flushing queues the entity again for the next drain.
+        for (AbstractVirtualEntity entity : List.copyOf(dirtyEntities)) {
+            if (!dirtyEntities.remove(entity)) {
+                continue;
+            }
+            try {
+                entity.flushPending();
+            } catch (Throwable t) {
+                executor.reportUnhandled("VirtualEntityManager entity flush", t);
+            }
         }
     }
 
@@ -558,6 +581,7 @@ public final class VirtualEntityManager {
         }
         dirtyBudgets.clear();
         pendingRemoves.clear();
+        dirtyEntities.clear();
         pendingDespawns.clear();
         activeEntities.clear();
         playerLogicalViews.clear();

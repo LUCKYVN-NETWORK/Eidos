@@ -30,7 +30,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * Outbound send count of unframed entity operations at 200 entities x 20 viewers with a view limit of 50:
- * removing every entity, either by destroying it or by dropping each viewer. Counts are per viewer after the output settles.
+ * removing every entity (by destroying it or by dropping each viewer), moving every entity once, and changing
+ * every entity's metadata once. Counts are per viewer after the output settles.
  */
 class OutboundBatchingBenchmarkTest {
 
@@ -184,6 +185,26 @@ class OutboundBatchingBenchmarkTest {
         assertTrue(r.idsTotal >= VIEW_LIMIT, "every rendered entity is removed: " + r.idsTotal);
         assertTrue(r.removePackets <= 2.0 && r.maxSends <= 2,
                 "removes batch per drain, not per entity: " + r.removePackets + " packets, max " + r.maxSends + " sends");
+    }
+
+    @Test
+    void positionTick() throws Exception {
+        Result r = measure("setPosition tick", () -> {
+            for (VirtualArmorStandEntity stand : stands) {
+                EntityPosition p = stand.position();
+                stand.setPosition(EntityPosition.of(world, p.x() + 0.05, p.y(), p.z()));
+            }
+        }, "REL_MOVE", "POS_SYNC");
+        assertTrue(r.movesOrMeta >= VIEW_LIMIT * 0.9, "rendered entities move: " + r.movesOrMeta);
+        assertTrue(r.maxSends <= 2, "one send per viewer per drain: max " + r.maxSends);
+    }
+
+    @Test
+    void metadataTick() throws Exception {
+        ArmorStandState changed = ArmorStandState.builder().small(true).build();
+        Result r = measure("metadata tick", () -> stands.forEach(s -> s.setState(changed)), "META_AS");
+        assertEquals(VIEW_LIMIT, r.movesOrMeta, 0.0, "every rendered entity updates once");
+        assertTrue(r.maxSends <= 2, "one send per viewer per drain: max " + r.maxSends);
     }
 
     private static void await(BooleanSupplier condition) throws InterruptedException {

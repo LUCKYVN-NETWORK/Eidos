@@ -12,6 +12,9 @@ import java.util.Objects;
 
 /**
  * Immutable configuration for an {@link EidosRuntime} instance.
+ * <p>
+ * {@code defaultEntityExecutionMode} does not affect virtual entities: their position and metadata changes are
+ * flushed by the shared async drain, at most once per 50 ms with one bundle per viewer, in every mode.
  */
 public record EidosConfig(
         int asyncThreads,

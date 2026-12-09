@@ -227,7 +227,9 @@ Default [config.yml](global/src/main/resources/config.yml):
 execution:
   # 0 = auto-size from available CPU cores (clamped between 4 and 32)
   async-threads: 0
-  # Execution mode for virtual entity dirty flushes: SYNC, ASYNC, or VIRTUAL
+  # No effect on virtual entities: position and metadata changes are flushed by the shared
+  # async drain (at most once per 50 ms, one bundle per viewer) in every mode. Kept so existing
+  # configs and EidosConfig.defaultEntityExecutionMode() keep loading.
   entity-mode: VIRTUAL
   # Execution mode for packet sound/particle dispatch: SYNC, ASYNC, or VIRTUAL
   effect-mode: VIRTUAL
