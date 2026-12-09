@@ -31,12 +31,18 @@ public interface PlatformBridge extends HudPacketBridge, WorldPacketBridge, Item
 
     String targetVersion();
 
+    /**
+     * Eidos runs on Paper only; this is always {@code false}.
+     *
+     * @deprecated kept for source compatibility; scheduled for removal
+     */
+    @Deprecated(forRemoval = true)
     default boolean isFolia() {
         return false;
     }
 
     default PlatformCapabilities capabilities() {
-        return isFolia() ? PlatformCapabilities.FULL_FOLIA : PlatformCapabilities.FULL_PAPER;
+        return PlatformCapabilities.FULL_PAPER;
     }
 
     /**

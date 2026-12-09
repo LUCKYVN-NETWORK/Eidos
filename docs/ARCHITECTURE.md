@@ -141,7 +141,7 @@ try (PacketFrame frame = eidos.openPacketFrame()) {
 
 - **Java 21+** is required (virtual threads, records, pattern matching).
 - **Mojang-mapped Paper/Leaf 1.21.4 – 1.21.11+** is targeted (`paperweight-mappings-namespace: mojang` is set in `MANIFEST.MF`). Spigot-reobfuscated servers are not supported.
-- **Folia**: `PlatformVersion` detects Folia, and `PacketSoundDispatcher`/`PacketParticleDispatcher`/`VirtualEntityManager` avoid off-thread Bukkit API calls; however, `BukkitSyncDispatcher` and `PlayerSpatialIndex` still use `Bukkit.getScheduler()` and `Bukkit.getOnlinePlayers()` for the 500ms snapshot, so full Folia regionized `GlobalRegionScheduler` / `EntityScheduler` support is a future extension.
+- **Folia**: not supported. `plugin.yml` does not declare `folia-supported`, and Eidos no longer detects the platform; `BukkitSyncDispatcher` and `PlayerSpatialIndex` use `Bukkit.getScheduler()` and `Bukkit.getOnlinePlayers()`, which regionized servers do not allow.
 - **Client Protocol Gate**: Display entities require client protocol `>= 762` (1.19.4+), checked optionally via `ProtocolLib` when installed.
 
 ---

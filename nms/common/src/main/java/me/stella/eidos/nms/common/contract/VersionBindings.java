@@ -17,7 +17,6 @@ import java.util.function.Supplier;
 public record VersionBindings(
         int protocolKey,
         String targetVersion,
-        boolean folia,
         EntityPackets entities,
         BundleCodec bundles,
         HudPackets hud,

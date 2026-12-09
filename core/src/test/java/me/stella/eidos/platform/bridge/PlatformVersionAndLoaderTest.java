@@ -18,24 +18,23 @@ class PlatformVersionAndLoaderTest {
 
     @Test
     void parsesStandardAndCompactBukkitVersions() {
-        PlatformVersion v2104 = PlatformVersion.parse("1.21.4-R0.1-SNAPSHOT", false);
+        PlatformVersion v2104 = PlatformVersion.parse("1.21.4-R0.1-SNAPSHOT");
         assertEquals(1, v2104.major());
         assertEquals(21, v2104.minor());
         assertEquals(4, v2104.patch());
         assertEquals(2104, v2104.key());
 
-        PlatformVersion v2111 = PlatformVersion.parse("1.21.11-R0.1-SNAPSHOT", true);
+        PlatformVersion v2111 = PlatformVersion.parse("1.21.11-R0.1-SNAPSHOT");
         assertEquals(2111, v2111.key());
-        assertTrue(v2111.folia());
 
-        PlatformVersion v2100 = PlatformVersion.parse("1.21", false);
+        PlatformVersion v2100 = PlatformVersion.parse("1.21");
         assertEquals(2100, v2100.key());
     }
 
     @Test
     void rejectsMalformedVersions() {
-        assertThrows(IllegalArgumentException.class, () -> PlatformVersion.parse("invalid", false));
-        assertThrows(IllegalArgumentException.class, () -> PlatformVersion.parse("1.xx.4-R0.1", false));
+        assertThrows(IllegalArgumentException.class, () -> PlatformVersion.parse("invalid"));
+        assertThrows(IllegalArgumentException.class, () -> PlatformVersion.parse("1.xx.4-R0.1"));
     }
 
     @Test
@@ -43,50 +42,37 @@ class PlatformVersionAndLoaderTest {
         List<PlatformBridgeLoader.AdapterDescriptor> defaults = PlatformBridgeLoader.defaultAdapters();
 
         List<PlatformBridgeLoader.AdapterDescriptor> paper2111 = PlatformBridgeLoader.resolveCandidates(
-                PlatformVersion.parse("1.21.11-R0.1-SNAPSHOT", false), defaults
+                PlatformVersion.parse("1.21.11-R0.1-SNAPSHOT"), defaults
         );
         assertEquals(List.of("me.stella.eidos.nms.v1_21_11.PaperBridge2111"),
                 paper2111.stream().map(PlatformBridgeLoader.AdapterDescriptor::className).toList());
 
-        assertTrue(defaults.stream().noneMatch(PlatformBridgeLoader.AdapterDescriptor::folia),
-                "Folia adapters are not shipped");
-
-        List<PlatformBridgeLoader.AdapterDescriptor> foliaOnly = List.of(
-                new PlatformBridgeLoader.AdapterDescriptor(1, 21, 2111, true, "folia.Bridge"),
-                new PlatformBridgeLoader.AdapterDescriptor(1, 21, 2111, false, "paper.Bridge"));
-        assertEquals(List.of("folia.Bridge", "paper.Bridge"), PlatformBridgeLoader.resolveCandidates(
-                PlatformVersion.parse("1.21.11-R0.1-SNAPSHOT", true), foliaOnly
-        ).stream().map(PlatformBridgeLoader.AdapterDescriptor::className).toList());
-        assertEquals(List.of("paper.Bridge"), PlatformBridgeLoader.resolveCandidates(
-                PlatformVersion.parse("1.21.11-R0.1-SNAPSHOT", false), foliaOnly
-        ).stream().map(PlatformBridgeLoader.AdapterDescriptor::className).toList());
-
         List<PlatformBridgeLoader.AdapterDescriptor> fallback2110 = PlatformBridgeLoader.resolveCandidates(
-                PlatformVersion.parse("1.21.10-R0.1-SNAPSHOT", false), defaults
+                PlatformVersion.parse("1.21.10-R0.1-SNAPSHOT"), defaults
         );
         assertTrue(fallback2110.isEmpty(), "1.21.4 bridge must not bind on 1.21.10");
         for (String unsupported : List.of("1.21.5-R0.1-SNAPSHOT", "1.21.8-R0.1-SNAPSHOT", "1.21.3-R0.1-SNAPSHOT")) {
-            assertTrue(PlatformBridgeLoader.resolveCandidates(PlatformVersion.parse(unsupported, false), defaults).isEmpty(),
+            assertTrue(PlatformBridgeLoader.resolveCandidates(PlatformVersion.parse(unsupported), defaults).isEmpty(),
                     unsupported);
         }
         assertEquals(List.of(2104), PlatformBridgeLoader.resolveCandidates(
-                PlatformVersion.parse("1.21.4-R0.1-SNAPSHOT", false), defaults
+                PlatformVersion.parse("1.21.4-R0.1-SNAPSHOT"), defaults
         ).stream().map(PlatformBridgeLoader.AdapterDescriptor::key).toList());
         assertEquals(List.of(2111), PlatformBridgeLoader.resolveCandidates(
-                PlatformVersion.parse("1.21.12-R0.1-SNAPSHOT", false), defaults
+                PlatformVersion.parse("1.21.12-R0.1-SNAPSHOT"), defaults
         ).stream().map(PlatformBridgeLoader.AdapterDescriptor::key).toList());
         assertThrows(IllegalArgumentException.class,
-                () -> new PlatformBridgeLoader.AdapterDescriptor(1, 21, 2111, 2104, false, "bad.Range"));
+                () -> new PlatformBridgeLoader.AdapterDescriptor(1, 21, 2111, 2104, "bad.Range"));
 
         List<PlatformBridgeLoader.AdapterDescriptor> unsupported2004 = PlatformBridgeLoader.resolveCandidates(
-                PlatformVersion.parse("1.20.4-R0.1-SNAPSHOT", false), defaults
+                PlatformVersion.parse("1.20.4-R0.1-SNAPSHOT"), defaults
         );
         assertTrue(unsupported2004.isEmpty());
     }
 
     @Test
     void bindsFakeBridgeAndExercisesHudWorldAndCapabilities() {
-        PlatformVersion v = PlatformVersion.parse("1.21.11-R0.1-SNAPSHOT", false);
+        PlatformVersion v = PlatformVersion.parse("1.21.11-R0.1-SNAPSHOT");
         PlatformBridge bridge = PlatformBridgeLoader.bind(
                 v,
                 getClass().getClassLoader(),

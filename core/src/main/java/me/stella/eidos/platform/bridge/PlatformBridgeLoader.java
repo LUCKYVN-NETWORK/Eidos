@@ -9,7 +9,7 @@ import java.util.Objects;
 import java.util.logging.Logger;
 
 /**
- * Resolves and binds the appropriate {@link PlatformBridge} for the running Minecraft &amp; Paper/Folia version.
+ * Resolves and binds the appropriate {@link PlatformBridge} for the running Minecraft & Paper version.
  * A bridge is a candidate when the server's version key lies in its {@code [key, maxKey]} range; candidates
  * are tried newest first, each after {@link PlatformBridge#verifyCompatibility()}.
  */
@@ -19,7 +19,7 @@ public final class PlatformBridgeLoader {
      * @param key    lowest server version key the bridge supports, e.g. {@code 2104} for 1.21.4
      * @param maxKey highest server version key the bridge supports, inclusive
      */
-    public record AdapterDescriptor(int major, int minor, int key, int maxKey, boolean folia, String className) {
+    public record AdapterDescriptor(int major, int minor, int key, int maxKey, String className) {
 
         public AdapterDescriptor {
             if (maxKey < key) {
@@ -28,12 +28,8 @@ public final class PlatformBridgeLoader {
         }
 
         /** A bridge accepting every server version from {@code key} upward within the version line. */
-        public AdapterDescriptor(int major, int minor, int key, boolean folia, String className) {
-            this(major, minor, key, Integer.MAX_VALUE, folia, className);
-        }
-
         public AdapterDescriptor(int major, int minor, int key, String className) {
-            this(major, minor, key, Integer.MAX_VALUE, false, className);
+            this(major, minor, key, Integer.MAX_VALUE, className);
         }
 
         boolean accepts(int serverKey) {
@@ -43,9 +39,9 @@ public final class PlatformBridgeLoader {
 
     private static final List<AdapterDescriptor> DEFAULT_ADAPTERS = List.of(
             // Newest bridge stays open so a later 1.21.x hotfix still binds, guarded by verifyCompatibility().
-            new AdapterDescriptor(1, 21, 2111, Integer.MAX_VALUE, false, "me.stella.eidos.nms.v1_21_11.PaperBridge2111"),
+            new AdapterDescriptor(1, 21, 2111, Integer.MAX_VALUE, "me.stella.eidos.nms.v1_21_11.PaperBridge2111"),
             // 1.21.5+ changed packet and metadata signatures that only fail when first used, not at enable.
-            new AdapterDescriptor(1, 21, 2104, 2104, false, "me.stella.eidos.nms.v1_21_4.PaperBridge2104")
+            new AdapterDescriptor(1, 21, 2104, 2104, "me.stella.eidos.nms.v1_21_4.PaperBridge2104")
     );
 
     private PlatformBridgeLoader() {
@@ -53,7 +49,7 @@ public final class PlatformBridgeLoader {
 
     public static PlatformBridge bind(Server server, ClassLoader classLoader, Logger logger) {
         Objects.requireNonNull(server, "server cannot be null");
-        PlatformVersion version = PlatformVersion.parse(server.getBukkitVersion(), PlatformVersion.detectFolia());
+        PlatformVersion version = PlatformVersion.parse(server.getBukkitVersion());
         return bind(version, classLoader, logger, DEFAULT_ADAPTERS);
     }
 
@@ -69,7 +65,7 @@ public final class PlatformBridgeLoader {
         List<AdapterDescriptor> candidates = resolveCandidates(version, adapters);
         if (candidates.isEmpty()) {
             throw new IllegalStateException("Unsupported Minecraft version " + version.versionString()
-                    + " (key=" + version.key() + ", folia=" + version.folia() + "); no compatible Eidos NMS bridge found."
+                    + " (key=" + version.key() + "); no compatible Eidos NMS bridge found."
                     + " Supported version keys: " + describeRanges(adapters) + ".");
         }
 
@@ -79,9 +75,9 @@ public final class PlatformBridgeLoader {
                 Class<?> clazz = Class.forName(candidate.className(), true, classLoader);
                 PlatformBridge bridge = (PlatformBridge) clazz.getConstructor().newInstance();
                 bridge.verifyCompatibility();
-                if (candidate.key() != version.key() || candidate.folia() != version.folia()) {
+                if (candidate.key() != version.key()) {
                     logger.warning("[Eidos] No exact NMS bridge for " + version.versionString()
-                            + " (folia=" + version.folia() + "); running with compatible fallback bridge "
+                            + "; running with compatible fallback bridge "
                             + bridge.targetVersion() + " (" + candidate.className() + ").");
                 }
                 return bridge;
@@ -107,14 +103,10 @@ public final class PlatformBridgeLoader {
             if (adapter.major() == version.major()
                     && adapter.minor() == version.minor()
                     && adapter.accepts(version.key())) {
-                if (version.folia() || !adapter.folia()) {
-                    sameLine.add(adapter);
-                }
+                sameLine.add(adapter);
             }
         }
-        sameLine.sort(Comparator
-                .comparing((AdapterDescriptor d) -> version.folia() && d.folia()).reversed()
-                .thenComparing(Comparator.comparingInt(AdapterDescriptor::key).reversed()));
+        sameLine.sort(Comparator.comparingInt(AdapterDescriptor::key).reversed());
         return sameLine;
     }
 
@@ -129,9 +121,6 @@ public final class PlatformBridgeLoader {
                 out.append('+');
             } else if (adapter.maxKey() != adapter.key()) {
                 out.append('-').append(adapter.maxKey());
-            }
-            if (adapter.folia()) {
-                out.append(" (folia)");
             }
         }
         return out.toString();

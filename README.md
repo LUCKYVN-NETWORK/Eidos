@@ -120,7 +120,7 @@ Optional properties:
 - `-Dcook.skip=true` skips `cook-nms`; `-Dcook.force=true` forces re-extraction.
 - `-Deidos.nms.1_21_4=...`, `-Deidos.nms.1_21_11=...` override individual NMS server JAR paths.
 
-The build produces **`global/target/Eidos.jar`** and runs over **200 offline JUnit 5 tests** in `core/` covering execution lanes, `LaneFlow` chaining and shutdown, `SerialPipeline` ordering, chunk-bucketed spatial queries, version & Folia fallback resolution, `PacketFrameCoordinator` coalescing, virtual entity culling/cleanup, sound throttling, multi-plugin runtime integration, connection-quality backpressure/pacing, package-structure rules, and baseline performance/stress benchmarks.
+The build produces **`global/target/Eidos.jar`** and runs over **200 offline JUnit 5 tests** in `core/` covering execution lanes, `LaneFlow` chaining and shutdown, `SerialPipeline` ordering, chunk-bucketed spatial queries, version resolution and fallback, `PacketFrameCoordinator` coalescing, virtual entity culling/cleanup, sound throttling, multi-plugin runtime integration, connection-quality backpressure/pacing, package-structure rules, and baseline performance/stress benchmarks.
 
 ---
 

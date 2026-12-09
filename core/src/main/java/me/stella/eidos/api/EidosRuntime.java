@@ -139,7 +139,6 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         }
         logger.info("[Eidos] Runtime started (mc=" + platformVersion.versionString()
                 + ", bridge=" + bridge.targetVersion()
-                + ", folia=" + platformVersion.folia()
                 + ", " + swiftProfile.describe() + ").");
     }
 
@@ -319,10 +318,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
             this.plugin = plugin;
             this.logger = plugin.getLogger();
             this.syncDispatcher = new BukkitSyncDispatcher(plugin);
-            this.platformVersion = PlatformVersion.parse(
-                    plugin.getServer().getBukkitVersion(),
-                    PlatformVersion.detectFolia()
-            );
+            this.platformVersion = PlatformVersion.parse(plugin.getServer().getBukkitVersion());
             this.registerBukkitLifecycle = true;
         }
 
@@ -331,7 +327,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
             this.logger = Objects.requireNonNull(logger, "logger cannot be null");
             this.syncDispatcher = Objects.requireNonNull(syncDispatcher, "syncDispatcher cannot be null");
             this.bridge = Objects.requireNonNull(bridge, "bridge cannot be null");
-            this.platformVersion = PlatformVersion.parse(bridge.targetVersion(), false);
+            this.platformVersion = PlatformVersion.parse(bridge.targetVersion());
             this.registerBukkitLifecycle = false;
         }
 

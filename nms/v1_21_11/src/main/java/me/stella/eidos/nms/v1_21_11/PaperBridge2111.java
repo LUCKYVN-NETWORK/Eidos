@@ -21,17 +21,14 @@ import java.util.List;
 public final class PaperBridge2111 extends ComposedPlatformBridge {
 
     public PaperBridge2111() {
-        super(bindings(false));
+        super(bindings());
     }
 
-    /**
-     * Facets for 1.21.11; {@code folia} only changes the advertised platform.
-     */
-    public static VersionBindings bindings(boolean folia) {
+    /** Facets for 1.21.11. */
+    public static VersionBindings bindings() {
         return new VersionBindings(
                 2111,
                 "1.21.11",
-                folia,
                 new EntityPackets2111(),
                 new BundleCodec2111(),
                 new HudPackets2111(),

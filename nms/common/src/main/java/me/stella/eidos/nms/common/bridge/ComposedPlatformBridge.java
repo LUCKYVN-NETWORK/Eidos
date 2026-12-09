@@ -85,11 +85,6 @@ public abstract class ComposedPlatformBridge implements PlatformBridge {
         return bindings.targetVersion();
     }
 
-    @Override
-    public final boolean isFolia() {
-        return bindings.folia();
-    }
-
     /**
      * Fails with every unresolved binding listed, so an incompatible server is rejected at enable time.
      */

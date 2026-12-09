@@ -99,9 +99,8 @@ class initialization, so one renamed accessor no longer turns the whole accessor
 
 ## Open questions
 
-- **Folia.** Not supported for now; the Folia module was removed and `plugin.yml` does not declare
-  `folia-supported`. `PaperBridge2111.bindings(true)` keeps the hook for a future Folia bridge, which
-  should compile the facets against a Folia server jar rather than reuse the Leaf-compiled classes.
+- **Folia.** Not supported; `plugin.yml` does not declare `folia-supported` and no bridge advertises it. A
+  Folia bridge would need its own facets compiled against a Folia server jar and a platform check in the loader.
 - **Duplication across versions.** Leaf facets are near-identical across 1.21.x. If duplication becomes a
   burden, shared facet *source* can be compiled into each version module (each against its own jar);
   a version that diverges then fails to compile and overrides that facet.

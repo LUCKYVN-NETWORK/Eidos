@@ -25,7 +25,6 @@ public final class PaperBridge2104 extends ComposedPlatformBridge {
         super(new VersionBindings(
                 2104,
                 "1.21.4",
-                false,
                 new EntityPackets2104(),
                 new BundleCodec2104(),
                 new HudPackets2104(),
