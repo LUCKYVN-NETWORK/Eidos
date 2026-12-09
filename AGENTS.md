@@ -71,7 +71,7 @@ Do **not** place `.java` files directly inside flat parent packages (`me.stella.
 
 1. **Zero Main-Thread Blocking:**
    - Never construct NMS packets, run spatial distance filtering, or perform disk/network I/O on the Bukkit main thread.
-   - Use `EidosExecutor` (`ExecutionMode.SYNC`, `ASYNC`, `VIRTUAL`) with explicit hops: `switchLane(...)` for a single hop, a prebuilt `LaneFlow` started via `executor.start(...)` for multi-lane chains. Never wait on one lane for another; use `thenCompose` instead.
+   - Use `EidosExecutor` (`ExecutionMode.SYNC`, `ASYNC`, `VIRTUAL`) with explicit hops: `switchLane(...)` for a single hop, a prebuilt `LaneFlow` started via `executor.start(...)` (or `executor.fire(...)` when nobody waits on the result) for multi-lane chains. Never wait on one lane for another; use `thenCompose` instead.
    - Never call `.join()` or `.get()` on a `SYNC` future from an `ASYNC` pool thread (pool starvation / shutdown deadlock risk), and never block on `ParticleDispatcher` futures inside an open `PacketFrame`.
 2. **Strict `core` ↔ `nms` Boundary:**
    - `core` (`eidos-core`) must have zero compile-time NMS or ProtocolLib dependencies; all NMS packets and connection handles remain opaque `Object`s behind `PlatformBridge`.

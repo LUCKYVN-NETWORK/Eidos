@@ -61,6 +61,8 @@ Eidos/
   - `thenCompose` parks the run on the returned stage without holding a thread. The first failure skips to the next `exceptionally` handler. `cancel()` stops before the next item and cancels an awaited stage.
   - A lane that rejects work, or an engine closing while a run is queued (`AbandonableTask`), fails the run with `RejectedExecutionException` instead of leaving it pending.
   - The starter's context `ClassLoader` is captured once and installed around every item.
+  - `executor.fire(flow[, input[, onFailure]])` runs a flow nobody waits on with no result future; unhandled failures go to `onFailure` or `EidosExecutor.reportUnhandled` (logged by the engine). `PlayerSpatialIndex` refreshes this way: capture on `SYNC`, build and publish on `VIRTUAL`.
+  - A single hop that needs no result can implement `AbandonableTask` and go through `tryExecute` (one object per hop); `PacketFrameCoordinator` hands each frame to the virtual lane this way.
 - **Per-Viewer Ordering**: `SerialPipeline` guarantees strict per-viewer FIFO delivery without blocking callers.
 
 ---
