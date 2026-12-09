@@ -130,6 +130,13 @@ public final class ResilientExecutionEngine implements EidosExecutor {
     }
 
     @Override
+    public void reportUnhandled(String source, Throwable failure) {
+        if (!shuttingDown) {
+            logger.log(Level.WARNING, "Unhandled failure in " + source, failure);
+        }
+    }
+
+    @Override
     public boolean tryExecute(ExecutionMode mode, Runnable task) {
         Objects.requireNonNull(mode, "mode cannot be null");
         Objects.requireNonNull(task, "task cannot be null");

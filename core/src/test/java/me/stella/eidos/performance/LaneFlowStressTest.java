@@ -157,13 +157,15 @@ class LaneFlowStressTest {
         int runs = 20_000;
         for (int warm = 0; warm < 3; warm++) {
             timeFlow(flow, runs);
+            timeFire(flow, runs);
             timePerHop(runs);
         }
         long flowNanos = timeFlow(flow, runs);
+        long fireNanos = timeFire(flow, runs);
         long perHopNanos = timePerHop(runs);
 
-        System.out.printf("[LaneFlowStress] 4 items, %d runs: LaneFlow %.2f us/run, per-hop %.2f us/run%n",
-                runs, flowNanos / 1_000.0 / runs, perHopNanos / 1_000.0 / runs);
+        System.out.printf("[LaneFlowStress] 4 items, %d runs: start %.2f us/run, fire %.2f us/run, per-hop %.2f us/run%n",
+                runs, flowNanos / 1_000.0 / runs, fireNanos / 1_000.0 / runs, perHopNanos / 1_000.0 / runs);
         assertTrue(flowNanos <= perHopNanos * 2,
                 "LaneFlow regressed: " + flowNanos + " ns vs per-hop " + perHopNanos + " ns");
     }
@@ -175,6 +177,17 @@ class LaneFlowStressTest {
             out.add(engine.start(flow, i).status());
         }
         CompletableFuture.allOf(out.toArray(CompletableFuture[]::new)).get(30, TimeUnit.SECONDS);
+        return System.nanoTime() - start;
+    }
+
+    private long timeFire(LaneFlow<Integer, Integer> flow, int runs) throws Exception {
+        CountDownLatch done = new CountDownLatch(runs);
+        LaneFlow<Integer, Void> counted = flow.thenRun(ASYNC, done::countDown);
+        long start = System.nanoTime();
+        for (int i = 0; i < runs; i++) {
+            engine.fire(counted, i);
+        }
+        assertTrue(done.await(30, TimeUnit.SECONDS), "fire runs did not finish");
         return System.nanoTime() - start;
     }
 

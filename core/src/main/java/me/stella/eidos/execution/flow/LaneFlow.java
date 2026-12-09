@@ -4,6 +4,8 @@ import me.stella.eidos.execution.contract.EidosExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.contract.TaskHandle;
 
+import org.jetbrains.annotations.Nullable;
+
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.Callable;
@@ -39,7 +41,8 @@ import java.util.function.Function;
  *     <li>The caller's context class loader is captured once per run and installed around every item.</li>
  * </ul>
  * Building a flow allocates; running a pre-built flow allocates one run object, its result future, and the
- * values the items return. Build flows once and keep them in fields on hot paths.
+ * values the items return. {@link EidosExecutor#fire} skips the result future for runs nobody waits on.
+ * Build flows once and keep them in fields on hot paths.
  *
  * @param <I> input value type ({@code Void} for flows started without input)
  * @param <O> output value type
@@ -171,6 +174,17 @@ public final class LaneFlow<I, O> {
      */
     public TaskHandle<O> startAfter(EidosExecutor executor, CompletionStage<? extends I> source) {
         return LaneFlowRun.startAfter(executor, nodes, source);
+    }
+
+    /**
+     * Runs this flow on {@code executor} with {@code input} without a result future or handle. The run
+     * cannot be cancelled. A failure no {@link #exceptionally} item handles, including a rejecting lane or
+     * an engine closing while the run is queued, goes to {@code onFailure} if given, otherwise to
+     * {@link EidosExecutor#reportUnhandled}. {@code onFailure} runs on whichever thread ends the run and
+     * must not block.
+     */
+    public void fireOn(EidosExecutor executor, I input, @Nullable Consumer<? super Throwable> onFailure) {
+        LaneFlowRun.fire(Objects.requireNonNull(executor, "executor"), nodes, input, onFailure);
     }
 
     public int size() {

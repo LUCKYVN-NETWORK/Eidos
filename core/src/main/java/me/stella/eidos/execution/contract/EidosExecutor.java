@@ -5,7 +5,9 @@ import me.stella.eidos.execution.flow.LaneFlow;
 import java.time.Duration;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.Objects;
 import java.util.concurrent.CompletionStage;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -69,6 +71,39 @@ public interface EidosExecutor extends AutoCloseable {
      */
     default <O> TaskHandle<O> start(LaneFlow<Void, O> flow) {
         return flow.startOn(this, null);
+    }
+
+    /**
+     * Runs {@code flow} with {@code input} and no result future; unhandled failures go to
+     * {@link #reportUnhandled}. See {@link LaneFlow#fireOn}.
+     */
+    default <I> void fire(LaneFlow<I, ?> flow, I input) {
+        flow.fireOn(this, input, null);
+    }
+
+    /**
+     * Runs an input-less {@code flow} with no result future; unhandled failures go to {@link #reportUnhandled}.
+     */
+    default void fire(LaneFlow<Void, ?> flow) {
+        flow.fireOn(this, null, null);
+    }
+
+    /**
+     * Runs {@code flow} with {@code input} and no result future; unhandled failures, including rejection by a
+     * lane, go to {@code onFailure} on whichever thread ends the run.
+     */
+    default <I> void fire(LaneFlow<I, ?> flow, I input, Consumer<? super Throwable> onFailure) {
+        flow.fireOn(this, input, Objects.requireNonNull(onFailure, "onFailure"));
+    }
+
+    /**
+     * Receives failures nobody else handles, such as from {@link #fire} runs. The default hands them to the
+     * calling thread's uncaught exception handler; implementations log them.
+     */
+    default void reportUnhandled(String source, Throwable failure) {
+        Thread thread = Thread.currentThread();
+        thread.getUncaughtExceptionHandler().uncaughtException(thread,
+                new IllegalStateException("Unhandled failure in " + source, failure));
     }
 
     /**

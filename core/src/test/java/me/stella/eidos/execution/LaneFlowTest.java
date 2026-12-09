@@ -21,6 +21,8 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
 import static me.stella.eidos.execution.contract.ExecutionMode.ASYNC;
@@ -273,6 +275,78 @@ class LaneFlowTest {
         ExecutionException ex = assertThrows(ExecutionException.class, () -> switched.get(2, TimeUnit.SECONDS));
         assertEquals("upstream", ex.getCause().getMessage());
         assertFalse(ran.get());
+    }
+
+    @Test
+    void fireRunsTheFlowWithoutAResultFuture() throws Exception {
+        CompletableFuture<String> seen = new CompletableFuture<>();
+        LaneFlow<Integer, Void> flow = LaneFlow.<Integer>input()
+                .thenApply(ASYNC, x -> x * 2)
+                .thenAccept(SYNC, x -> seen.complete(x + "@" + Thread.currentThread().getName()));
+
+        engine.fire(flow, 21);
+
+        assertEquals("42@FakeServerMain", seen.get(2, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void fireSendsUnhandledFailuresToTheSinkAndHandledOnesNowhere() throws Exception {
+        LaneFlow<String, String> failing = LaneFlow.<String>input().thenApply(VIRTUAL, s -> {
+            throw new IllegalArgumentException(s);
+        });
+        CompletableFuture<Throwable> sink = new CompletableFuture<>();
+        engine.fire(failing, "boom", sink::complete);
+        assertEquals("boom", sink.get(2, TimeUnit.SECONDS).getMessage());
+
+        CompletableFuture<String> recovered = new CompletableFuture<>();
+        AtomicBoolean sinkCalled = new AtomicBoolean();
+        engine.fire(failing.exceptionally(ASYNC, Throwable::getMessage)
+                .thenAccept(ASYNC, recovered::complete), "handled", error -> sinkCalled.set(true));
+        assertEquals("handled", recovered.get(2, TimeUnit.SECONDS));
+        assertFalse(sinkCalled.get());
+    }
+
+    @Test
+    void fireReportsRejectionToTheSinkWhenTheEngineIsClosed() throws Exception {
+        engine.close();
+        CompletableFuture<Throwable> sink = new CompletableFuture<>();
+
+        engine.fire(LaneFlow.<Void>input().thenRun(ASYNC, () -> { }), null, sink::complete);
+
+        assertInstanceOf(RejectedExecutionException.class, sink.get(2, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void fireWithoutASinkLogsThroughTheEngine() throws Exception {
+        CompletableFuture<LogRecord> logged = new CompletableFuture<>();
+        Logger logger = Logger.getLogger("LaneFlowTest.fire");
+        logger.setUseParentHandlers(false);
+        Handler handler = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                logged.complete(record);
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        logger.addHandler(handler);
+        try (FakeSyncDispatcher localSync = new FakeSyncDispatcher();
+             ResilientExecutionEngine local = new ResilientExecutionEngine(logger, localSync, 1)) {
+            local.fire(LaneFlow.run(ASYNC, () -> {
+                throw new IllegalStateException("unhandled");
+            }));
+
+            LogRecord record = logged.get(2, TimeUnit.SECONDS);
+            assertEquals("unhandled", record.getThrown().getMessage());
+        } finally {
+            logger.removeHandler(handler);
+        }
     }
 
     private static void awaitDependent(CompletableFuture<?> stage) throws InterruptedException {
