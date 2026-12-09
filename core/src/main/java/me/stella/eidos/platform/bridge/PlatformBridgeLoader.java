@@ -10,19 +10,42 @@ import java.util.logging.Logger;
 
 /**
  * Resolves and binds the appropriate {@link PlatformBridge} for the running Minecraft &amp; Paper/Folia version.
- * Supports exact version matches and newest-compatible fallback within the same major.minor line.
+ * A bridge is a candidate when the server's version key lies in its {@code [key, maxKey]} range; candidates
+ * are tried newest first, each after {@link PlatformBridge#verifyCompatibility()}.
  */
 public final class PlatformBridgeLoader {
 
-    public record AdapterDescriptor(int major, int minor, int key, boolean folia, String className) {
+    /**
+     * @param key    lowest server version key the bridge supports, e.g. {@code 2104} for 1.21.4
+     * @param maxKey highest server version key the bridge supports, inclusive
+     */
+    public record AdapterDescriptor(int major, int minor, int key, int maxKey, boolean folia, String className) {
+
+        public AdapterDescriptor {
+            if (maxKey < key) {
+                throw new IllegalArgumentException("maxKey " + maxKey + " is below key " + key);
+            }
+        }
+
+        /** A bridge accepting every server version from {@code key} upward within the version line. */
+        public AdapterDescriptor(int major, int minor, int key, boolean folia, String className) {
+            this(major, minor, key, Integer.MAX_VALUE, folia, className);
+        }
+
         public AdapterDescriptor(int major, int minor, int key, String className) {
-            this(major, minor, key, false, className);
+            this(major, minor, key, Integer.MAX_VALUE, false, className);
+        }
+
+        boolean accepts(int serverKey) {
+            return serverKey >= key && serverKey <= maxKey;
         }
     }
 
     private static final List<AdapterDescriptor> DEFAULT_ADAPTERS = List.of(
-            new AdapterDescriptor(1, 21, 2111, false, "me.stella.eidos.nms.v1_21_11.PaperBridge2111"),
-            new AdapterDescriptor(1, 21, 2104, false, "me.stella.eidos.nms.v1_21_4.PaperBridge2104")
+            // Newest bridge stays open so a later 1.21.x hotfix still binds, guarded by verifyCompatibility().
+            new AdapterDescriptor(1, 21, 2111, Integer.MAX_VALUE, false, "me.stella.eidos.nms.v1_21_11.PaperBridge2111"),
+            // 1.21.5+ changed packet and metadata signatures that only fail when first used, not at enable.
+            new AdapterDescriptor(1, 21, 2104, 2104, false, "me.stella.eidos.nms.v1_21_4.PaperBridge2104")
     );
 
     private PlatformBridgeLoader() {
@@ -46,7 +69,8 @@ public final class PlatformBridgeLoader {
         List<AdapterDescriptor> candidates = resolveCandidates(version, adapters);
         if (candidates.isEmpty()) {
             throw new IllegalStateException("Unsupported Minecraft version " + version.versionString()
-                    + " (key=" + version.key() + ", folia=" + version.folia() + "); no compatible Eidos NMS bridge found.");
+                    + " (key=" + version.key() + ", folia=" + version.folia() + "); no compatible Eidos NMS bridge found."
+                    + " Supported version keys: " + describeRanges(adapters) + ".");
         }
 
         Throwable lastError = null;
@@ -82,7 +106,7 @@ public final class PlatformBridgeLoader {
         for (AdapterDescriptor adapter : adapters) {
             if (adapter.major() == version.major()
                     && adapter.minor() == version.minor()
-                    && adapter.key() <= version.key()) {
+                    && adapter.accepts(version.key())) {
                 if (version.folia() || !adapter.folia()) {
                     sameLine.add(adapter);
                 }
@@ -92,6 +116,25 @@ public final class PlatformBridgeLoader {
                 .comparing((AdapterDescriptor d) -> version.folia() && d.folia()).reversed()
                 .thenComparing(Comparator.comparingInt(AdapterDescriptor::key).reversed()));
         return sameLine;
+    }
+
+    private static String describeRanges(List<AdapterDescriptor> adapters) {
+        StringBuilder out = new StringBuilder();
+        for (AdapterDescriptor adapter : adapters) {
+            if (!out.isEmpty()) {
+                out.append(", ");
+            }
+            out.append(adapter.key());
+            if (adapter.maxKey() == Integer.MAX_VALUE) {
+                out.append('+');
+            } else if (adapter.maxKey() != adapter.key()) {
+                out.append('-').append(adapter.maxKey());
+            }
+            if (adapter.folia()) {
+                out.append(" (folia)");
+            }
+        }
+        return out.toString();
     }
 
     public static List<AdapterDescriptor> defaultAdapters() {

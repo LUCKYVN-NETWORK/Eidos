@@ -39,14 +39,13 @@ class PlatformVersionAndLoaderTest {
     }
 
     @Test
-    void resolvesCandidatesNewestFirstWithinTheVersionLine() {
+    void resolvesOnlyBridgesWhoseVersionRangeCoversTheServer() {
         List<PlatformBridgeLoader.AdapterDescriptor> defaults = PlatformBridgeLoader.defaultAdapters();
 
         List<PlatformBridgeLoader.AdapterDescriptor> paper2111 = PlatformBridgeLoader.resolveCandidates(
                 PlatformVersion.parse("1.21.11-R0.1-SNAPSHOT", false), defaults
         );
-        assertEquals(List.of("me.stella.eidos.nms.v1_21_11.PaperBridge2111",
-                        "me.stella.eidos.nms.v1_21_4.PaperBridge2104"),
+        assertEquals(List.of("me.stella.eidos.nms.v1_21_11.PaperBridge2111"),
                 paper2111.stream().map(PlatformBridgeLoader.AdapterDescriptor::className).toList());
 
         assertTrue(defaults.stream().noneMatch(PlatformBridgeLoader.AdapterDescriptor::folia),
@@ -65,7 +64,19 @@ class PlatformVersionAndLoaderTest {
         List<PlatformBridgeLoader.AdapterDescriptor> fallback2110 = PlatformBridgeLoader.resolveCandidates(
                 PlatformVersion.parse("1.21.10-R0.1-SNAPSHOT", false), defaults
         );
-        assertEquals(List.of(2104), fallback2110.stream().map(PlatformBridgeLoader.AdapterDescriptor::key).toList());
+        assertTrue(fallback2110.isEmpty(), "1.21.4 bridge must not bind on 1.21.10");
+        for (String unsupported : List.of("1.21.5-R0.1-SNAPSHOT", "1.21.8-R0.1-SNAPSHOT", "1.21.3-R0.1-SNAPSHOT")) {
+            assertTrue(PlatformBridgeLoader.resolveCandidates(PlatformVersion.parse(unsupported, false), defaults).isEmpty(),
+                    unsupported);
+        }
+        assertEquals(List.of(2104), PlatformBridgeLoader.resolveCandidates(
+                PlatformVersion.parse("1.21.4-R0.1-SNAPSHOT", false), defaults
+        ).stream().map(PlatformBridgeLoader.AdapterDescriptor::key).toList());
+        assertEquals(List.of(2111), PlatformBridgeLoader.resolveCandidates(
+                PlatformVersion.parse("1.21.12-R0.1-SNAPSHOT", false), defaults
+        ).stream().map(PlatformBridgeLoader.AdapterDescriptor::key).toList());
+        assertThrows(IllegalArgumentException.class,
+                () -> new PlatformBridgeLoader.AdapterDescriptor(1, 21, 2111, 2104, false, "bad.Range"));
 
         List<PlatformBridgeLoader.AdapterDescriptor> unsupported2004 = PlatformBridgeLoader.resolveCandidates(
                 PlatformVersion.parse("1.20.4-R0.1-SNAPSHOT", false), defaults

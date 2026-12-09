@@ -18,7 +18,7 @@ Eidos consolidates and hardens systems previously duplicated across five sibling
 
 ### Key Improvements Over Reference Implementations
 1. **Version-Neutral `nms/common` (`ComposedPlatformBridge`)**: Packet sequencing, diffing and budgets are shared; packet construction lives in per-version facets compiled against each server jar (see `NMS_LAYERING.md`).
-2. **Exact + Compatible Fallback Binding (`PlatformBridgeLoader`)**: Resolves exact `major.minor.patch` first and falls back to the newest compatible bridge within `1.21.x` after running `verifyCompatibility()`.
+2. **Range-Bounded Binding (`PlatformBridgeLoader`)**: Each bridge declares the server version keys it accepts (`1.21.4` exactly; `1.21.11` and later hotfixes); candidates are tried newest first after `verifyCompatibility()`, and servers outside every range fail at enable with the supported keys listed.
 3. **Chunk-Bucketed `PlayerSpatialIndex`**: Replaces `O(N)` full-player scans with 16x16 chunk-grid buckets (`O(local)`) and synchronizes snapshot updates so `seedPlayer`/`removePlayer` never race with periodic `SYNC` refreshes.
 4. **Collision-Free Entity IDs**: `VirtualEntityIdAllocator` delegates to NMS `Entity.ENTITY_COUNTER` via `PlatformBridge.nextEntityId()`.
 5. **Zero-Leak UUID Viewer Tracking**: All viewer sets store `UUID`s (never `Player` references) and `BukkitLifecycleBridge` cleans up entities, sound budgets, protocol gates, and pipelines on quit/world-change/respawn.
