@@ -20,7 +20,8 @@ public record EidosConfig(
         int maxSoundsPerTick,
         ExecutionMode defaultEntityExecutionMode,
         ExecutionMode defaultEffectExecutionMode,
-        TrafficShaperConfig trafficShaper
+        TrafficShaperConfig trafficShaper,
+        boolean reloadGuardEnabled
 ) {
 
     public EidosConfig {
@@ -38,9 +39,20 @@ public record EidosConfig(
                        long spatialSnapshotPeriodMillis,
                        int maxSoundsPerTick,
                        ExecutionMode defaultEntityExecutionMode,
+                       ExecutionMode defaultEffectExecutionMode,
+                       TrafficShaperConfig trafficShaper) {
+        this(asyncThreads, clientViewLimit, spatialSnapshotPeriodMillis, maxSoundsPerTick,
+                defaultEntityExecutionMode, defaultEffectExecutionMode, trafficShaper, true);
+    }
+
+    public EidosConfig(int asyncThreads,
+                       int clientViewLimit,
+                       long spatialSnapshotPeriodMillis,
+                       int maxSoundsPerTick,
+                       ExecutionMode defaultEntityExecutionMode,
                        ExecutionMode defaultEffectExecutionMode) {
         this(asyncThreads, clientViewLimit, spatialSnapshotPeriodMillis, maxSoundsPerTick,
-                defaultEntityExecutionMode, defaultEffectExecutionMode, TrafficShaperConfig.defaults());
+                defaultEntityExecutionMode, defaultEffectExecutionMode, TrafficShaperConfig.defaults(), true);
     }
 
     public static EidosConfig defaults() {
@@ -51,7 +63,8 @@ public record EidosConfig(
                 PacketSoundDispatcher.DEFAULT_MAX_SOUNDS_PER_TICK,
                 ExecutionMode.VIRTUAL,
                 ExecutionMode.VIRTUAL,
-                TrafficShaperConfig.defaults()
+                TrafficShaperConfig.defaults(),
+                true
         );
     }
 
@@ -69,7 +82,7 @@ public record EidosConfig(
         ExecutionMode entityMode = parseMode(yaml.getString("execution.entity-mode"), ExecutionMode.VIRTUAL);
         ExecutionMode effectMode = parseMode(yaml.getString("execution.effect-mode"), ExecutionMode.VIRTUAL);
         return new EidosConfig(asyncThreads, viewLimit, snapshotMs, maxSounds, entityMode, effectMode,
-                TrafficShaperConfig.fromYaml(yaml));
+                TrafficShaperConfig.fromYaml(yaml), yaml.getBoolean("reload-guard.enabled", true));
     }
 
     private static ExecutionMode parseMode(String raw, ExecutionMode fallback) {
@@ -95,6 +108,7 @@ public record EidosConfig(
         private ExecutionMode defaultEntityExecutionMode = ExecutionMode.VIRTUAL;
         private ExecutionMode defaultEffectExecutionMode = ExecutionMode.VIRTUAL;
         private TrafficShaperConfig trafficShaper = TrafficShaperConfig.defaults();
+        private boolean reloadGuardEnabled = true;
 
         public Builder asyncThreads(int asyncThreads) {
             this.asyncThreads = asyncThreads;
@@ -131,10 +145,15 @@ public record EidosConfig(
             return this;
         }
 
+        public Builder reloadGuardEnabled(boolean reloadGuardEnabled) {
+            this.reloadGuardEnabled = reloadGuardEnabled;
+            return this;
+        }
+
         public EidosConfig build() {
             return new EidosConfig(
                     asyncThreads, clientViewLimit, spatialSnapshotPeriodMillis, maxSoundsPerTick,
-                    defaultEntityExecutionMode, defaultEffectExecutionMode, trafficShaper
+                    defaultEntityExecutionMode, defaultEffectExecutionMode, trafficShaper, reloadGuardEnabled
             );
         }
     }

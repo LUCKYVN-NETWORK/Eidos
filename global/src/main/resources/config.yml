@@ -32,3 +32,7 @@ network:
   max-chunks-per-viewer-per-tick: 2
   # Yield delay (ms) between paced chunks on the viewer's virtual FIFO pipeline
   pacing-delay-millis: 25
+
+reload-guard:
+  # Block plugin-manager reload/unload/disable/restart of Eidos while other plugins depend on it
+  enabled: true
