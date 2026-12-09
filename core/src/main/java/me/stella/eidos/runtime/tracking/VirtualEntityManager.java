@@ -341,7 +341,11 @@ public final class VirtualEntityManager {
     public void despawnAll() {
         Map<UUID, List<Integer>> idsByViewer = new HashMap<>();
         for (AbstractVirtualEntity entity : activeEntities.values()) {
-            for (UUID viewerId : entity.renderedViewers()) {
+            List<UUID> rendered = entity.retire();
+            if (rendered == null) {
+                continue;
+            }
+            for (UUID viewerId : rendered) {
                 idsByViewer.computeIfAbsent(viewerId, ignored -> new ArrayList<>()).add(entity.entityId());
             }
         }

@@ -316,11 +316,20 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         if (destroyed || viewerId == null || !desiredRenderedViewers.add(viewerId)) {
             return;
         }
+        if (destroyed || !logicalViewers.contains(viewerId)) {
+            // Lost a race with destroy/removeViewer/quit: do not touch the pipeline of a viewer that is gone.
+            desiredRenderedViewers.remove(viewerId);
+            return;
+        }
         Runnable task = () -> {
             if (destroyed || !desiredRenderedViewers.contains(viewerId)) {
                 return;
             }
             if (!renderedViewers.add(viewerId)) {
+                return;
+            }
+            if (!stillWanted(viewerId)) {
+                abandonRender(viewerId);
                 return;
             }
             List<Object> spawnPackets = bridge.coalesceBounded(
@@ -335,6 +344,10 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
                 if (destroyed || !desiredRenderedViewers.contains(viewerId) || !renderedViewers.add(viewerId)) {
                     return List.of();
                 }
+                if (!stillWanted(viewerId)) {
+                    abandonRender(viewerId);
+                    return List.of();
+                }
                 lastPositionHashByViewer.put(viewerId, position.hashCode());
                 lastMetadataHashByViewer.put(viewerId, metadataFingerprint());
                 return buildSpawnPackets();
@@ -342,6 +355,18 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         } else {
             frameCoordinator.pipelineFor(viewerId).schedule(task);
         }
+    }
+
+    /** Re-checked after {@code renderedViewers.add}: cleanup paths drop logical/desired state before rendered state. */
+    private boolean stillWanted(UUID viewerId) {
+        return !destroyed && logicalViewers.contains(viewerId) && desiredRenderedViewers.contains(viewerId);
+    }
+
+    private void abandonRender(UUID viewerId) {
+        renderedViewers.remove(viewerId);
+        decimatedViewers.remove(viewerId);
+        lastPositionHashByViewer.remove(viewerId);
+        lastMetadataHashByViewer.remove(viewerId);
     }
 
     public final void despawnFor(UUID viewerId) {
