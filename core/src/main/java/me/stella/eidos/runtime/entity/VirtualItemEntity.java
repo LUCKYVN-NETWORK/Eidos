@@ -53,8 +53,8 @@ public final class VirtualItemEntity extends AbstractVirtualEntity {
     }
 
     @Override
-    protected List<Object> buildSpawnPackets() {
-        return bridge.createItemEntitySpawnPackets(entityId(), entityUuid(), position(), item, gravity);
+    protected List<Object> buildSpawnPackets(EntityPosition at) {
+        return bridge.createItemEntitySpawnPackets(entityId(), entityUuid(), at, item, gravity);
     }
 
     @Override

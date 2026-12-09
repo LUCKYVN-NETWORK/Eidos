@@ -41,8 +41,8 @@ public final class VirtualArmorStandEntity extends AbstractVirtualEntity {
     }
 
     @Override
-    protected List<Object> buildSpawnPackets() {
-        return bridge.createArmorStandSpawnPackets(entityId(), entityUuid(), position(), state);
+    protected List<Object> buildSpawnPackets(EntityPosition at) {
+        return bridge.createArmorStandSpawnPackets(entityId(), entityUuid(), at, state);
     }
 
     @Override

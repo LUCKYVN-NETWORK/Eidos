@@ -48,11 +48,18 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
     private final Map<UUID, Integer> lastPositionHashByViewer = new ConcurrentHashMap<>();
     private final Map<UUID, Integer> lastMetadataHashByViewer = new ConcurrentHashMap<>();
     private final RelativeMoveTracker moveTracker = new RelativeMoveTracker();
+    /**
+     * Serializes flushes with spawn builds: the position, per-viewer hashes and move bases of one flush or one
+     * spawn are read and written as a unit, so a viewer's client position always matches its recorded base.
+     * Leaf lock: nothing that takes another entity's lock runs under it.
+     */
+    private final Object flushLock = new Object();
 
     private final AtomicBoolean flushScheduled = new AtomicBoolean(false);
     private final AtomicLong updateSequence = new AtomicLong();
     private final Set<UUID> decimatedViewers = ConcurrentHashMap.newKeySet();
     private volatile boolean positionDirty;
+    private volatile boolean resyncPending;
     private volatile boolean metadataDirty;
 
     /**
@@ -326,6 +333,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         renderedViewers.clear();
         decimatedViewers.clear();
         lastPositionHashByViewer.clear();
+        moveTracker.clear();
         lastMetadataHashByViewer.clear();
         return affectedRendered;
     }
@@ -365,11 +373,9 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
                 return;
             }
             List<Object> spawnPackets = bridge.coalesceBounded(
-                    buildSpawnPackets(), frameCoordinator.trafficShaper().config().maxBundlePackets()
+                    buildAnchoredSpawn(viewerId), frameCoordinator.trafficShaper().config().maxBundlePackets()
             );
             sendToViewer(viewerId, spawnPackets, PacketPriority.CRITICAL);
-            lastPositionHashByViewer.put(viewerId, position.hashCode());
-            lastMetadataHashByViewer.put(viewerId, metadataFingerprint());
         };
         if (frameCoordinator.isFrameOpen()) {
             frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.CRITICAL, () -> {
@@ -381,12 +387,25 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
                     abandonRender(viewerId);
                     return List.of();
                 }
-                lastPositionHashByViewer.put(viewerId, position.hashCode());
-                lastMetadataHashByViewer.put(viewerId, metadataFingerprint());
-                return buildSpawnPackets();
+                return buildAnchoredSpawn(viewerId);
             });
         } else {
             frameCoordinator.pipelineFor(viewerId).schedule(task);
+        }
+    }
+
+    /**
+     * Builds the spawn from one read of the position and records that position as the viewer's client state:
+     * the move base and the position hash. Flushes skip a rendered viewer until this has run and take the same
+     * lock, so every later move is computed from exactly the position the spawn placed.
+     */
+    private List<Object> buildAnchoredSpawn(UUID viewerId) {
+        synchronized (flushLock) {
+            EntityPosition at = position;
+            moveTracker.anchor(viewerId, at);
+            lastPositionHashByViewer.put(viewerId, at.hashCode());
+            lastMetadataHashByViewer.put(viewerId, metadataFingerprint());
+            return buildSpawnPackets(at);
         }
     }
 
@@ -407,6 +426,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         renderedViewers.remove(viewerId);
         decimatedViewers.remove(viewerId);
         lastPositionHashByViewer.remove(viewerId);
+        moveTracker.forget(viewerId);
         lastMetadataHashByViewer.remove(viewerId);
         healIfWantedUnrendered(viewerId);
     }
@@ -453,6 +473,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         }
         decimatedViewers.remove(viewerId);
         lastPositionHashByViewer.remove(viewerId);
+        moveTracker.forget(viewerId);
         lastMetadataHashByViewer.remove(viewerId);
         healIfWantedUnrendered(viewerId);
         return true;
@@ -473,6 +494,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         instanceBlacklist.remove(viewerId);
         decimatedViewers.remove(viewerId);
         lastPositionHashByViewer.remove(viewerId);
+        moveTracker.forget(viewerId);
         lastMetadataHashByViewer.remove(viewerId);
     }
 
@@ -481,6 +503,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         renderedViewers.remove(viewerId);
         decimatedViewers.remove(viewerId);
         lastPositionHashByViewer.remove(viewerId);
+        moveTracker.forget(viewerId);
         lastMetadataHashByViewer.remove(viewerId);
     }
 
@@ -515,11 +538,22 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         if (destroyed) {
             return;
         }
+        // One flush at a time per entity: the position read, the per-viewer decisions and the move bases they
+        // update are a unit. Two overlapping flushes could otherwise build moves from the same base, or build
+        // a move back to an older position after a newer one.
+        synchronized (flushLock) {
+            flushDirtyLocked();
+        }
+    }
+
+    private void flushDirtyLocked() {
         boolean flushPos = positionDirty;
         boolean flushMeta = metadataDirty;
+        boolean retryResync = resyncPending;
         positionDirty = false;
         metadataDirty = false;
-        if (!flushPos && !flushMeta) {
+        resyncPending = false;
+        if (!flushPos && !flushMeta && !retryResync) {
             return;
         }
         List<UUID> activeViewers = new ArrayList<>(renderedViewers);
@@ -531,18 +565,24 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         int posHash = posSnapshot.hashCode();
         int metaHash = metadataFingerprint();
 
-        Object movePacket = flushPos ? moveTracker.buildMovePacket(bridge, entityId, posSnapshot) : null;
+        RelativeMoveTracker.Batch moves = moveTracker.begin(bridge, entityId, posSnapshot, flushPos);
         List<Object> metaPackets = flushMeta ? buildDirtyMetadataPackets() : List.of();
 
         long seq = updateSequence.incrementAndGet();
         ViewerBackpressure backpressure = frameCoordinator.trafficShaper().backpressure();
+        boolean anyDecimated = false;
 
         for (UUID viewerId : activeViewers) {
+            Integer prevPos = lastPositionHashByViewer.get(viewerId);
+            if (prevPos == null) {
+                continue; // its spawn has not been built yet and will carry the current state
+            }
             PlayerSnapshot snap = spatialIndex.point(viewerId);
             ViewerBackpressure.CongestionLevel level = backpressure.levelForHandle(snap == null ? null : snap.connectionHandle());
             if (level == ViewerBackpressure.CongestionLevel.RED || level == ViewerBackpressure.CongestionLevel.CRITICAL) {
                 if (!backpressure.shouldRenderUpdate(level, seq)) {
                     decimatedViewers.add(viewerId);
+                    anyDecimated = true;
                     continue;
                 }
             }
@@ -550,12 +590,9 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             boolean needsResync = decimatedViewers.remove(viewerId);
             List<Object> viewerPackets = new ArrayList<>(4);
             if (!needsResync) {
-                if (movePacket != null) {
-                    Integer prevPos = lastPositionHashByViewer.get(viewerId);
-                    if (prevPos == null || prevPos != posHash) {
-                        viewerPackets.add(movePacket);
-                        lastPositionHashByViewer.put(viewerId, posHash);
-                    }
+                if (flushPos && prevPos != posHash) {
+                    viewerPackets.add(moves.packetFor(viewerId));
+                    lastPositionHashByViewer.put(viewerId, posHash);
                 }
                 if (!metaPackets.isEmpty()) {
                     Integer prevMeta = lastMetadataHashByViewer.get(viewerId);
@@ -565,12 +602,8 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
                     }
                 }
             } else {
-                Integer prevPos = lastPositionHashByViewer.get(viewerId);
-                if (prevPos == null || prevPos != posHash) {
-                    viewerPackets.add(bridge.createPositionSyncPacket(
-                            entityId, posSnapshot.x(), posSnapshot.y(), posSnapshot.z(),
-                            posSnapshot.yaw(), posSnapshot.pitch()
-                    ));
+                if (prevPos != posHash) {
+                    viewerPackets.add(moves.syncFor(viewerId));
                     lastPositionHashByViewer.put(viewerId, posHash);
                 }
                 Integer prevMeta = lastMetadataHashByViewer.get(viewerId);
@@ -584,6 +617,13 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
                 continue;
             }
             frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.NORMAL, () -> viewerPackets);
+        }
+        if (anyDecimated) {
+            // A skipped viewer is only caught up by a later flush; without further changes none would come.
+            resyncPending = true;
+            if (flushScheduled.compareAndSet(false, true)) {
+                manager.markEntityDirty(this);
+            }
         }
     }
 
@@ -604,7 +644,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
 
     protected abstract int metadataFingerprint();
 
-    protected abstract List<Object> buildSpawnPackets();
+    protected abstract List<Object> buildSpawnPackets(EntityPosition at);
 
     protected abstract List<Object> buildDirtyMetadataPackets();
 

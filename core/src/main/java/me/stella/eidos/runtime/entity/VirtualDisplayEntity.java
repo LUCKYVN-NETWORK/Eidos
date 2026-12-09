@@ -122,10 +122,10 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
     }
 
     @Override
-    protected List<Object> buildSpawnPackets() {
+    protected List<Object> buildSpawnPackets(EntityPosition at) {
         this.previousSentTransform = transform;
         return bridge.createDisplaySpawnPackets(
-                entityId(), entityUuid(), type(), position(),
+                entityId(), entityUuid(), type(), at,
                 transform, appearance, textAppearance,
                 blockMaterial, blockData, item, itemDisplayContext, teleportDuration
         );

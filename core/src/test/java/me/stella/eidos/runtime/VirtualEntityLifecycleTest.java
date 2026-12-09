@@ -116,20 +116,22 @@ class VirtualEntityLifecycleTest {
         UUID worldB = UUID.randomUUID();
         RelativeMoveTracker tracker = new RelativeMoveTracker();
 
+        UUID viewer = UUID.randomUUID();
+
         FakePlatformBridge.PacketRecord first = (FakePlatformBridge.PacketRecord)
-                tracker.buildMovePacket(bridge, 42, EntityPosition.of(worldA, 0, 64, 0));
+                tracker.begin(bridge, 42, EntityPosition.of(worldA, 0, 64, 0), true).packetFor(viewer);
         assertEquals("POS_SYNC", first.kind());
 
         FakePlatformBridge.PacketRecord small = (FakePlatformBridge.PacketRecord)
-                tracker.buildMovePacket(bridge, 42, EntityPosition.of(worldA, 1.5, 64, 0));
+                tracker.begin(bridge, 42, EntityPosition.of(worldA, 1.5, 64, 0), true).packetFor(viewer);
         assertEquals("REL_MOVE", small.kind());
 
         FakePlatformBridge.PacketRecord big = (FakePlatformBridge.PacketRecord)
-                tracker.buildMovePacket(bridge, 42, EntityPosition.of(worldA, 25.0, 64, 0));
+                tracker.begin(bridge, 42, EntityPosition.of(worldA, 25.0, 64, 0), true).packetFor(viewer);
         assertEquals("POS_SYNC", big.kind());
 
         FakePlatformBridge.PacketRecord worldSwap = (FakePlatformBridge.PacketRecord)
-                tracker.buildMovePacket(bridge, 42, EntityPosition.of(worldB, 25.0, 64, 0));
+                tracker.begin(bridge, 42, EntityPosition.of(worldB, 25.0, 64, 0), true).packetFor(viewer);
         assertEquals("POS_SYNC", worldSwap.kind());
     }
 
