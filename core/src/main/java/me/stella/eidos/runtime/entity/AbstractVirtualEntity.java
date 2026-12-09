@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 
 /**
@@ -51,9 +52,10 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
     /**
      * Serializes flushes with spawn builds: the position, per-viewer hashes and move bases of one flush or one
      * spawn are read and written as a unit, so a viewer's client position always matches its recorded base.
-     * Leaf lock: nothing that takes another entity's lock runs under it.
+     * Leaf lock: nothing that takes another entity's lock runs under it. A {@link ReentrantLock} rather than a
+     * monitor, because spawn builds run on virtual threads and a contended monitor pins the carrier on Java 21.
      */
-    private final Object flushLock = new Object();
+    private final ReentrantLock flushLock = new ReentrantLock();
 
     private final AtomicBoolean flushScheduled = new AtomicBoolean(false);
     private final AtomicLong updateSequence = new AtomicLong();
@@ -400,12 +402,15 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
      * lock, so every later move is computed from exactly the position the spawn placed.
      */
     private List<Object> buildAnchoredSpawn(UUID viewerId) {
-        synchronized (flushLock) {
+        flushLock.lock();
+        try {
             EntityPosition at = position;
             moveTracker.anchor(viewerId, at);
             lastPositionHashByViewer.put(viewerId, at.hashCode());
             lastMetadataHashByViewer.put(viewerId, metadataFingerprint());
             return buildSpawnPackets(at);
+        } finally {
+            flushLock.unlock();
         }
     }
 
@@ -541,8 +546,11 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         // One flush at a time per entity: the position read, the per-viewer decisions and the move bases they
         // update are a unit. Two overlapping flushes could otherwise build moves from the same base, or build
         // a move back to an older position after a newer one.
-        synchronized (flushLock) {
+        flushLock.lock();
+        try {
             flushDirtyLocked();
+        } finally {
+            flushLock.unlock();
         }
     }
 
