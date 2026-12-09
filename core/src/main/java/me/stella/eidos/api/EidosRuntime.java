@@ -17,6 +17,7 @@ import me.stella.eidos.platform.bridge.PlatformVersion;
 import me.stella.eidos.platform.lifecycle.BukkitLifecycleBridge;
 import me.stella.eidos.platform.lifecycle.PluginScopes;
 import me.stella.eidos.platform.lifecycle.ReloadGuard;
+import me.stella.eidos.platform.lifecycle.TickEndDrainTrigger;
 import me.stella.eidos.platform.network.ConnectionTrafficShaper;
 import me.stella.eidos.platform.network.PacketFrame;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
@@ -36,6 +37,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
@@ -60,6 +62,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
     private final ConnectionTrafficShaper trafficShaper;
     private final PluginScopes scopes;
     private final @Nullable ReloadGuard reloadGuard;
+    private final @Nullable TickEndDrainTrigger tickEndDrainTrigger;
 
     /** How long closing a plugin's scope waits for that plugin's running Eidos tasks. */
     private static final Duration SCOPE_CLOSE_WAIT = Duration.ofSeconds(2);
@@ -104,6 +107,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         this.lifecycleBridge = registerBukkitLifecycle
                 ? new BukkitLifecycleBridge(spatialIndex, protocolGate, frameCoordinator, trafficShaper, entityManager, soundDispatcher)
                 : null;
+        this.tickEndDrainTrigger = registerBukkitLifecycle ? new TickEndDrainTrigger(entityManager) : null;
     }
 
     public static Builder builder(Plugin plugin) {
@@ -124,6 +128,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         if (ownerPlugin != null && lifecycleBridge != null) {
             Bukkit.getPluginManager().registerEvents(lifecycleBridge, ownerPlugin);
             Bukkit.getPluginManager().registerEvents(scopes, ownerPlugin);
+            registerTickEndDrains();
             if (reloadGuard != null) {
                 Bukkit.getPluginManager().registerEvents(reloadGuard, ownerPlugin);
             }
@@ -147,6 +152,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         // Consumers' hooks and tasks still run against a live runtime before it stops.
         scopes.closeAll();
         executor.markShuttingDown();
+        entityManager.disableTickAlignedDrains();
         soundDispatcher.shutdown();
         particleDispatcher.shutdown();
         entityManager.despawnAll();
@@ -157,12 +163,28 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         if (lifecycleBridge != null) {
             HandlerList.unregisterAll(lifecycleBridge);
             HandlerList.unregisterAll(scopes);
+            if (tickEndDrainTrigger != null) {
+                HandlerList.unregisterAll(tickEndDrainTrigger);
+            }
             if (reloadGuard != null) {
                 HandlerList.unregisterAll(reloadGuard);
             }
         }
         bridge.shutdown();
         executor.close();
+    }
+
+    /** Main-thread entity changes wait for the end of the tick; stays off if the server has no tick-end event. */
+    private void registerTickEndDrains() {
+        if (tickEndDrainTrigger == null) {
+            return;
+        }
+        try {
+            Bukkit.getPluginManager().registerEvents(tickEndDrainTrigger, ownerPlugin);
+            entityManager.enableTickAlignedDrains();
+        } catch (LinkageError | RuntimeException e) {
+            logger.log(Level.WARNING, "[Eidos] Tick-end event unavailable; entity drains start as soon as requested.", e);
+        }
     }
 
     @Override

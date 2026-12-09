@@ -76,6 +76,9 @@ public final class VirtualEntityManager {
     /** Entities with an unflushed position or metadata change; the drain flushes them inside its frame. */
     private final Set<AbstractVirtualEntity> dirtyEntities = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean drainScheduled = new AtomicBoolean(false);
+    /** Set while a tick-end callback is wired to {@link #onTickEnd()}; main-thread requests then wait for it. */
+    private volatile boolean tickAligned;
+    private final AtomicBoolean drainAtTickEnd = new AtomicBoolean(false);
     private volatile long lastDrainStartNanos = System.nanoTime() - DRAIN_INTERVAL_NANOS;
 
     private volatile int clientViewLimit;
@@ -303,7 +306,39 @@ public final class VirtualEntityManager {
         requestDrain();
     }
 
+    /**
+     * Makes drain requests issued on the server main thread wait for {@link #onTickEnd()}, so every change the
+     * main thread makes within one tick is drained together. Call only once something invokes {@code onTickEnd()}
+     * at the end of each server tick. Requests from other threads are not affected.
+     */
+    public void enableTickAlignedDrains() {
+        tickAligned = true;
+    }
+
+    /** Returns to starting drains as soon as they are requested, and starts one for any request still waiting. */
+    public void disableTickAlignedDrains() {
+        tickAligned = false;
+        if (drainAtTickEnd.compareAndSet(true, false)) {
+            startDrain();
+        }
+    }
+
+    /** Starts the drain for changes the main thread requested during the tick that just ended. */
+    public void onTickEnd() {
+        if (drainAtTickEnd.compareAndSet(true, false)) {
+            startDrain();
+        }
+    }
+
     private void requestDrain() {
+        if (tickAligned && executor.isMainThread()) {
+            drainAtTickEnd.set(true);
+            return;
+        }
+        startDrain();
+    }
+
+    private void startDrain() {
         if (!drainScheduled.compareAndSet(false, true)) {
             return;
         }
