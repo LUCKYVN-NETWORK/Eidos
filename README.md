@@ -120,7 +120,7 @@ Optional properties:
 - `-Dcook.skip=true` skips `cook-nms`; `-Dcook.force=true` forces re-extraction.
 - `-Deidos.nms.1_21_4=...`, `-Deidos.nms.1_21_11=...` override individual NMS server JAR paths.
 
-The build produces **`global/target/Eidos.jar`** and runs **59 offline JUnit 5 tests** across 12 suites in `core/` covering execution lanes, `LaneFlow` chaining and shutdown, `SerialPipeline` ordering, chunk-bucketed spatial queries, version & Folia fallback resolution, `PacketFrameCoordinator` coalescing, virtual entity culling/cleanup, sound throttling, multi-plugin runtime integration, connection-quality backpressure/pacing, package-structure rules, and baseline performance/stress benchmarks.
+The build produces **`global/target/Eidos.jar`** and runs over **200 offline JUnit 5 tests** in `core/` covering execution lanes, `LaneFlow` chaining and shutdown, `SerialPipeline` ordering, chunk-bucketed spatial queries, version & Folia fallback resolution, `PacketFrameCoordinator` coalescing, virtual entity culling/cleanup, sound throttling, multi-plugin runtime integration, connection-quality backpressure/pacing, package-structure rules, and baseline performance/stress benchmarks.
 
 ---
 
@@ -228,7 +228,8 @@ execution:
   # 0 = auto-size from available CPU cores (clamped between 4 and 32)
   async-threads: 0
   # No effect on virtual entities: position and metadata changes are flushed by the shared
-  # async drain (at most once per 50 ms, one bundle per viewer) in every mode. Kept so existing
+  # async drain (one bundle per viewer; at the end of the tick for changes made on the main
+  # thread, otherwise at most once per 50 ms) in every mode. Kept so existing
   # configs and EidosConfig.defaultEntityExecutionMode() keep loading.
   entity-mode: VIRTUAL
   # Execution mode for packet sound/particle dispatch: SYNC, ASYNC, or VIRTUAL
