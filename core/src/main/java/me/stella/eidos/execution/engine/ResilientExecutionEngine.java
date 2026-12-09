@@ -1,5 +1,6 @@
 package me.stella.eidos.execution.engine;
 
+import me.stella.eidos.execution.contract.AbandonableTask;
 import me.stella.eidos.execution.contract.EidosExecutor;
 import me.stella.eidos.execution.contract.ExecutionContext;
 import me.stella.eidos.execution.contract.ExecutionMode;
@@ -8,6 +9,7 @@ import me.stella.eidos.execution.contract.TaskHandle;
 import me.stella.eidos.execution.contract.TaskMetrics;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -15,6 +17,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -242,8 +245,53 @@ public final class ResilientExecutionEngine implements EidosExecutor {
         markShuttingDown();
         closed = true;
         timingExecutor.shutdownNow();
-        virtualExecutor.shutdownNow();
-        asyncExecutor.shutdownNow();
+        abandon(virtualExecutor.shutdownNow());
+        abandon(asyncExecutor.shutdownNow());
+    }
+
+    private void abandon(List<Runnable> neverStarted) {
+        RejectedExecutionException reason = null;
+        for (Runnable dropped : neverStarted) {
+            if (dropped instanceof LaneTask laneTask && laneTask.task instanceof AbandonableTask abandonable) {
+                if (reason == null) {
+                    reason = new RejectedExecutionException("Eidos execution engine closed before the task ran");
+                }
+                try {
+                    abandonable.abandoned(reason);
+                } catch (Throwable t) {
+                    logger.log(Level.WARNING, "Abandoned " + laneTask.taskType + " task failed to settle", t);
+                }
+            }
+        }
+    }
+
+    /**
+     * Fire-and-forget wrapper that keeps the original task reachable, so tasks dropped by
+     * {@code shutdownNow()} can be told they will never run.
+     */
+    private final class LaneTask implements Runnable {
+
+        private final Runnable task;
+        private final AtomicBoolean awaiting;
+        private final String taskType;
+
+        private LaneTask(Runnable task, AtomicBoolean awaiting, String taskType) {
+            this.task = task;
+            this.awaiting = awaiting;
+            this.taskType = taskType;
+        }
+
+        @Override
+        public void run() {
+            beginExecution(awaiting);
+            try {
+                task.run();
+            } catch (Throwable t) {
+                logger.log(Level.WARNING, "Unhandled scheduler error in " + taskType, t);
+            } finally {
+                finishExecution();
+            }
+        }
     }
 
     private <T> TaskHandle<T> submitToExecutor(ExecutorService executor, Callable<T> task, String taskType) {
@@ -295,16 +343,7 @@ public final class ResilientExecutionEngine implements EidosExecutor {
         }
         AtomicBoolean awaiting = beginAwaiting();
         try {
-            executor.execute(() -> {
-                beginExecution(awaiting);
-                try {
-                    task.run();
-                } catch (Throwable t) {
-                    logger.log(Level.WARNING, "Unhandled scheduler error in " + taskType, t);
-                } finally {
-                    finishExecution();
-                }
-            });
+            executor.execute(new LaneTask(task, awaiting, taskType));
             return true;
         } catch (Throwable t) {
             stopAwaiting(awaiting);

@@ -43,6 +43,9 @@ public interface EidosExecutor extends AutoCloseable {
      * accepted it. Returns {@code false} when the engine is closed or shutting down, the lane rejects the task,
      * or the main thread is unavailable for {@code SYNC}. The task must not throw: a {@code SYNC} task run in
      * place on the main thread that throws is also reported as not accepted.
+     * <p>
+     * An accepted task can still be dropped unrun if the engine closes while it is queued; implement
+     * {@link AbandonableTask} to be told.
      */
     default boolean tryExecute(ExecutionMode mode, Runnable task) {
         if (isClosed()) {

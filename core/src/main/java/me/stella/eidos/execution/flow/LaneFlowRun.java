@@ -1,5 +1,6 @@
 package me.stella.eidos.execution.flow;
 
+import me.stella.eidos.execution.contract.AbandonableTask;
 import me.stella.eidos.execution.contract.EidosExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.contract.TaskHandle;
@@ -22,7 +23,7 @@ import java.util.concurrent.RejectedExecutionException;
  * future completion, both of which publish the plain fields below. After handing ownership off, the
  * advancing thread returns without touching the run again.
  */
-final class LaneFlowRun<O> implements TaskHandle<O>, Runnable {
+final class LaneFlowRun<O> implements TaskHandle<O>, AbandonableTask {
 
     private final EidosExecutor executor;
     private final Node[] nodes;
@@ -91,6 +92,11 @@ final class LaneFlowRun<O> implements TaskHandle<O>, Runnable {
                 thread.setContextClassLoader(previous);
             }
         }
+    }
+
+    @Override
+    public void abandoned(Throwable reason) {
+        result.completeExceptionally(reason);
     }
 
     // ------------------------------------------------------------------ state machine
