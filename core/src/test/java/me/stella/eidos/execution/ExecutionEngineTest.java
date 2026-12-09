@@ -67,7 +67,8 @@ class ExecutionEngineTest {
     }
 
     @Test
-    void explicitTransitionMovesBetweenExecutionModes() throws Exception {
+    @SuppressWarnings("removal")
+    void deprecatedTransitionStillSwitchesLanes() throws Exception {
         CompletableFuture<String> pipeline = engine.transition(
                 engine.supply(ExecutionMode.VIRTUAL, () -> Thread.currentThread().isVirtual()),
                 ExecutionMode.SYNC,
