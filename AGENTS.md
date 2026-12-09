@@ -82,6 +82,8 @@ Do **not** place `.java` files directly inside flat parent packages (`me.stella.
    - Track viewers strictly by `UUID` (never store `Player` references in long-lived sets/maps).
    - Every viewer-indexed state (`VirtualEntityManager`, `PacketSoundDispatcher`, `PacketFrameCoordinator`, `ClientProtocolGate`, `PlayerSpatialIndex`) must clean up on `PlayerQuitEvent` via `BukkitLifecycleBridge`.
    - Release manually allocated Netty buffers in `try/finally { buf.release(); }` and bound all NMS static caches.
+   - Consumer-owned Eidos resources (tasks, virtual entities, components) go through `EidosService.scope(plugin)`, and other Eidos teardown is released in `scope.onClose(...)` hooks, not in `onDisable`: the scope closes before `onDisable` while the plugin's classes still load.
+   - Reload plugins built on Eidos only with `/plugman reload <Plugin>`; never `disable`/`enable` or `restart` them (Paper cannot re-enable a plugin from its closed jar), and never reload Eidos while dependents are enabled (`reload-guard.enabled`).
 4. **Offline Unit Test Caveats (Paper 1.21+):**
    - Calling `org.bukkit.Sound` constants or `new ItemStack(Material.*)` without a booted Paper server throws `IllegalStateException: No RegistryAccess implementation found`. Use `SoundRequest.ofKey(...)` and test-stubbed `ItemStack`s in offline JVM tests.
 
