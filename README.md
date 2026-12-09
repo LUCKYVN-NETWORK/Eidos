@@ -179,6 +179,46 @@ eidos.sounds().dispense(
 
 ---
 
+## Reloads and cleanup
+
+Paper disables a plugin in this order: `PluginDisableEvent`, the plugin's `onDisable`, then its class loader closes and its tasks and listeners are removed. Code still running after `onDisable` returns fails with "zip file closed". Plugin-manager `reload` unloads and loads a plugin with a fresh class loader and does not reload its dependents. `/plugman disable` followed by `/plugman enable`, and `/plugman restart`, never work on Paper: a disabled plugin cannot be re-enabled from its closed jar.
+
+A plugin built on the shared Eidos should take one `EidosScope` in `onEnable` and route its Eidos work through it:
+
+```java
+public final class MyPlugin extends JavaPlugin {
+
+    @Override
+    public void onEnable() {
+        EidosService eidos = Bukkit.getServicesManager().load(EidosService.class);
+        EidosScope scope = eidos.scope(this);
+
+        scope.register(MY_KEY);                              // components are unregistered at close
+        scope.executor().scheduleAtFixedRate(                // tasks are cancelled at close
+                ExecutionMode.VIRTUAL, Duration.ZERO, Duration.ofSeconds(1), this::refresh);
+        scope.track(display);                                // entities (e.g. a VirtualDisplayEntity) despawn at close
+        scope.onClose(() -> myCache.clear());                // any other Eidos-related teardown
+    }
+}
+```
+
+The scope closes by itself on the plugin's `PluginDisableEvent`, before `onDisable` runs and while the plugin's classes still load:
+
+1. `onClose` hooks run, last registered first; a failing hook is logged and the others still run.
+2. The scope's executor closes: delayed and periodic tasks are cancelled, queued tasks that have not started are skipped (their statuses fail with `RejectedExecutionException`), and running tasks are awaited for up to 2 s.
+3. Tracked entities despawn, with one batched remove packet per viewer.
+4. The scope's components are unregistered, so the reloaded plugin can register the same ids again.
+
+During `onDisable` the scope already refuses new work. `scope.close()` may be called manually and is idempotent; a later `eidos.scope(plugin)` returns a fresh scope. When Eidos itself shuts down, every open scope closes first.
+
+Rules:
+
+- Reloading a plugin that uses a scope with `/plugman reload <Plugin>` is supported.
+- Reloading Eidos is only safe when nothing depends on it. The reload guard cancels `/plugman reload|unload|disable Eidos` and `/plugman reload all|*` while dependents are enabled (plugins declaring Eidos in `depend` / `softdepend`, plus plugins with an open scope), and always cancels `/plugman restart Eidos`. Toggle it with `reload-guard.enabled` (default `true`).
+- To update Eidos while dependents exist, restart the server.
+
+---
+
 ## Configuration
 
 Default [config.yml](global/src/main/resources/config.yml):
