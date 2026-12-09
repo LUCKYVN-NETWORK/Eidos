@@ -63,18 +63,40 @@ public final class ResilientExecutionEngine implements EidosExecutor {
     private final Set<Runnable> closeSettlers = ConcurrentHashMap.newKeySet();
     private volatile boolean shuttingDown;
     private volatile boolean closed;
+    /** How long {@link #close()} waits for running tasks to finish. */
+    private final Duration closeWait;
+    /** Platform threads of this engine's pools, so close() can tell it is running on one of them. */
+    private final Set<Thread> poolThreads = ConcurrentHashMap.newKeySet();
+    /** Name prefix of this engine's virtual threads, unique per engine for the same reason. */
+    private final String virtualPrefix;
+
+    /** Default time {@link #close()} waits for running tasks before it returns. */
+    public static final Duration DEFAULT_CLOSE_WAIT = Duration.ofSeconds(3);
+    private static final AtomicInteger ENGINE_IDS = new AtomicInteger();
 
     public ResilientExecutionEngine(Logger logger, SyncDispatcher syncDispatcher, int asyncThreadCount) {
+        this(logger, syncDispatcher, asyncThreadCount, DEFAULT_CLOSE_WAIT);
+    }
+
+    /**
+     * @param closeWait how long {@link #close()} waits for tasks still running after their lanes stop. When a
+     *                  plugin is unloaded its jar closes as soon as onDisable returns, so code still running
+     *                  after that point fails to load classes; waiting here keeps it inside onDisable.
+     */
+    public ResilientExecutionEngine(Logger logger, SyncDispatcher syncDispatcher, int asyncThreadCount,
+                                    Duration closeWait) {
+        this.closeWait = Objects.requireNonNull(closeWait, "closeWait cannot be null");
+        this.virtualPrefix = "eidos-virtual-" + ENGINE_IDS.incrementAndGet() + "-";
         this.logger = Objects.requireNonNull(logger, "logger cannot be null");
         this.syncDispatcher = Objects.requireNonNull(syncDispatcher, "syncDispatcher cannot be null");
         int safeAsyncThreads = Math.max(2, Math.min(32, asyncThreadCount));
-        this.asyncExecutor = Executors.newFixedThreadPool(safeAsyncThreads, namedFactory("eidos-async"));
+        this.asyncExecutor = Executors.newFixedThreadPool(safeAsyncThreads, namedFactory("eidos-async", poolThreads));
         this.virtualExecutor = Executors.newThreadPerTaskExecutor(
-                Thread.ofVirtual().name("eidos-virtual-", 0).factory()
+                Thread.ofVirtual().name(virtualPrefix, 0).factory()
         );
         ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(
                 Math.max(2, Math.min(4, safeAsyncThreads)),
-                namedFactory("eidos-timer")
+                namedFactory("eidos-timer", poolThreads)
         );
         timer.setRemoveOnCancelPolicy(true);
         this.timingExecutor = timer;
@@ -266,6 +288,7 @@ public final class ResilientExecutionEngine implements EidosExecutor {
     public void close() {
         markShuttingDown();
         closed = true;
+        long deadline = System.nanoTime() + closeWait.toNanos();
         timingExecutor.shutdownNow();
         abandon(virtualExecutor.shutdownNow());
         abandon(asyncExecutor.shutdownNow());
@@ -278,6 +301,39 @@ public final class ResilientExecutionEngine implements EidosExecutor {
                 logger.log(Level.WARNING, "Scheduled task failed to settle at close", t);
             }
         }
+        awaitQuiet(deadline);
+    }
+
+    /**
+     * Waits until no task of this engine is running, up to {@code deadline}. Skipped when called from one of the
+     * engine's own threads, which would otherwise wait for itself.
+     */
+    private void awaitQuiet(long deadline) {
+        if (isOwnThread(Thread.currentThread())) {
+            return;
+        }
+        boolean quiet;
+        try {
+            quiet = awaitTermination(asyncExecutor, deadline)
+                    & awaitTermination(virtualExecutor, deadline)
+                    & awaitTermination(timingExecutor, deadline)
+                    & spawner.awaitExit(deadline);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            quiet = false;
+        }
+        if (!quiet) {
+            logger.warning("Eidos tasks were still running " + closeWait.toMillis()
+                    + " ms after the execution engine closed; they may fail once the plugin is unloaded");
+        }
+    }
+
+    private static boolean awaitTermination(ExecutorService executor, long deadline) throws InterruptedException {
+        return executor.awaitTermination(Math.max(0L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+    }
+
+    private boolean isOwnThread(Thread thread) {
+        return poolThreads.contains(thread) || (thread.isVirtual() && thread.getName().startsWith(virtualPrefix));
     }
 
     /**
@@ -306,7 +362,7 @@ public final class ResilientExecutionEngine implements EidosExecutor {
 
         private final ConcurrentLinkedQueue<Runnable> queue = new ConcurrentLinkedQueue<>();
         private final AtomicBoolean sleeping = new AtomicBoolean();
-        private final Thread thread = Thread.ofVirtual().name("eidos-virtual-spawner").unstarted(this::loop);
+        private final Thread thread = Thread.ofVirtual().name(virtualPrefix + "spawner").unstarted(this::loop);
         private final AtomicBoolean started = new AtomicBoolean();
         private volatile boolean stopped;
 
@@ -327,6 +383,14 @@ public final class ResilientExecutionEngine implements EidosExecutor {
             stopped = true;
             LockSupport.unpark(thread);
             drainUnstarted();
+        }
+
+        boolean awaitExit(long deadline) throws InterruptedException {
+            if (!started.get()) {
+                return true;
+            }
+            long remaining = deadline - System.nanoTime();
+            return remaining > 0 && thread.join(Duration.ofNanos(remaining)) || !thread.isAlive();
         }
 
         private void loop() {
@@ -841,11 +905,20 @@ public final class ResilientExecutionEngine implements EidosExecutor {
         executingTasks.decrementAndGet();
     }
 
-    private static ThreadFactory namedFactory(String baseName) {
+    private static ThreadFactory namedFactory(String baseName, Set<Thread> registry) {
         AtomicInteger sequence = new AtomicInteger(1);
         return runnable -> {
-            Thread thread = new Thread(runnable, baseName + "-" + sequence.getAndIncrement());
+            Thread[] self = new Thread[1];
+            Thread thread = new Thread(() -> {
+                try {
+                    runnable.run();
+                } finally {
+                    registry.remove(self[0]);
+                }
+            }, baseName + "-" + sequence.getAndIncrement());
+            self[0] = thread;
             thread.setDaemon(true);
+            registry.add(thread);
             return thread;
         };
     }
