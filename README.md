@@ -40,7 +40,7 @@
     </td>
     <td width="50%" valign="top">
       <h3>&#129514; Packet-Backed Virtual Entities</h3>
-      <p><code>VirtualEntityManager</code> manages <code>VirtualArmorStandEntity</code>, <code>VirtualDisplayEntity</code> (Block/Item/Text), and <code>VirtualItemEntity</code> decoupled from Bukkit's entity lifecycle. Tracks viewers strictly by <code>UUID</code> (zero <code>Player</code> reference leaks), uses collision-free <code>Entity.ENTITY_COUNTER</code> IDs, enforces pinned + distance-sorted <code>client-view-limit</code> budgets, 1/4096 <code>RelativeMoveTracker</code> deltas, and dirty-flag coalescing.</p>
+      <p><code>VirtualEntityManager</code> manages <code>VirtualArmorStandEntity</code>, <code>VirtualDisplayEntity</code> (Block/Item/Text), and <code>VirtualItemEntity</code> decoupled from Bukkit's entity lifecycle. Tracks viewers strictly by <code>UUID</code> (zero <code>Player</code> reference leaks), uses collision-free <code>Entity.ENTITY_COUNTER</code> IDs, enforces pinned + distance-sorted <code>client-view-limit</code> budgets within a horizontal <code>render-range</code>, 1/4096 <code>RelativeMoveTracker</code> deltas, and dirty-flag coalescing.</p>
     </td>
   </tr>
   <tr>
@@ -242,6 +242,9 @@ spatial-index:
 virtual-entities:
   # Maximum non-pinned virtual entities rendered simultaneously per viewer
   client-view-limit: 50
+  # Horizontal distance (blocks) beyond which a virtual entity is not sent to a viewer; pinned entities ignore it.
+  # auto = server view distance x 16 blocks, a number = blocks, 0 = unlimited
+  render-range: auto
 
 effects:
   sound:
