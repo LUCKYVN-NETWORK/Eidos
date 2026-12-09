@@ -15,6 +15,7 @@ import org.jetbrains.annotations.Nullable;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -83,6 +84,89 @@ public final class PlayerSpatialIndex {
                 frozenWorlds.put(worldEntry.getKey(), Map.copyOf(frozenChunks));
             }
             return new WorldSpatialSnapshot(immutablePlayers, Map.copyOf(frozenWorlds));
+        }
+
+        /**
+         * A snapshot equal to this one with {@code point} added, or moved if the player is already present.
+         * Copies the player map and the affected world's chunk map; unaffected buckets are shared, so the
+         * cost is O(players + chunks in that world) with no rehashing of bucket contents.
+         */
+        public WorldSpatialSnapshot withPoint(PlayerSnapshot point) {
+            Objects.requireNonNull(point, "point");
+            Map<UUID, PlayerSnapshot> players = HashMap.newHashMap(byPlayer.size() + 1);
+            players.putAll(byPlayer);
+            PlayerSnapshot previous = players.put(point.playerId(), point);
+            Map<UUID, Map<Long, List<PlayerSnapshot>>> worlds = new HashMap<>(chunkBucketsByWorld);
+            if (previous != null) {
+                removeFromBucket(worlds, previous);
+            }
+            addToBucket(worlds, point);
+            return new WorldSpatialSnapshot(Collections.unmodifiableMap(players), Collections.unmodifiableMap(worlds));
+        }
+
+        /**
+         * A snapshot equal to this one without {@code playerId}; this snapshot itself when absent.
+         */
+        public WorldSpatialSnapshot withoutPlayer(UUID playerId) {
+            PlayerSnapshot previous = playerId == null ? null : byPlayer.get(playerId);
+            if (previous == null) {
+                return this;
+            }
+            if (byPlayer.size() == 1) {
+                return EMPTY;
+            }
+            Map<UUID, PlayerSnapshot> players = new HashMap<>(byPlayer);
+            players.remove(playerId);
+            Map<UUID, Map<Long, List<PlayerSnapshot>>> worlds = new HashMap<>(chunkBucketsByWorld);
+            removeFromBucket(worlds, previous);
+            return new WorldSpatialSnapshot(Collections.unmodifiableMap(players), Collections.unmodifiableMap(worlds));
+        }
+
+        /** {@code worlds} is a private copy; the chunk map and bucket it touches are replaced, never mutated. */
+        private static void removeFromBucket(Map<UUID, Map<Long, List<PlayerSnapshot>>> worlds, PlayerSnapshot point) {
+            Map<Long, List<PlayerSnapshot>> chunks = worlds.get(point.worldId());
+            if (chunks == null) {
+                return;
+            }
+            long key = chunkKey(chunkCoord(point.x()), chunkCoord(point.z()));
+            List<PlayerSnapshot> bucket = chunks.get(key);
+            if (bucket == null) {
+                return;
+            }
+            List<PlayerSnapshot> remaining = new ArrayList<>(bucket.size());
+            for (int i = 0; i < bucket.size(); i++) {
+                PlayerSnapshot candidate = bucket.get(i);
+                if (!candidate.playerId().equals(point.playerId())) {
+                    remaining.add(candidate);
+                }
+            }
+            Map<Long, List<PlayerSnapshot>> nextChunks = new HashMap<>(chunks);
+            if (remaining.isEmpty()) {
+                nextChunks.remove(key);
+            } else {
+                nextChunks.put(key, List.copyOf(remaining));
+            }
+            if (nextChunks.isEmpty()) {
+                worlds.remove(point.worldId());
+            } else {
+                worlds.put(point.worldId(), Collections.unmodifiableMap(nextChunks));
+            }
+        }
+
+        private static void addToBucket(Map<UUID, Map<Long, List<PlayerSnapshot>>> worlds, PlayerSnapshot point) {
+            Map<Long, List<PlayerSnapshot>> chunks = worlds.get(point.worldId());
+            Map<Long, List<PlayerSnapshot>> nextChunks = chunks == null ? new HashMap<>() : new HashMap<>(chunks);
+            long key = chunkKey(chunkCoord(point.x()), chunkCoord(point.z()));
+            List<PlayerSnapshot> bucket = nextChunks.get(key);
+            if (bucket == null) {
+                nextChunks.put(key, List.of(point));
+            } else {
+                List<PlayerSnapshot> grown = new ArrayList<>(bucket.size() + 1);
+                grown.addAll(bucket);
+                grown.add(point);
+                nextChunks.put(key, List.copyOf(grown));
+            }
+            worlds.put(point.worldId(), Collections.unmodifiableMap(nextChunks));
         }
 
         public Map<UUID, PlayerSnapshot> byPlayer() {
@@ -215,7 +299,7 @@ public final class PlayerSpatialIndex {
         try {
             synchronized (updateLock) {
                 if (running && !replacedSinceCapture) {
-                    currentSnapshot = changedSinceCapture.isEmpty() ? built : overlay(built, changedSinceCapture);
+                    currentSnapshot = overlay(built, changedSinceCapture);
                 }
                 endCapture();
             }
@@ -240,7 +324,22 @@ public final class PlayerSpatialIndex {
         changedSinceCapture.clear();
     }
 
+    /** Each change costs one incremental update; past a handful, one full rebuild is cheaper. */
+    private static final int MAX_INCREMENTAL_OVERLAY = 8;
+
     private static WorldSpatialSnapshot overlay(WorldSpatialSnapshot base, Map<UUID, Optional<PlayerSnapshot>> changes) {
+        if (changes.isEmpty()) {
+            return base;
+        }
+        if (changes.size() <= MAX_INCREMENTAL_OVERLAY) {
+            WorldSpatialSnapshot out = base;
+            for (Map.Entry<UUID, Optional<PlayerSnapshot>> change : changes.entrySet()) {
+                out = change.getValue().isPresent()
+                        ? out.withPoint(change.getValue().get())
+                        : out.withoutPlayer(change.getKey());
+            }
+            return out;
+        }
         Map<UUID, PlayerSnapshot> merged = new HashMap<>(base.byPlayer());
         changes.forEach((id, point) -> {
             if (point.isPresent()) {
@@ -292,14 +391,16 @@ public final class PlayerSpatialIndex {
             return;
         }
         Object handle = bridge.resolveConnectionHandle(player);
-        PlayerSnapshot point = new PlayerSnapshot(
+        seed(new PlayerSnapshot(
                 player.getUniqueId(), world.getUID(), loc.getX(), loc.getY(), loc.getZ(), handle
-        );
+        ));
+    }
+
+    /** Adds or moves one player; visible to queries as soon as this returns. */
+    void seed(PlayerSnapshot point) {
         synchronized (updateLock) {
-            Map<UUID, PlayerSnapshot> next = new HashMap<>(currentSnapshot.byPlayer());
-            next.put(player.getUniqueId(), point);
-            currentSnapshot = WorldSpatialSnapshot.fromMap(next);
-            recordChange(player.getUniqueId(), point);
+            currentSnapshot = currentSnapshot.withPoint(point);
+            recordChange(point.playerId(), point);
         }
     }
 
@@ -309,13 +410,7 @@ public final class PlayerSpatialIndex {
         }
         synchronized (updateLock) {
             recordChange(playerId, null);
-            Map<UUID, PlayerSnapshot> existing = currentSnapshot.byPlayer();
-            if (!existing.containsKey(playerId)) {
-                return;
-            }
-            Map<UUID, PlayerSnapshot> next = new HashMap<>(existing);
-            next.remove(playerId);
-            currentSnapshot = WorldSpatialSnapshot.fromMap(next);
+            currentSnapshot = currentSnapshot.withoutPlayer(playerId);
         }
     }
 

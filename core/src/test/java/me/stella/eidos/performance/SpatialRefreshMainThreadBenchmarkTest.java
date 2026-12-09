@@ -43,6 +43,43 @@ class SpatialRefreshMainThreadBenchmarkTest {
         }
     }
 
+    @Test
+    void joinUpdatesOnlyTheAffectedChunk() {
+        for (int players : new int[]{500, 1_000}) {
+            Source[] source = source(players);
+            Map<UUID, PlayerSnapshot> map = new HashMap<>();
+            for (Source s : source) {
+                map.put(s.id, new PlayerSnapshot(s.id, s.world, s.x, s.y, s.z, s.handle));
+            }
+            WorldSpatialSnapshot base = WorldSpatialSnapshot.fromMap(map);
+            int rounds = 2_000;
+            long sink = 0;
+            long fullNanos = 0;
+            long incrementalNanos = 0;
+            for (int pass = 0; pass < 4; pass++) {
+                long start = System.nanoTime();
+                for (int r = 0; r < rounds; r++) {
+                    UUID id = UUID.randomUUID();
+                    Map<UUID, PlayerSnapshot> next = new HashMap<>(base.byPlayer());
+                    next.put(id, new PlayerSnapshot(id, source[0].world, r % 500, 64, r % 300, null));
+                    sink += WorldSpatialSnapshot.fromMap(next).size();
+                }
+                fullNanos = System.nanoTime() - start;
+                start = System.nanoTime();
+                for (int r = 0; r < rounds; r++) {
+                    UUID id = UUID.randomUUID();
+                    sink += base.withPoint(new PlayerSnapshot(id, source[0].world, r % 500, 64, r % 300, null)).size();
+                }
+                incrementalNanos = System.nanoTime() - start;
+            }
+            double fullUs = fullNanos / 1_000.0 / rounds;
+            double incUs = incrementalNanos / 1_000.0 / rounds;
+            System.out.printf("[SpatialJoin] %d players: per join %.1f us (full rebuild) -> %.1f us (incremental), "
+                    + "50-join burst %.2f ms -> %.2f ms%n", players, fullUs, incUs, fullUs * 50 / 1_000, incUs * 50 / 1_000);
+            assertTrue(incrementalNanos * 4 < fullNanos, "incremental join regressed: " + incUs + " vs " + fullUs + " us" + (sink == 42 ? "" : ""));
+        }
+    }
+
     private static long timeListCapture(Source[] source, int rounds) {
         long start = System.nanoTime();
         long sink = 0;
