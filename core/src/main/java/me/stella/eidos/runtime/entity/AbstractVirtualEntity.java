@@ -294,12 +294,12 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
     public final void destroy() {
         List<UUID> affectedRendered = retire();
         if (affectedRendered != null && !affectedRendered.isEmpty()) {
-            Object removePacket = bridge.createRemoveEntitiesPacket(new int[]{entityId});
-            List<Object> packets = List.of(removePacket);
-            if (!frameCoordinator.addOrdered(affectedRendered, PacketPriority.CRITICAL, () -> packets)) {
-                for (UUID viewerId : affectedRendered) {
-                    frameCoordinator.pipelineFor(viewerId).schedule(() -> sendToViewer(viewerId, packets, PacketPriority.CRITICAL));
-                }
+            if (frameCoordinator.isFrameOpen()) {
+                List<Object> packets = List.of(bridge.createRemoveEntitiesPacket(new int[]{entityId}));
+                frameCoordinator.addOrdered(affectedRendered, PacketPriority.CRITICAL, () -> packets);
+            } else {
+                // Built on the drain thread: one remove per viewer naming every entity destroyed since the last drain.
+                manager.queueRemoves(affectedRendered, entityId);
             }
         }
     }
@@ -423,11 +423,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.CRITICAL, () ->
                     settleDespawn(viewerId) ? List.of(bridge.createRemoveEntitiesPacket(new int[]{entityId})) : List.of());
         } else {
-            frameCoordinator.pipelineFor(viewerId).schedule(() -> {
-                if (settleDespawn(viewerId)) {
-                    sendToViewer(viewerId, List.of(bridge.createRemoveEntitiesPacket(new int[]{entityId})), PacketPriority.CRITICAL);
-                }
-            });
+            manager.queueDespawn(viewerId, this);
         }
     }
 
@@ -442,7 +438,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
      *
      * @return {@code true} when the entity must be removed from the viewer's client
      */
-    private boolean settleDespawn(UUID viewerId) {
+    public final boolean settleDespawn(UUID viewerId) {
         while (true) {
             if (stillWanted(viewerId) || !renderedViewers.remove(viewerId)) {
                 return false;

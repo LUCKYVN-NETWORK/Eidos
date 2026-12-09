@@ -31,6 +31,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.time.Duration;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -68,6 +69,10 @@ public final class VirtualEntityManager {
     private final Set<UUID> globalViewerBlacklist = ConcurrentHashMap.newKeySet();
 
     private final Set<UUID> dirtyBudgets = ConcurrentHashMap.newKeySet();
+    /** Ids of destroyed entities whose remove packet is still owed to a viewer; sent as one packet per viewer by the drain. */
+    private final ConcurrentHashMap<UUID, ConcurrentLinkedQueue<Integer>> pendingRemoves = new ConcurrentHashMap<>();
+    /** Entities a viewer stopped wanting; each is settled when the drain assembles the viewer's remove packet. */
+    private final ConcurrentHashMap<UUID, Set<AbstractVirtualEntity>> pendingDespawns = new ConcurrentHashMap<>();
     private final AtomicBoolean drainScheduled = new AtomicBoolean(false);
     private volatile long lastDrainStartNanos = System.nanoTime() - DRAIN_INTERVAL_NANOS;
 
@@ -187,6 +192,9 @@ public final class VirtualEntityManager {
     public int destroyOwnedBy(Object owner, boolean immediate) {
         Objects.requireNonNull(owner, "owner cannot be null");
         Map<UUID, List<Integer>> idsByViewer = new HashMap<>();
+        if (immediate) {
+            takePendingRemoves(idsByViewer);
+        }
         int destroyed = 0;
         for (AbstractVirtualEntity entity : activeEntities.values()) {
             if (entity.owner() != owner) {
@@ -317,6 +325,10 @@ public final class VirtualEntityManager {
         }
     }
 
+    /**
+     * A drain that cannot start drops only the budget recalculations (the next mark recreates them). Owed removes
+     * and despawns stay queued: they are the only record of entities still shown on a client.
+     */
     private void abandonDrain() {
         drainScheduled.set(false);
         dirtyBudgets.clear();
@@ -325,6 +337,13 @@ public final class VirtualEntityManager {
     private void drainDirtyBudgets() {
         lastDrainStartNanos = System.nanoTime();
         try (PacketFrame frame = frameCoordinator.openFrame()) {
+            Map<List<Integer>, Object> removePackets = new ConcurrentHashMap<>();
+            try {
+                drainRemoves(removePackets);
+                drainDespawns(removePackets);
+            } catch (Throwable t) {
+                executor.reportUnhandled("VirtualEntityManager removes", t);
+            }
             // One pass over the viewers dirty at the start: a viewer marked again meanwhile (moving entities
             // mark continuously) waits for the next drain, so the frame always closes and delivers.
             List<UUID> pass = new ArrayList<>(dirtyBudgets);
@@ -343,9 +362,88 @@ public final class VirtualEntityManager {
         } finally {
             drainScheduled.set(false);
         }
-        if (!dirtyBudgets.isEmpty()) {
+        if (hasPendingOutput()) {
             requestDrain();
         }
+    }
+
+    /**
+     * Owes {@code entityId}'s remove packet to every viewer in {@code viewerIds}; the next drain sends one packet
+     * per viewer naming all ids owed to it.
+     */
+    public void queueRemoves(Collection<UUID> viewerIds, int entityId) {
+        for (UUID viewerId : viewerIds) {
+            // Atomic per key: an add can never land in a queue the drain has already taken.
+            pendingRemoves.compute(viewerId, (ignored, queue) -> {
+                ConcurrentLinkedQueue<Integer> target = queue != null ? queue : new ConcurrentLinkedQueue<>();
+                target.add(entityId);
+                return target;
+            });
+        }
+        requestDrain();
+    }
+
+    /** Queues {@code entity} for a despawn check against {@code viewerId} in the next drain. */
+    public void queueDespawn(UUID viewerId, AbstractVirtualEntity entity) {
+        pendingDespawns.compute(viewerId, (ignored, set) -> {
+            Set<AbstractVirtualEntity> target = set != null ? set : ConcurrentHashMap.newKeySet();
+            target.add(entity);
+            return target;
+        });
+        requestDrain();
+    }
+
+    /** Moves every owed remove into {@code into}, per viewer, for a synchronous send. */
+    private void takePendingRemoves(Map<UUID, List<Integer>> into) {
+        for (UUID viewerId : List.copyOf(pendingRemoves.keySet())) {
+            ConcurrentLinkedQueue<Integer> queue = pendingRemoves.remove(viewerId);
+            if (queue != null) {
+                into.computeIfAbsent(viewerId, ignored -> new ArrayList<>()).addAll(queue);
+            }
+        }
+    }
+
+    private boolean hasPendingOutput() {
+        return !dirtyBudgets.isEmpty() || !pendingRemoves.isEmpty() || !pendingDespawns.isEmpty();
+    }
+
+    /**
+     * Records one remove per viewer naming every id owed to it. Viewers the spatial index no longer knows have
+     * quit and are dropped. Identical id lists share one packet instance so the frame coalesces them once.
+     */
+    private void drainRemoves(Map<List<Integer>, Object> removePackets) {
+        for (UUID viewerId : List.copyOf(pendingRemoves.keySet())) {
+            ConcurrentLinkedQueue<Integer> queue = pendingRemoves.remove(viewerId);
+            if (queue == null || spatialIndex.point(viewerId) == null) {
+                continue;
+            }
+            List<Object> packets = List.of(removePacket(removePackets, new ArrayList<>(queue)));
+            frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.CRITICAL, () -> packets);
+        }
+    }
+
+    private void drainDespawns(Map<List<Integer>, Object> removePackets) {
+        for (UUID viewerId : List.copyOf(pendingDespawns.keySet())) {
+            Set<AbstractVirtualEntity> entities = pendingDespawns.remove(viewerId);
+            if (entities == null || spatialIndex.point(viewerId) == null) {
+                continue;
+            }
+            frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.CRITICAL, () -> {
+                List<Integer> ids = new ArrayList<>(entities.size());
+                for (AbstractVirtualEntity entity : entities) {
+                    if (entity.settleDespawn(viewerId)) {
+                        ids.add(entity.entityId());
+                    }
+                }
+                return ids.isEmpty() ? List.of() : List.of(removePacket(removePackets, ids));
+            });
+        }
+    }
+
+    private Object removePacket(Map<List<Integer>, Object> removePackets, List<Integer> ids) {
+        List<Integer> key = ids.stream().distinct().sorted().toList();
+        return removePackets.computeIfAbsent(key,
+                list -> bridge.createRemoveEntitiesPacket(list.stream().mapToInt(Integer::intValue).toArray()));
     }
 
     public void recalculateRenderBudget(UUID viewerId) {
@@ -408,6 +506,8 @@ public final class VirtualEntityManager {
         }
         globalViewerBlacklist.remove(viewerId);
         dirtyBudgets.remove(viewerId);
+        pendingRemoves.remove(viewerId);
+        pendingDespawns.remove(viewerId);
         Set<AbstractVirtualEntity> logical = playerLogicalViews.remove(viewerId);
         if (logical != null) {
             for (AbstractVirtualEntity entity : logical) {
@@ -436,6 +536,8 @@ public final class VirtualEntityManager {
      */
     public void despawnAll() {
         Map<UUID, List<Integer>> idsByViewer = new HashMap<>();
+        takePendingRemoves(idsByViewer);
+        pendingDespawns.clear();
         for (AbstractVirtualEntity entity : activeEntities.values()) {
             List<UUID> rendered = entity.retire();
             if (rendered == null) {
@@ -455,6 +557,8 @@ public final class VirtualEntityManager {
             bridge.sendPacketToHandle(handle, bridge.createRemoveEntitiesPacket(ids));
         }
         dirtyBudgets.clear();
+        pendingRemoves.clear();
+        pendingDespawns.clear();
         activeEntities.clear();
         playerLogicalViews.clear();
         globalViewerBlacklist.clear();
