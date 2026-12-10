@@ -40,7 +40,7 @@
     </td>
     <td width="50%" valign="top">
       <h3>&#129514; Packet-Backed Virtual Entities</h3>
-      <p><code>VirtualEntityManager</code> manages <code>VirtualArmorStandEntity</code>, <code>VirtualDisplayEntity</code> (Block/Item/Text), and <code>VirtualItemEntity</code> decoupled from Bukkit's entity lifecycle. Tracks viewers strictly by <code>UUID</code> (zero <code>Player</code> reference leaks), uses collision-free <code>Entity.ENTITY_COUNTER</code> IDs, enforces pinned + distance-sorted <code>client-view-limit</code> budgets within a horizontal <code>render-range</code>, 1/4096 <code>RelativeMoveTracker</code> deltas, and dirty-flag coalescing.</p>
+      <p><code>VirtualEntityManager</code> manages <code>VirtualArmorStandEntity</code>, <code>VirtualDisplayEntity</code> (Block/Item/Text), and <code>VirtualItemEntity</code> decoupled from Bukkit's entity lifecycle. Tracks viewers strictly by <code>UUID</code> (zero <code>Player</code> reference leaks), uses collision-free <code>Entity.ENTITY_COUNTER</code> IDs, shows each entity to the viewers within the vanilla tracking range of its type (<code>render-range</code>, limited by the send view distance of each viewer) whose client holds the chunk the entity is in, with an optional pinned + distance-sorted <code>client-view-limit</code> cap (off by default), 1/4096 <code>RelativeMoveTracker</code> deltas, and dirty-flag coalescing.</p>
     </td>
   </tr>
   <tr>
@@ -236,15 +236,22 @@ execution:
   effect-mode: VIRTUAL
 
 spatial-index:
-  # How often online player coordinates are snapshotted on the main thread (ms)
-  snapshot-period-millis: 500
+  # How often online player coordinates are snapshotted on the main thread (ms); viewers are ranked again
+  # when the snapshot shows they moved 2 blocks since their last ranking
+  snapshot-period-millis: 100
 
 virtual-entities:
-  # Maximum non-pinned virtual entities rendered simultaneously per viewer
-  client-view-limit: 50
+  # Maximum non-pinned virtual entities rendered simultaneously per viewer, nearest first.
+  # 0 = no cap (default): every entity in range is shown, like vanilla tracking.
+  # NON-VANILLA when set above 0: the cap hides entities that are in range and in a sent chunk.
+  client-view-limit: 0
   # Horizontal distance (blocks) beyond which a virtual entity is not sent to a viewer; pinned entities ignore it.
-  # auto = server view distance x 16 blocks, a number = blocks, 0 = unlimited
-  render-range: auto
+  # vanilla (default; "auto" from older configs means the same) = the tracking range of the entity's type from
+  #   spigot.yml (armor stand: other 64, item: misc 96, displays: display 128 unless spigot.yml says otherwise),
+  #   at most the viewer's send view distance x 16, as vanilla does.
+  # a number = that many blocks for every entity (NON-VANILLA: not limited by the send view distance),
+  # 0 = unlimited (NON-VANILLA).
+  render-range: vanilla
 
 effects:
   sound:
