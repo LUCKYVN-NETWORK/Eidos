@@ -71,7 +71,7 @@ public final class EntityPackets2111 implements EntityPackets {
     public Object addEntity(int entityId, UUID uuid, VirtualEntityType type,
                             double x, double y, double z, float yaw, float pitch) {
         return new ClientboundAddEntityPacket(entityId, uuid, x, y, z, pitch, yaw,
-                Types2111.entityType(type), 0, Vec3.ZERO, 0.0);
+                Types2111.entityType(type), 0, Vec3.ZERO, yaw);
     }
 
     @Override
