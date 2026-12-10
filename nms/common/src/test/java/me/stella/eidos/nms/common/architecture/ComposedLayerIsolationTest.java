@@ -12,8 +12,9 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The composed layer is compiled once and runs on every supported version, so it must not reference
- * server internals. Version modules compile those against their own jar.
+ * {@code nms/common} is wrapper code only: it is compiled once and runs on every supported version, so no
+ * source in it may reference server internals and the module may not depend on a server jar. Version
+ * modules compile those against their own jar.
  */
 class ComposedLayerIsolationTest {
 
@@ -25,37 +26,58 @@ class ComposedLayerIsolationTest {
             "io.netty."
     );
 
-    private static final List<String> COMPOSED_SOURCES = List.of(
-            "me/stella/eidos/nms/common/contract",
-            "me/stella/eidos/nms/common/compose",
-            "me/stella/eidos/nms/common/bridge/ComposedPlatformBridge.java"
+    /** POM fragments that would put a server jar or Netty on the module's classpath. */
+    private static final List<String> FORBIDDEN_POM = List.of(
+            "<systemPath>",
+            "${eidos.nms.",
+            "<artifactId>netty",
+            "<artifactId>leaf",
+            "<artifactId>paper-server",
+            "<artifactId>spigot</artifactId>"
     );
 
     @Test
-    void composedLayerReferencesNoServerInternals() throws IOException {
-        Path root = Path.of("src/main/java");
-        if (!Files.isDirectory(root)) {
-            root = Path.of("nms/common/src/main/java");
-        }
+    void noSourceReferencesServerInternals() throws IOException {
+        Path root = moduleDir().resolve("src/main/java");
         assertTrue(Files.isDirectory(root), "Could not locate nms/common sources: " + root.toAbsolutePath());
 
         List<String> violations = new ArrayList<>();
-        for (String relative : COMPOSED_SOURCES) {
-            Path target = root.resolve(relative);
-            assertTrue(Files.exists(target), "Missing composed source path " + target);
-            try (Stream<Path> files = Files.walk(target)) {
-                for (Path file : files.filter(p -> p.toString().endsWith(".java")).toList()) {
-                    List<String> lines = Files.readAllLines(file);
-                    for (int i = 0; i < lines.size(); i++) {
-                        for (String prefix : FORBIDDEN) {
-                            if (lines.get(i).contains(prefix)) {
-                                violations.add(root.relativize(file) + ":" + (i + 1) + " references " + prefix);
-                            }
+        int scanned = 0;
+        try (Stream<Path> files = Files.walk(root)) {
+            for (Path file : files.filter(p -> p.toString().endsWith(".java")).toList()) {
+                scanned++;
+                List<String> lines = Files.readAllLines(file);
+                for (int i = 0; i < lines.size(); i++) {
+                    for (String prefix : FORBIDDEN) {
+                        if (lines.get(i).contains(prefix)) {
+                            violations.add(root.relativize(file) + ":" + (i + 1) + " references " + prefix);
                         }
                     }
                 }
             }
         }
-        assertTrue(violations.isEmpty(), "Composed layer must stay version-neutral: " + violations);
+        assertTrue(scanned > 0, "No sources found under " + root.toAbsolutePath());
+        assertTrue(violations.isEmpty(), "nms/common must stay version-neutral: " + violations);
+    }
+
+    @Test
+    void moduleDependsOnNoServerJar() throws IOException {
+        Path pom = moduleDir().resolve("pom.xml");
+        assertTrue(Files.isRegularFile(pom), "Could not locate nms/common pom: " + pom.toAbsolutePath());
+        String text = Files.readString(pom);
+        List<String> violations = new ArrayList<>();
+        for (String fragment : FORBIDDEN_POM) {
+            if (text.contains(fragment)) {
+                violations.add(fragment);
+            }
+        }
+        assertTrue(violations.isEmpty(), "nms/common must not depend on a server jar: " + violations);
+    }
+
+    private static Path moduleDir() {
+        Path here = Path.of("");
+        return Files.isDirectory(here.resolve("src/main/java/me/stella/eidos/nms/common"))
+                ? here
+                : Path.of("nms/common");
     }
 }

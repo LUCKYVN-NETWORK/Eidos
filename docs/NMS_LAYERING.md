@@ -6,7 +6,8 @@ Internal design note for how `nms/common` and the per-version modules divide wor
 
 `nms/common` holds **no server internals**. Everything that names `net.minecraft`, `com.mojang`,
 CraftBukkit, `PaperAdventure` or Netty lives in a version module and is compiled against that version's
-server jar. `ComposedLayerIsolationTest` enforces this for the composed packages.
+server jar. `ComposedLayerIsolationTest` enforces this for every source in `nms/common` and checks that
+the module's POM depends on no server jar.
 
 Why: the shared layer is compiled once but runs on every supported version. NMS code in it is linked by
 name at runtime, so a signature or enum change on a newer version is not seen by `javac` and surfaces as
