@@ -443,7 +443,7 @@ class PacketConnectionStressBenchmarkTest {
         spatialIndex.setSnapshot(Map.of(viewer, new PlayerSnapshot(viewer, world, 0, 64, 0, handle)));
 
         ConnectionTrafficShaper shaper = new ConnectionTrafficShaper(
-                bridge, TrafficShaperConfig.defaults(), SwiftNetworkProfile.DEFAULT
+                bridge, TrafficShaperConfig.builder().decimateEntityUpdates(true).build(), SwiftNetworkProfile.DEFAULT
         );
         PacketFrameCoordinator frames = new PacketFrameCoordinator(
                 bridge, engine, spatialIndex, shaper, Logger.getLogger("ConnStress")
@@ -493,6 +493,50 @@ class PacketConnectionStressBenchmarkTest {
 
         entities.handlePlayerQuit(viewer);
         assertTrue(display.renderedViewers().isEmpty());
+        entities.despawnAll();
+        frames.clearAllPipelines();
+    }
+
+    @Test
+    void congestedDisplayViewerReceivesEveryUpdateByDefault() throws Exception {
+        UUID world = UUID.randomUUID();
+        UUID viewer = UUID.randomUUID();
+        Object handle = bridge.createHandle(viewer);
+        spatialIndex.setSnapshot(Map.of(viewer, new PlayerSnapshot(viewer, world, 0, 64, 0, handle)));
+
+        ConnectionTrafficShaper shaper = new ConnectionTrafficShaper(
+                bridge, TrafficShaperConfig.defaults(), SwiftNetworkProfile.DEFAULT
+        );
+        PacketFrameCoordinator frames = new PacketFrameCoordinator(
+                bridge, engine, spatialIndex, shaper, Logger.getLogger("ConnStress")
+        );
+        VirtualEntityManager entities = new VirtualEntityManager(
+                bridge, engine, spatialIndex, frames, new ClientProtocolGate(), 50, ExecutionMode.VIRTUAL
+        );
+
+        VirtualDisplayEntity display = entities.createDisplay(
+                VirtualEntityType.BLOCK_DISPLAY,
+                EntityPosition.of(world, 0, 64, 0),
+                Transform.IDENTITY,
+                DisplayAppearance.DEFAULT
+        );
+        display.addViewer(viewer);
+        awaitCondition(() -> display.isRenderedFor(viewer), 2000);
+        awaitCondition(() -> bridge.flattenedPacketsFor(viewer).size() >= 1, 2000);
+        Thread.sleep(100);
+        bridge.clearDeliveries();
+
+        bridge.setPendingOutboundBytes(viewer, 3_000_000L);
+        for (int i = 1; i <= 3; i++) {
+            try (PacketFrame ignored = frames.openFrame()) {
+                display.setPositionFast(EntityPosition.of(world, i * 0.25, 64, 0));
+                display.setTransform(Transform.builder().translation(i * 0.1f, 0.0f, 0.0f).interpolationDuration(2).build());
+            }
+        }
+        awaitCondition(() -> bridge.flattenedPacketsFor(viewer).stream()
+                .filter(p -> "TRANSFORM_DISPLAY".equals(p.kind())).count() >= 3, 2000);
+        assertEquals(0L, shaper.backpressure().criticalDecimated());
+
         entities.despawnAll();
         frames.clearAllPipelines();
     }

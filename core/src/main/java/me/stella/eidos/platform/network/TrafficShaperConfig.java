@@ -5,13 +5,18 @@ import org.bukkit.configuration.file.FileConfiguration;
 
 /**
  * Per-viewer packet traffic shaping and backpressure limits protecting client connection quality.
+ *
+ * <p>{@code decimateEntityUpdates} (default {@code false}) lets congested viewers skip some virtual entity
+ * updates and receive a resync once the connection recovers. When {@code false}, every update is delivered, as
+ * vanilla does.
  */
 public record TrafficShaperConfig(
         int maxBundlePackets,
         int maxBytesPerViewerPerTick,
         int maxCosmeticPacketsPerViewerPerTick,
         int maxChunksPerViewerPerTick,
-        long pacingDelayMillis
+        long pacingDelayMillis,
+        boolean decimateEntityUpdates
 ) {
 
     public static final int DEFAULT_MAX_BUNDLE_PACKETS = 128;
@@ -19,6 +24,7 @@ public record TrafficShaperConfig(
     public static final int DEFAULT_MAX_COSMETIC_PACKETS_PER_VIEWER_PER_TICK = 48;
     public static final int DEFAULT_MAX_CHUNKS_PER_VIEWER_PER_TICK = 2;
     public static final long DEFAULT_PACING_DELAY_MILLIS = 25L;
+    public static final boolean DEFAULT_DECIMATE_ENTITY_UPDATES = false;
 
     public TrafficShaperConfig {
         maxBundlePackets = Math.max(16, Math.min(PlatformBridge.MAX_BUNDLE_PACKETS, maxBundlePackets));
@@ -34,7 +40,8 @@ public record TrafficShaperConfig(
                 DEFAULT_MAX_BYTES_PER_VIEWER_PER_TICK,
                 DEFAULT_MAX_COSMETIC_PACKETS_PER_VIEWER_PER_TICK,
                 DEFAULT_MAX_CHUNKS_PER_VIEWER_PER_TICK,
-                DEFAULT_PACING_DELAY_MILLIS
+                DEFAULT_PACING_DELAY_MILLIS,
+                DEFAULT_DECIMATE_ENTITY_UPDATES
         );
     }
 
@@ -50,7 +57,8 @@ public record TrafficShaperConfig(
                 yaml.getInt("network.max-bytes-per-viewer-per-tick", DEFAULT_MAX_BYTES_PER_VIEWER_PER_TICK),
                 maxCosmetic,
                 yaml.getInt("network.max-chunks-per-viewer-per-tick", DEFAULT_MAX_CHUNKS_PER_VIEWER_PER_TICK),
-                yaml.getLong("network.pacing-delay-millis", DEFAULT_PACING_DELAY_MILLIS)
+                yaml.getLong("network.pacing-delay-millis", DEFAULT_PACING_DELAY_MILLIS),
+                yaml.getBoolean("network.decimate-entity-updates", DEFAULT_DECIMATE_ENTITY_UPDATES)
         );
     }
 
@@ -64,6 +72,7 @@ public record TrafficShaperConfig(
         private int maxCosmeticPacketsPerViewerPerTick = DEFAULT_MAX_COSMETIC_PACKETS_PER_VIEWER_PER_TICK;
         private int maxChunksPerViewerPerTick = DEFAULT_MAX_CHUNKS_PER_VIEWER_PER_TICK;
         private long pacingDelayMillis = DEFAULT_PACING_DELAY_MILLIS;
+        private boolean decimateEntityUpdates = DEFAULT_DECIMATE_ENTITY_UPDATES;
 
         public Builder maxBundlePackets(int maxBundlePackets) {
             this.maxBundlePackets = maxBundlePackets;
@@ -90,13 +99,19 @@ public record TrafficShaperConfig(
             return this;
         }
 
+        public Builder decimateEntityUpdates(boolean decimateEntityUpdates) {
+            this.decimateEntityUpdates = decimateEntityUpdates;
+            return this;
+        }
+
         public TrafficShaperConfig build() {
             return new TrafficShaperConfig(
                     maxBundlePackets,
                     maxBytesPerViewerPerTick,
                     maxCosmeticPacketsPerViewerPerTick,
                     maxChunksPerViewerPerTick,
-                    pacingDelayMillis
+                    pacingDelayMillis,
+                    decimateEntityUpdates
             );
         }
     }

@@ -38,6 +38,9 @@ network:
   max-chunks-per-viewer-per-tick: 2
   # Yield delay (ms) between paced chunks on the viewer's virtual FIFO pipeline
   pacing-delay-millis: 25
+  # Non-vanilla opt-in. false = congested viewers still receive every entity update (vanilla behaviour).
+  # true = viewers with a backed-up connection skip some entity updates and are resynced once it drains.
+  decimate-entity-updates: false
 
 reload-guard:
   # Block plugin-manager reload/unload/disable/restart of Eidos while other plugins depend on it

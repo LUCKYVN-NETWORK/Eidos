@@ -604,14 +604,18 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         long seq = updateSequence.incrementAndGet();
         ViewerBackpressure backpressure = frameCoordinator.trafficShaper().backpressure();
         boolean anyDecimated = false;
+        boolean decimate = frameCoordinator.trafficShaper().config().decimateEntityUpdates();
 
         for (UUID viewerId : activeViewers) {
             Integer prevPos = lastPositionHashByViewer.get(viewerId);
             if (prevPos == null) {
                 continue; // its spawn has not been built yet and will carry the current state
             }
-            PlayerSnapshot snap = spatialIndex.point(viewerId);
-            ViewerBackpressure.CongestionLevel level = backpressure.levelForHandle(snap == null ? null : snap.connectionHandle());
+            ViewerBackpressure.CongestionLevel level = ViewerBackpressure.CongestionLevel.GREEN;
+            if (decimate) {
+                PlayerSnapshot snap = spatialIndex.point(viewerId);
+                level = backpressure.levelForHandle(snap == null ? null : snap.connectionHandle());
+            }
             if (level == ViewerBackpressure.CongestionLevel.RED || level == ViewerBackpressure.CongestionLevel.CRITICAL) {
                 if (!backpressure.shouldRenderUpdate(level, seq)) {
                     decimatedViewers.add(viewerId);
