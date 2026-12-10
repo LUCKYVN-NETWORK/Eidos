@@ -9,19 +9,20 @@
     <a href="https://adoptium.net/"><img src="https://img.shields.io/badge/Java-21%2B-6366f1?style=for-the-badge&logo=openjdk&logoColor=white" alt="Java 21+" /></a>
     <a href="https://maven.apache.org/"><img src="https://img.shields.io/badge/Maven-3.9%2B-c71a36?style=for-the-badge&logo=maven&logoColor=white" alt="Maven 3.9+" /></a>
     <a href="https://papermc.io/"><img src="https://img.shields.io/badge/Platform-Paper%20%7C%20Leaf-16a34a?style=for-the-badge" alt="Platform Paper | Leaf" /></a>
+    <img src="https://img.shields.io/badge/Status-Alpha-f97316?style=for-the-badge" alt="Status: Alpha" />
   </p>
 
   <p>
     <a href="#architecture--highlights">Highlights</a> &nbsp;&bull;&nbsp;
-    <a href="#build--verification">Build</a> &nbsp;&bull;&nbsp;
-    <a href="#integration">Integration</a> &nbsp;&bull;&nbsp;
+    <a href="#building">Build</a> &nbsp;&bull;&nbsp;
+    <a href="#using-eidos-in-a-plugin">Usage</a> &nbsp;&bull;&nbsp;
     <a href="#configuration">Configuration</a> &nbsp;&bull;&nbsp;
-    <a href="#adding-a-server-version">Versions</a>
+    <a href="#contributing">Contributing</a>
   </p>
 </div>
 
 > [!WARNING]
-> **Eidos is still under heavy development.** APIs, configuration keys and defaults may change between versions without notice. Test each update on a staging server before deploying it to production.
+> **Eidos is in alpha and still under heavy development.** APIs, configuration keys and defaults may change between versions without notice. Test each update on a staging server before deploying it to production.
 
 ---
 
@@ -69,40 +70,44 @@
 
 ---
 
-## Build &amp; Verification
+## Building
 
-**Prerequisites:** JDK `21+`, Maven `3.9+`, and Mojang-mapped Paper/Leaf server JARs (`1.21.4`, `1.21.11`).
-
-Place the server JARs in `libs/nms/` (see [libs/nms/README.md](libs/nms/README.md)) or extract them from Paperclip/Leaper bundles in `libs/dist-server/` via `cook-nms`:
+You need JDK 21+, Maven 3.9+, and the Mojang-mapped Paper/Leaf server jars for 1.21.4 and 1.21.11 in `libs/nms/` (see [libs/nms/README.md](libs/nms/README.md); `cook-nms` can extract them from Paperclip/Leaper bundles placed in `libs/dist-server/`).
 
 ```bash
-# Skip cook-nms when prebuilt jars are already in libs/nms/
 mvn -B -Dcook.skip=true clean test package
 ```
 
-Optional properties:
-- `-Dcook.skip=true` skips `cook-nms`; `-Dcook.force=true` forces re-extraction.
-- `-Deidos.nms.1_21_4=...`, `-Deidos.nms.1_21_11=...` override individual NMS server JAR paths.
-
-This builds **`global/target/Eidos.jar`** and runs the offline test suite: over 300 tests, including stress tests and performance budgets. A further set replays entity packet ordering with real 1.21.4 packets; it needs the server's runtime libraries in the git-ignored `libs/nms/test-libs/` and is skipped without them (see [docs/NMS_LAYERING.md](docs/NMS_LAYERING.md#real-packet-tests-nmsv1_21_4)).
+This runs the test suite and produces the plugin at **`global/target/Eidos.jar`**. Drop `-Dcook.skip=true` to extract the server jars first, and pass `-Deidos.nms.1_21_4=...` or `-Deidos.nms.1_21_11=...` to use jars stored elsewhere.
 
 ---
 
-## Integration
+## Using Eidos in a Plugin
 
-### Mode A: Standalone Shared Plugin (Recommended)
+### As a shared plugin (recommended)
 
-1. Add `depend: [Eidos]` to your plugin's `plugin.yml`.
-2. Depend on `me.stella:eidos-core:2026.49.0` with `<scope>provided</scope>`.
-3. Retrieve the shared `EidosService` from Bukkit's `ServicesManager` (or `Eidos.service()`):
+1. Install `Eidos.jar` on the server and add `depend: [Eidos]` to your `plugin.yml`.
+2. Add `me.stella:eidos-core:2026.49.0` to your build with `<scope>provided</scope>`.
+3. Get the shared service and open a scope for your plugin in `onEnable`:
 
 ```java
 EidosService eidos = Bukkit.getServicesManager().load(EidosService.class);
+EidosScope scope = eidos.scope(this);
 ```
 
-### Mode B: Embedded Shaded Library
+Route your Eidos work through the scope. Everything it owns is cleaned up when your plugin is disabled or reloaded, so you don't need any Eidos teardown in `onDisable`:
 
-Shade `eidos-core` and `eidos-nms-*` into your plugin and manage an `EidosRuntime` tied to your plugin lifecycle:
+```java
+scope.register(MY_KEY);                                    // data components
+scope.executor().scheduleAtFixedRate(                      // repeating tasks
+        ExecutionMode.VIRTUAL, Duration.ZERO, Duration.ofSeconds(1), this::refresh);
+scope.track(display);                                      // virtual entities
+scope.onClose(() -> myCache.clear());                      // anything else
+```
+
+### Embedded in a single plugin
+
+Shade `eidos-core` and the `eidos-nms-*` modules into your plugin and run your own runtime:
 
 ```java
 EidosRuntime runtime = EidosRuntime.builder(this)
@@ -114,26 +119,23 @@ runtime.start();
 runtime.shutdown();
 ```
 
-### Usage Snippets
+### Examples
 
 ```java
-// 1. Explicit lane hops: build a chain once, start it many times
+// Do the heavy part off the main thread, then apply the result on it
 LaneFlow<Void, Void> refresh = LaneFlow
         .supply(ExecutionMode.SYNC, () -> captureBukkitState())
         .thenApply(ExecutionMode.VIRTUAL, state -> computeExpensiveState(state))
         .thenAccept(ExecutionMode.SYNC, result -> applyToBukkitWorld(result));
 eidos.executor().start(refresh);
 
-// ...or a single hop
-eidos.executor().switchLane(loadFuture, ExecutionMode.SYNC, data -> applyToBukkitWorld(data));
-
-// 2. Coalesced virtual entity + particle frame
+// Send an entity move and a particle burst to each player in one bundle
 try (PacketFrame frame = eidos.openPacketFrame()) {
     display.setPosition(nextPosition);
     eidos.particles().dispenseBatch(worldId, x, y, z, particles, 32.0);
 }
 
-// 3. Spatial & keyed packet sounds
+// Play a sound to the players within 24 blocks
 eidos.sounds().dispense(
         worldId, x, y, z,
         SoundRequest.ofKey("minecraft:entity.experience_orb.pickup", SoundCategory.PLAYERS, 1.0f, 1.2f, SoundPriority.IMPORTANT),
@@ -141,117 +143,34 @@ eidos.sounds().dispense(
 );
 ```
 
----
+### Reloading
 
-## Reloads and cleanup
-
-Paper disables a plugin in this order: `PluginDisableEvent`, the plugin's `onDisable`, then its class loader closes and its tasks and listeners are removed. Code still running after `onDisable` returns fails with "zip file closed". Plugin-manager `reload` unloads and loads a plugin with a fresh class loader and does not reload its dependents. `/plugman disable` followed by `/plugman enable`, and `/plugman restart`, never work on Paper: a disabled plugin cannot be re-enabled from its closed jar.
-
-A plugin built on the shared Eidos should take one `EidosScope` in `onEnable` and route its Eidos work through it:
-
-```java
-public final class MyPlugin extends JavaPlugin {
-
-    @Override
-    public void onEnable() {
-        EidosService eidos = Bukkit.getServicesManager().load(EidosService.class);
-        EidosScope scope = eidos.scope(this);
-
-        scope.register(MY_KEY);                              // components are unregistered at close
-        scope.executor().scheduleAtFixedRate(                // tasks are cancelled at close
-                ExecutionMode.VIRTUAL, Duration.ZERO, Duration.ofSeconds(1), this::refresh);
-        scope.track(display);                                // entities (e.g. a VirtualDisplayEntity) despawn at close
-        scope.onClose(() -> myCache.clear());                // any other Eidos-related teardown
-    }
-}
-```
-
-The scope closes by itself on the plugin's `PluginDisableEvent`, before `onDisable` runs and while the plugin's classes still load:
-
-1. `onClose` hooks run, last registered first; a failing hook is logged and the others still run.
-2. The scope's executor closes: delayed and periodic tasks are cancelled, queued tasks that have not started are skipped (their statuses fail with `RejectedExecutionException`), and running tasks are awaited for up to 2 s.
-3. Tracked entities despawn, with one batched remove packet per viewer.
-4. The scope's components are unregistered, so the reloaded plugin can register the same ids again.
-
-During `onDisable` the scope already refuses new work. `scope.close()` may be called manually and is idempotent; a later `eidos.scope(plugin)` returns a fresh scope. When Eidos itself shuts down, every open scope closes first.
-
-Rules:
-
-- Reloading a plugin that uses a scope with `/plugman reload <Plugin>` is supported.
-- Reloading Eidos is only safe when nothing depends on it. The reload guard cancels `/plugman reload|unload|disable Eidos` and `/plugman reload all|*` while dependents are enabled (plugins declaring Eidos in `depend` / `softdepend`, plus plugins with an open scope), and always cancels `/plugman restart Eidos`. Toggle it with `reload-guard.enabled` (default `true`).
-- To update Eidos while dependents exist, restart the server.
+- Plugins that use a scope can be reloaded with `/plugman reload <Plugin>`.
+- Don't use `/plugman disable` + `enable` or `/plugman restart` on any plugin: Paper cannot re-enable a disabled plugin.
+- To update Eidos itself while other plugins depend on it, restart the server. The reload guard blocks reloading Eidos in that case (`reload-guard.enabled`).
 
 ---
 
 ## Configuration
 
-Default [config.yml](global/src/main/resources/config.yml):
+The settings most servers change, from [config.yml](global/src/main/resources/config.yml) (each one is described there in more detail):
 
-```yaml
-# Eidos configuration
+| Setting | Default | What it does |
+|---|---|---|
+| `virtual-entities.render-range` | `vanilla` | How far away entities are shown. `vanilla` uses each entity type's tracking range from `spigot.yml`; a number sets a fixed distance in blocks; `0` shows them at any distance. |
+| `virtual-entities.client-view-limit` | `0` | Maximum entities shown to one player, nearest first. `0` means no limit, like vanilla. |
+| `spatial-index.snapshot-period-millis` | `100` | How often player positions are refreshed, in milliseconds. |
+| `execution.async-threads` | `0` | Size of the worker pool. `0` picks it from the number of CPU cores. |
+| `effects.sound.max-per-tick` | `500` | Maximum sounds sent per tick across the server. |
+| `network.max-bytes-per-viewer-per-tick` | `24576` | Bandwidth budget per player per tick, in bytes. |
+| `network.decimate-entity-updates` | `false` | When `true`, players with a slow connection skip some entity updates and catch up afterwards. |
+| `reload-guard.enabled` | `true` | Blocks reloading Eidos while other plugins depend on it. |
 
-execution:
-  # 0 = auto-size from available CPU cores (clamped between 4 and 32)
-  async-threads: 0
-  # No effect on virtual entities: position and metadata changes are flushed by the shared
-  # async drain (one bundle per viewer; at the end of the tick for changes made on the main
-  # thread, otherwise at most once per 50 ms) in every mode. Kept so existing
-  # configs and EidosConfig.defaultEntityExecutionMode() keep loading.
-  entity-mode: VIRTUAL
-  # Execution mode for packet sound/particle dispatch: SYNC, ASYNC, or VIRTUAL
-  effect-mode: VIRTUAL
-
-spatial-index:
-  # How often online player coordinates are snapshotted on the main thread (ms); viewers are ranked again
-  # when the snapshot shows they moved 2 blocks since their last ranking
-  snapshot-period-millis: 100
-
-virtual-entities:
-  # Maximum non-pinned virtual entities rendered simultaneously per viewer, nearest first.
-  # 0 = no cap (default): every entity in range is shown, like vanilla tracking.
-  # NON-VANILLA when set above 0: the cap hides entities that are in range and in a sent chunk.
-  client-view-limit: 0
-  # Horizontal distance (blocks) beyond which a virtual entity is not sent to a viewer; pinned entities ignore it.
-  # vanilla (default; "auto" from older configs means the same) = the tracking range of the entity's type from
-  #   spigot.yml (armor stand: other 64, item: misc 96, displays: display 128 unless spigot.yml says otherwise),
-  #   at most the viewer's send view distance x 16, as vanilla does.
-  # a number = that many blocks for every entity (NON-VANILLA: not limited by the send view distance),
-  # 0 = unlimited (NON-VANILLA).
-  render-range: vanilla
-
-effects:
-  sound:
-    # Global safety cap of aggregated sounds dispatched per 50ms flush tick
-    max-per-tick: 500
-
-network:
-  # Maximum raw packets per ClientboundBundlePacket chunk (prevents Netty event-loop stalls)
-  max-bundle-packets: 128
-  # Token-bucket byte budget per viewer per 50ms tick (2x burst capacity)
-  max-bytes-per-viewer-per-tick: 24576
-  # Maximum COSMETIC packets (particles, ambient sounds) per viewer per 50ms tick
-  max-cosmetic-packets-per-viewer-per-tick: 48
-  # Maximum bundle chunks delivered immediately before virtual-thread pacing yields
-  max-chunks-per-viewer-per-tick: 2
-  # Yield delay (ms) between paced chunks on the viewer's virtual FIFO pipeline
-  pacing-delay-millis: 25
-  # Non-vanilla opt-in. false = congested viewers still receive every entity update (vanilla behaviour).
-  # true = viewers with a backed-up connection skip some entity updates and are resynced once it drains.
-  decimate-entity-updates: false
-
-reload-guard:
-  # Block plugin-manager reload/unload/disable/restart of Eidos while other plugins depend on it
-  enabled: true
-```
+> [!NOTE]
+> An existing `config.yml` is never overwritten on update. Servers set up before the current defaults should check `client-view-limit` and `snapshot-period-millis` by hand.
 
 ---
 
-## Adding a Server Version
+## Contributing
 
-1. Create `nms/v1_21_X/` compiled against that version's server jar, implement the `nms/common` contract facets, and add a `PaperBridge21XX` extending `ComposedPlatformBridge` (see the port checklist in [docs/NMS_LAYERING.md](docs/NMS_LAYERING.md)).
-2. Add the module to `nms/pom.xml`, `pom.xml` (`<dependencyManagement>`), and `global/pom.xml`.
-3. Register a new `AdapterDescriptor` entry in `PlatformBridgeLoader.DEFAULT_ADAPTERS`.
-
----
-
-See [AGENTS.md](AGENTS.md) for contributor engineering rules, commit conventions, and base performance standards, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for internal architectural notes.
+Read [AGENTS.md](AGENTS.md) for the engineering rules and commit conventions. Supporting a new server version means adding a small adapter module; [docs/NMS_LAYERING.md](docs/NMS_LAYERING.md) walks through it, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the internal design notes.
