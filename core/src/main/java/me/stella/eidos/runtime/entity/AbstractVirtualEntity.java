@@ -461,12 +461,18 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
     private List<Object> buildAnchoredSpawn(UUID viewerId, SpawnGate gate) {
         flushLock.lock();
         try {
+            handshake("anchoring");
             EntityPosition at = position;
             moveTracker.anchor(viewerId, at);
             lastPositionHashByViewer.put(viewerId, at.hashCode());
             lastMetadataHashByViewer.put(viewerId, metadataFingerprint());
             ViewerDeliveryState state = deliveryStates.computeIfAbsent(viewerId, ignored -> new ViewerDeliveryState());
             gate.bind(state, state.beginIncarnation());
+            if (spatialIndex.point(viewerId) == null) {
+                // Quit leaves the spatial index before entities clear their viewer state, so a quit that cleared
+                // it after the caller's checks but before the writes above is seen here: drop them again.
+                forgetAnchor(viewerId);
+            }
             return buildSpawnPackets(at);
         } finally {
             flushLock.unlock();
@@ -601,6 +607,11 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         pinnedViewers.remove(viewerId);
         instanceBlacklist.remove(viewerId);
         decimatedViewers.remove(viewerId);
+        forgetAnchor(viewerId);
+    }
+
+    /** Drops what a spawn build records for the viewer: the move base, both hashes and the delivery record. */
+    private void forgetAnchor(UUID viewerId) {
         lastPositionHashByViewer.remove(viewerId);
         moveTracker.forget(viewerId);
         lastMetadataHashByViewer.remove(viewerId);

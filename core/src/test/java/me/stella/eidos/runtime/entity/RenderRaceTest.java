@@ -271,6 +271,37 @@ class RenderRaceTest {
         assertTrue(!indexedForViewer(v, e), "the index agrees with the viewer set");
     }
 
+    /**
+     * A quit that clears the viewer's state between the spawn's checks and its anchor writes must not leave those
+     * writes behind: they would stay on the entity until it is destroyed.
+     */
+    @Test
+    void quitDuringSpawnBuildLeavesNoViewerState() throws Exception {
+        UUID v = viewer();
+        VirtualArmorStandEntity e = manager.createArmorStand(EntityPosition.of(world, 3, 64, 0), ArmorStandState.DEFAULT);
+        AtomicBoolean quit = new AtomicBoolean();
+        e.handshakeHook = point -> {
+            if (point.equals("anchoring") && quit.compareAndSet(false, true)) {
+                Thread other = new Thread(() -> {
+                    snapshot.remove(v);
+                    spatialIndex.setSnapshot(new HashMap<>(snapshot));
+                    manager.handlePlayerQuit(v);
+                }, "interleaved-quit");
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        e.addViewer(v);
+
+        await("the quit interleaved with the spawn build", quit::get);
+        await("no viewer state is left", () -> e.deliveryStateCount() == 0 && !e.isRenderedFor(v));
+        holds("no viewer state comes back", () -> e.deliveryStateCount() == 0 && !e.isRenderedFor(v));
+    }
+
     @Test
     void reAddDuringAbandonedSpawnIsHealed() throws Exception {
         UUID v = viewer();
