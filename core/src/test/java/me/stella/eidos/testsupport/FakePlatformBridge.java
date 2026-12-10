@@ -321,6 +321,23 @@ public final class FakePlatformBridge implements PlatformBridge {
     }
 
     @Override
+    @Nullable
+    public Object createDisplayContentPacket(int entityId, VirtualEntityType type, @Nullable Material blockMaterial,
+                                             @Nullable String blockData, @Nullable ItemStack item,
+                                             int itemDisplayContext) {
+        if (type == VirtualEntityType.TEXT_DISPLAY) {
+            return null;
+        }
+        return new PacketRecord("CONTENT_DISPLAY", entityId,
+                type == VirtualEntityType.BLOCK_DISPLAY ? (blockData != null ? blockData : blockMaterial) : item);
+    }
+
+    @Override
+    public Object createDisplayTeleportDurationPacket(int entityId, int teleportDuration) {
+        return new PacketRecord("TELEPORT_DISPLAY", entityId, teleportDuration);
+    }
+
+    @Override
     public List<Object> createItemEntitySpawnPackets(int entityId, UUID uuid, EntityPosition pos,
                                                      ItemStack item, boolean gravity) {
         return List.of(
