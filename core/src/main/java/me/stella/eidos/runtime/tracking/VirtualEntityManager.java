@@ -129,18 +129,22 @@ public final class VirtualEntityManager {
         this.executionMode = Objects.requireNonNull(executionMode, "executionMode cannot be null");
     }
 
+    @ApiStatus.Internal
     public PlatformBridge bridge() {
         return bridge;
     }
 
+    @ApiStatus.Internal
     public EidosExecutor executor() {
         return executor;
     }
 
+    @ApiStatus.Internal
     public PlayerSpatialIndex spatialIndex() {
         return spatialIndex;
     }
 
+    @ApiStatus.Internal
     public PacketFrameCoordinator frameCoordinator() {
         return frameCoordinator;
     }
@@ -402,6 +406,7 @@ public final class VirtualEntityManager {
     }
 
     /** Whether {@code playerId} is a logical viewer of at least one entity. */
+    @ApiStatus.Internal
     public boolean hasLogicalViews(UUID playerId) {
         if (playerId == null) {
             return false;
@@ -414,6 +419,7 @@ public final class VirtualEntityManager {
         return playerId != null && globalViewerBlacklist.contains(playerId);
     }
 
+    @ApiStatus.Internal
     public void registerLogicalViewer(UUID playerId, AbstractVirtualEntity entity) {
         // Atomic per key: a concurrent unregister cannot drop the set between its lookup and this add.
         playerLogicalViews.compute(playerId, (ignored, set) -> {
@@ -423,6 +429,7 @@ public final class VirtualEntityManager {
         });
     }
 
+    @ApiStatus.Internal
     public void unregisterLogicalViewer(UUID playerId, AbstractVirtualEntity entity) {
         playerLogicalViews.computeIfPresent(playerId, (ignored, set) -> {
             set.remove(entity);
@@ -430,6 +437,7 @@ public final class VirtualEntityManager {
         });
     }
 
+    @ApiStatus.Internal
     public void unregisterEntity(AbstractVirtualEntity entity, Collection<UUID> logicalViewers) {
         activeEntities.remove(entity.entityId(), entity);
         for (UUID viewerId : logicalViewers) {
@@ -437,6 +445,7 @@ public final class VirtualEntityManager {
         }
     }
 
+    @ApiStatus.Internal
     public void recalculateForViewers(Collection<UUID> viewerIds) {
         markBudgetsDirty(viewerIds);
     }
@@ -445,6 +454,7 @@ public final class VirtualEntityManager {
      * Queues a render-budget recalculation for {@code viewerId} on the async lane. Requests arriving while a
      * drain is pending coalesce, and drains start at most once per 50 ms.
      */
+    @ApiStatus.Internal
     public void markBudgetDirty(UUID viewerId) {
         if (viewerId == null) {
             return;
@@ -454,6 +464,7 @@ public final class VirtualEntityManager {
     }
 
     /** Number of viewers with a recorded ranking position; zero once every viewer has quit. */
+    @ApiStatus.Internal
     public int rankedViewerCount() {
         return lastRankedAt.size();
     }
@@ -463,6 +474,7 @@ public final class VirtualEntityManager {
      * {@link AbstractVirtualEntity#RERANK_DISTANCE} blocks horizontally from where it was last ranked, in
      * {@code snapshot}. Called after each spatial refresh, off the main thread; costs O(viewers).
      */
+    @ApiStatus.Internal
     public void onSnapshotPublished(PlayerSpatialIndex.WorldSpatialSnapshot snapshot) {
         List<UUID> moved = null;
         for (UUID viewerId : playerLogicalViews.keySet()) {
@@ -488,6 +500,7 @@ public final class VirtualEntityManager {
         }
     }
 
+    @ApiStatus.Internal
     public void markBudgetsDirty(Collection<UUID> viewerIds) {
         if (viewerIds == null || viewerIds.isEmpty()) {
             return;
@@ -505,11 +518,13 @@ public final class VirtualEntityManager {
      * main thread makes within one tick is drained together. Call only once something invokes {@code onTickEnd()}
      * at the end of each server tick. Requests from other threads are not affected.
      */
+    @ApiStatus.Internal
     public void enableTickAlignedDrains() {
         tickAligned = true;
     }
 
     /** Returns to starting drains as soon as they are requested, and starts one for any request still waiting. */
+    @ApiStatus.Internal
     public void disableTickAlignedDrains() {
         tickAligned = false;
         if (drainAtTickEnd.compareAndSet(true, false)) {
@@ -518,6 +533,7 @@ public final class VirtualEntityManager {
     }
 
     /** Starts the drain for changes the main thread requested during the tick that just ended. */
+    @ApiStatus.Internal
     public void onTickEnd() {
         if (drainAtTickEnd.compareAndSet(true, false)) {
             startDrain();
@@ -602,6 +618,7 @@ public final class VirtualEntityManager {
      * Owes {@code entityId}'s remove packet to every viewer in {@code viewerIds}; the next drain sends one packet
      * per viewer naming all ids owed to it.
      */
+    @ApiStatus.Internal
     public void queueRemoves(Collection<UUID> viewerIds, int entityId) {
         for (UUID viewerId : viewerIds) {
             // Atomic per key: an add can never land in a queue the drain has already taken.
@@ -615,12 +632,14 @@ public final class VirtualEntityManager {
     }
 
     /** Queues {@code entity} so the next drain flushes its pending position and metadata changes. */
+    @ApiStatus.Internal
     public void markEntityDirty(AbstractVirtualEntity entity) {
         dirtyEntities.add(entity);
         requestDrain();
     }
 
     /** Queues {@code entity} for a despawn check against {@code viewerId} in the next drain. */
+    @ApiStatus.Internal
     public void queueDespawn(UUID viewerId, AbstractVirtualEntity entity) {
         pendingDespawns.compute(viewerId, (ignored, set) -> {
             Set<AbstractVirtualEntity> target = set != null ? set : ConcurrentHashMap.newKeySet();
@@ -715,6 +734,7 @@ public final class VirtualEntityManager {
         }
     }
 
+    @ApiStatus.Internal
     public void recalculateRenderBudget(UUID viewerId) {
         if (viewerId == null) {
             return;
@@ -800,6 +820,7 @@ public final class VirtualEntityManager {
         }
     }
 
+    @ApiStatus.Internal
     public void handlePlayerQuit(UUID viewerId) {
         if (viewerId == null) {
             return;
@@ -818,6 +839,7 @@ public final class VirtualEntityManager {
         }
     }
 
+    @ApiStatus.Internal
     public void handlePlayerWorldOrRespawn(UUID viewerId) {
         if (viewerId == null) {
             return;
@@ -836,6 +858,7 @@ public final class VirtualEntityManager {
      * Targeted cleanup sending one remove packet per affected viewer instead of broadcasting
      * across all online players.
      */
+    @ApiStatus.Internal
     public void despawnAll() {
         // Before the sweep: creation reads the flag again after registering, so a late entity cannot slip past.
         stopped = true;

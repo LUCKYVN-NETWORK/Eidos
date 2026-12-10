@@ -154,6 +154,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
      * Records the position the viewers were last ranked against; a later {@link #setPositionFast} re-ranks them
      * only once the entity has moved {@link #RERANK_DISTANCE} blocks horizontally from it.
      */
+    @ApiStatus.Internal
     public final void markRanked(EntityPosition at) {
         rankedAt = at;
         rerankMarked.set(false);
@@ -327,6 +328,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         return playerId != null && instanceBlacklist.contains(playerId);
     }
 
+    @ApiStatus.Internal
     public final boolean isDesiredFor(UUID playerId) {
         return playerId != null && desiredRenderedViewers.contains(playerId);
     }
@@ -374,6 +376,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
      *
      * @return viewers that had the entity rendered, or {@code null} when it was already destroyed
      */
+    @ApiStatus.Internal
     public final List<UUID> retire() {
         if (!retired.compareAndSet(false, true)) {
             return null;
@@ -403,6 +406,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         scheduleFlush();
     }
 
+    @ApiStatus.Internal
     public final void spawnFor(UUID viewerId) {
         if (destroyed || viewerId == null) {
             return;
@@ -546,6 +550,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         healIfWantedUnrendered(viewerId);
     }
 
+    @ApiStatus.Internal
     public final void despawnFor(UUID viewerId) {
         if (viewerId == null) {
             return;
@@ -573,6 +578,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
      *
      * @return {@code true} when the entity must be removed from the viewer's client
      */
+    @ApiStatus.Internal
     public final boolean settleDespawn(UUID viewerId) {
         while (true) {
             if (stillWanted(viewerId) || !renderedViewers.remove(viewerId)) {
@@ -601,6 +607,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         }
     }
 
+    @ApiStatus.Internal
     public final void clearViewerStateOnDisconnect(UUID viewerId) {
         logicalViewers.remove(viewerId);
         desiredRenderedViewers.remove(viewerId);
@@ -619,6 +626,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         deliveryStates.remove(viewerId);
     }
 
+    @ApiStatus.Internal
     public final void clearRenderedOnWorldChange(UUID viewerId) {
         desiredRenderedViewers.remove(viewerId);
         renderedViewers.remove(viewerId);
@@ -669,6 +677,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
     }
 
     /** Flushes pending position and metadata changes into the frame open on the calling thread. */
+    @ApiStatus.Internal
     public final void flushPending() {
         flushDirty();
     }
