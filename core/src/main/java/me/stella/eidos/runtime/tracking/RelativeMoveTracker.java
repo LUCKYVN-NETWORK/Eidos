@@ -121,6 +121,11 @@ public final class RelativeMoveTracker {
             }
         }
 
+        /** Whether {@code packet}, returned by {@link #packetFor}, is relative to the viewer's base rather than absolute. */
+        public boolean isRelative(Object packet) {
+            return packet != null && packet != syncPacket;
+        }
+
         /** An absolute position packet for {@code viewer}; advances the viewer's base. */
         public Object syncFor(UUID viewer) {
             synchronized (RelativeMoveTracker.this) {

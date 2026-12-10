@@ -2,6 +2,7 @@ package me.stella.eidos.runtime.entity;
 
 import me.stella.eidos.execution.contract.EidosExecutor;
 import me.stella.eidos.platform.bridge.PlatformBridge;
+import me.stella.eidos.platform.network.OrderedGate;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
 import me.stella.eidos.platform.network.PacketPriority;
 import me.stella.eidos.platform.network.ViewerBackpressure;
@@ -49,6 +50,11 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
     private final Map<UUID, Integer> lastPositionHashByViewer = new ConcurrentHashMap<>();
     private final Map<UUID, Integer> lastMetadataHashByViewer = new ConcurrentHashMap<>();
     private final RelativeMoveTracker moveTracker = new RelativeMoveTracker();
+    /**
+     * Per-viewer delivery order record. Entries survive despawn, abandoned spawns and world changes, because the
+     * generation they carry must keep rising across respawns; they are removed on disconnect and destroy.
+     */
+    private final Map<UUID, ViewerDeliveryState> deliveryStates = new ConcurrentHashMap<>();
     /**
      * Serializes flushes with spawn builds: the position, per-viewer hashes and move bases of one flush or one
      * spawn are read and written as a unit, so a viewer's client position always matches its recorded base.
@@ -384,6 +390,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         lastPositionHashByViewer.clear();
         moveTracker.clear();
         lastMetadataHashByViewer.clear();
+        deliveryStates.clear();
         return affectedRendered;
     }
 
@@ -421,12 +428,15 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
                 abandonRender(viewerId);
                 return;
             }
+            SpawnGate spawnGate = new SpawnGate();
             List<Object> spawnPackets = bridge.coalesceBounded(
-                    buildAnchoredSpawn(viewerId), frameCoordinator.trafficShaper().config().maxBundlePackets()
+                    buildAnchoredSpawn(viewerId, spawnGate), frameCoordinator.trafficShaper().config().maxBundlePackets()
             );
             sendToViewer(viewerId, spawnPackets, PacketPriority.CRITICAL);
+            spawnGate.admit(viewerId, spawnPackets);
         };
         if (frameCoordinator.isFrameOpen()) {
+            SpawnGate spawnGate = new SpawnGate();
             frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.CRITICAL, () -> {
                 if (destroyed || !desiredRenderedViewers.contains(viewerId) || !renderedViewers.add(viewerId)) {
                     return List.of();
@@ -436,8 +446,8 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
                     abandonRender(viewerId);
                     return List.of();
                 }
-                return buildAnchoredSpawn(viewerId);
-            });
+                return buildAnchoredSpawn(viewerId, spawnGate);
+            }, spawnGate);
         } else {
             frameCoordinator.pipelineFor(viewerId).schedule(task);
         }
@@ -448,16 +458,62 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
      * the move base and the position hash. Flushes skip a rendered viewer until this has run and take the same
      * lock, so every later move is computed from exactly the position the spawn placed.
      */
-    private List<Object> buildAnchoredSpawn(UUID viewerId) {
+    private List<Object> buildAnchoredSpawn(UUID viewerId, SpawnGate gate) {
         flushLock.lock();
         try {
             EntityPosition at = position;
             moveTracker.anchor(viewerId, at);
             lastPositionHashByViewer.put(viewerId, at.hashCode());
             lastMetadataHashByViewer.put(viewerId, metadataFingerprint());
+            ViewerDeliveryState state = deliveryStates.computeIfAbsent(viewerId, ignored -> new ViewerDeliveryState());
+            gate.bind(state, state.beginIncarnation());
             return buildSpawnPackets(at);
         } finally {
             flushLock.unlock();
+        }
+    }
+
+    /**
+     * Tells the viewer's {@link ViewerDeliveryState} when the spawn of one incarnation is about to be sent, on the
+     * viewer's pipeline. Bound by the spawn build, which runs before the gate is judged.
+     */
+    private static final class SpawnGate implements OrderedGate {
+        private volatile ViewerDeliveryState state;
+        private volatile long generation;
+
+        void bind(ViewerDeliveryState state, long generation) {
+            this.generation = generation;
+            this.state = state;
+        }
+
+        @Override
+        public List<Object> admit(UUID viewer, List<Object> packets) {
+            ViewerDeliveryState bound = state;
+            if (bound != null) {
+                bound.spawnDelivered(generation);
+            }
+            return null;
+        }
+    }
+
+    /**
+     * Asks for the viewer's full metadata to be sent again by a later flush, after its pipeline dropped an
+     * update that arrived out of order.
+     */
+    private void requestMetadataResend(UUID viewerId) {
+        flushLock.lock();
+        try {
+            if (destroyed || !renderedViewers.contains(viewerId)) {
+                return;
+            }
+            decimatedViewers.add(viewerId);
+            lastMetadataHashByViewer.remove(viewerId);
+            resyncPending = true;
+        } finally {
+            flushLock.unlock();
+        }
+        if (flushScheduled.compareAndSet(false, true)) {
+            manager.markEntityDirty(this);
         }
     }
 
@@ -548,6 +604,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         lastPositionHashByViewer.remove(viewerId);
         moveTracker.forget(viewerId);
         lastMetadataHashByViewer.remove(viewerId);
+        deliveryStates.remove(viewerId);
     }
 
     public final void clearRenderedOnWorldChange(UUID viewerId) {
@@ -557,6 +614,25 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         lastPositionHashByViewer.remove(viewerId);
         moveTracker.forget(viewerId);
         lastMetadataHashByViewer.remove(viewerId);
+    }
+
+    /** Viewers this entity keeps a delivery order record for; zero once they quit and after destroy. */
+    final int deliveryStateCount() {
+        return deliveryStates.size();
+    }
+
+    /** The viewer's current spawn generation, or {@code 0} without a record. */
+    final long deliveryGeneration(UUID viewerId) {
+        ViewerDeliveryState state = deliveryStates.get(viewerId);
+        if (state == null) {
+            return 0L;
+        }
+        flushLock.lock();
+        try {
+            return state.generation();
+        } finally {
+            flushLock.unlock();
+        }
     }
 
     public final boolean isRenderedFor(UUID viewerId) {
@@ -648,11 +724,15 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
 
             boolean needsResync = decimatedViewers.remove(viewerId);
             List<Object> viewerPackets = new ArrayList<>(4);
+            boolean hasMove = false;
+            boolean moveRelative = false;
             if (!needsResync) {
                 if (flushPos && prevPos != posHash) {
                     Object move = moves.packetFor(viewerId);
                     if (move != null) {
                         viewerPackets.add(move);
+                        hasMove = true;
+                        moveRelative = moves.isRelative(move);
                     }
                     lastPositionHashByViewer.put(viewerId, posHash);
                 }
@@ -666,6 +746,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             } else {
                 if (prevPos != posHash) {
                     viewerPackets.add(moves.syncFor(viewerId));
+                    hasMove = true;
                     lastPositionHashByViewer.put(viewerId, posHash);
                 }
                 Integer prevMeta = lastMetadataHashByViewer.get(viewerId);
@@ -678,7 +759,9 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             if (viewerPackets.isEmpty()) {
                 continue;
             }
-            frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.NORMAL, () -> viewerPackets);
+            boolean hasMeta = viewerPackets.size() > (hasMove ? 1 : 0);
+            OrderedGate gate = deliveryGate(viewerId, hasMove, moveRelative, hasMeta, posSnapshot);
+            frameCoordinator.addOrdered(List.of(viewerId), PacketPriority.NORMAL, () -> viewerPackets, gate);
         }
         if (anyDecimated) {
             // A skipped viewer is only caught up by a later flush; without further changes none would come.
@@ -686,6 +769,80 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             if (flushScheduled.compareAndSet(false, true)) {
                 manager.markEntityDirty(this);
             }
+        }
+    }
+
+    /**
+     * Stamps the op being recorded for {@code viewerId} with the next move and metadata sequence of that viewer
+     * (called under {@link #flushLock}, so stamps follow build order) and returns the gate that judges it on the
+     * viewer's pipeline, or {@code null} when the op carries neither.
+     */
+    private OrderedGate deliveryGate(UUID viewerId, boolean hasMove, boolean moveRelative, boolean hasMeta,
+                                     EntityPosition target) {
+        ViewerDeliveryState state = deliveryStates.get(viewerId);
+        if (state == null || !(hasMove || hasMeta)) {
+            return null;
+        }
+        return new DeliveryGate(viewerId, state, state.generation(),
+                hasMove ? state.nextMoveSeq() : 0L, hasMeta ? state.nextMetaSeq() : 0L,
+                moveRelative, hasMove ? 1 : 0, target);
+    }
+
+    /**
+     * Judges one recorded update on the viewer's pipeline. The op's packets are the move (when stamped) followed
+     * by its metadata packets. A stale move or metadata is dropped; a delta whose predecessor never reached the
+     * client is replaced by an absolute position to its own target; dropped metadata is sent again in full by a
+     * later flush.
+     * <p>
+     * The move base needs no correction: recording a move already set the viewer's base to the encoding of its
+     * target, and a client given the absolute position there decodes every later delta to the same point as a
+     * client that received the original delta.
+     */
+    private final class DeliveryGate implements OrderedGate {
+        private final UUID viewerId;
+        private final ViewerDeliveryState state;
+        private final long gen;
+        private final long moveSeq;
+        private final long metaSeq;
+        private final boolean moveRelative;
+        private final int firstMeta;
+        private final EntityPosition target;
+
+        private DeliveryGate(UUID viewerId, ViewerDeliveryState state, long gen, long moveSeq, long metaSeq,
+                             boolean moveRelative, int firstMeta, EntityPosition target) {
+            this.viewerId = viewerId;
+            this.state = state;
+            this.gen = gen;
+            this.moveSeq = moveSeq;
+            this.metaSeq = metaSeq;
+            this.moveRelative = moveRelative;
+            this.firstMeta = firstMeta;
+            this.target = target;
+        }
+
+        @Override
+        public List<Object> admit(UUID viewer, List<Object> packets) {
+            int verdict = state.admit(gen, moveSeq, metaSeq, moveRelative);
+            if (verdict == 0) {
+                return null;
+            }
+            boolean keepMove = moveSeq > 0L && (verdict & ViewerDeliveryState.DROP_MOVE) == 0;
+            boolean keepMeta = metaSeq > 0L && (verdict & ViewerDeliveryState.DROP_METADATA) == 0;
+            List<Object> out = new ArrayList<>(packets.size());
+            if (keepMove) {
+                if ((verdict & ViewerDeliveryState.SYNC_MOVE) != 0) {
+                    out.add(bridge.createPositionSyncPacket(entityId, target.x(), target.y(), target.z(),
+                            target.yaw(), target.pitch()));
+                } else {
+                    out.add(packets.get(0));
+                }
+            }
+            if (keepMeta) {
+                out.addAll(packets.subList(firstMeta, packets.size()));
+            } else if (metaSeq > 0L && (verdict & ViewerDeliveryState.STALE_GENERATION) == 0) {
+                requestMetadataResend(viewerId);
+            }
+            return out;
         }
     }
 

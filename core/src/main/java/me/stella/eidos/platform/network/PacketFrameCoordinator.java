@@ -56,8 +56,13 @@ public final class PacketFrameCoordinator {
             PacketPriority priority,
             Supplier<List<Object>> build,
             Supplier<int[]> removeIds,
-            CompletableFuture<Integer> reached
+            CompletableFuture<Integer> reached,
+            OrderedGate gate
     ) {
+    }
+
+    /** The part of a viewer's core packet list that one gated op contributed. */
+    private record Slice(int start, int end, OrderedGate gate) {
     }
 
     /**
@@ -69,6 +74,8 @@ public final class PacketFrameCoordinator {
         final List<Object> core = new ArrayList<>();
         final List<Object> cosmetic = new ArrayList<>();
         final TreeSet<Integer> removeRun = new TreeSet<>();
+        /** Allocated by the first gated op; most viewers have none. */
+        List<Slice> slices;
 
         List<Object> core() {
             return core;
@@ -85,7 +92,8 @@ public final class PacketFrameCoordinator {
             List<Object> cosmeticRaw,
             int cosmeticEstimatedBytes,
             List<Object> combinedSends,
-            Map<List<Object>, List<Object>> sharedCoalesceCache
+            Map<List<Object>, List<Object>> sharedCoalesceCache,
+            List<Slice> slices
     ) {
         List<Object> coreSends(PlatformBridge bridge, int maxPerBundle) {
             if (coreRaw.isEmpty()) {
@@ -196,12 +204,21 @@ public final class PacketFrameCoordinator {
     }
 
     public boolean addOrdered(Collection<UUID> viewers, PacketPriority priority, Supplier<List<Object>> build) {
+        return addOrdered(viewers, priority, build, null);
+    }
+
+    /**
+     * Records an ordered op whose packets pass through {@code gate} on each target viewer's pipeline just before
+     * they are sent; see {@link OrderedGate}.
+     */
+    public boolean addOrdered(Collection<UUID> viewers, PacketPriority priority, Supplier<List<Object>> build,
+                              OrderedGate gate) {
         List<Op> ops = openFrame.get();
         if (ops == null) {
             return false;
         }
         PacketPriority safePriority = priority == null ? PacketPriority.NORMAL : priority;
-        ops.add(new Op(copyNonNull(viewers), null, 0, 0, 0, 0, true, safePriority, build, null, null));
+        ops.add(new Op(copyNonNull(viewers), null, 0, 0, 0, 0, true, safePriority, build, null, null, gate));
         return true;
     }
 
@@ -220,7 +237,7 @@ public final class PacketFrameCoordinator {
             return false;
         }
         Objects.requireNonNull(ids, "ids cannot be null");
-        ops.add(new Op(copyNonNull(viewers), null, 0, 0, 0, 0, true, PacketPriority.CRITICAL, null, ids, null));
+        ops.add(new Op(copyNonNull(viewers), null, 0, 0, 0, 0, true, PacketPriority.CRITICAL, null, ids, null, null));
         return true;
     }
 
@@ -236,7 +253,7 @@ public final class PacketFrameCoordinator {
         }
         CompletableFuture<Integer> reached = new CompletableFuture<>();
         PacketPriority safePriority = priority == null ? PacketPriority.COSMETIC : priority;
-        ops.add(new Op(copyNonNull(viewers), worldId, 0, 0, 0, 0, false, safePriority, build, null, reached));
+        ops.add(new Op(copyNonNull(viewers), worldId, 0, 0, 0, 0, false, safePriority, build, null, reached, null));
         return reached;
     }
 
@@ -253,7 +270,7 @@ public final class PacketFrameCoordinator {
         }
         CompletableFuture<Integer> reached = new CompletableFuture<>();
         PacketPriority safePriority = priority == null ? PacketPriority.COSMETIC : priority;
-        ops.add(new Op(null, worldId, x, y, z, radius, false, safePriority, build, null, reached));
+        ops.add(new Op(null, worldId, x, y, z, radius, false, safePriority, build, null, reached, null));
         return reached;
     }
 
@@ -397,7 +414,14 @@ public final class PacketFrameCoordinator {
                                 buffers.cosmetic().addAll(packets);
                             } else {
                                 flushRemoveRun(buffers, removePackets);
+                                int sliceStart = buffers.core().size();
                                 buffers.core().addAll(packets);
+                                if (op.gate() != null) {
+                                    if (buffers.slices == null) {
+                                        buffers.slices = new ArrayList<>(2);
+                                    }
+                                    buffers.slices.add(new Slice(sliceStart, sliceStart + packets.size(), op.gate()));
+                                }
                                 corePriorityByViewer.merge(viewer, op.priority(),
                                         (x, y) -> x.ordinal() <= y.ordinal() ? x : y);
                             }
@@ -453,7 +477,7 @@ public final class PacketFrameCoordinator {
             int cosmeticBytes = cosmetic.isEmpty() ? 0 : trafficShaper.estimateListBytes(cosmetic);
             PacketPriority corePriority = corePriorityByViewer.getOrDefault(viewer, PacketPriority.NORMAL);
             perViewer.put(viewer, new Delivery(
-                    core, corePriority, cosmetic, cosmeticBytes, combinedSends, coalescedCache
+                    core, corePriority, cosmetic, cosmeticBytes, combinedSends, coalescedCache, buffers.slices
             ));
         }
         return perViewer;
@@ -497,6 +521,9 @@ public final class PacketFrameCoordinator {
         if (handle == null || !bridge.isHandleConnected(handle)) {
             return;
         }
+        if (delivery.slices() != null) {
+            delivery = applyGates(viewer, delivery);
+        }
 
         if (delivery.cosmeticRaw().isEmpty()) {
             if (!delivery.combinedSends().isEmpty()) {
@@ -523,6 +550,49 @@ public final class PacketFrameCoordinator {
             deliveredPackets.add(bridge.packetCount(delivery.coreRaw()));
             deliveredSends.add(coreSends.size());
         }
+    }
+
+    /**
+     * Runs each gated op's gate in record order. When every gate lets its packets through unchanged the shared
+     * delivery is returned as is; otherwise the viewer's core list is rebuilt and coalesced for it alone.
+     */
+    private Delivery applyGates(UUID viewer, Delivery delivery) {
+        List<Object> raw = delivery.coreRaw();
+        List<Object> rebuilt = null;
+        int copied = 0;
+        for (Slice slice : delivery.slices()) {
+            List<Object> verdict;
+            try {
+                verdict = slice.gate().admit(viewer, raw.subList(slice.start(), slice.end()));
+            } catch (RuntimeException failure) {
+                logger.log(Level.WARNING, "Delivery gate failed for " + viewer + "; packets sent unchanged", failure);
+                continue;
+            }
+            if (verdict == null) {
+                continue;
+            }
+            if (rebuilt == null) {
+                rebuilt = new ArrayList<>(raw.size());
+            }
+            rebuilt.addAll(raw.subList(copied, slice.start()));
+            rebuilt.addAll(verdict);
+            copied = slice.end();
+        }
+        if (rebuilt == null) {
+            return delivery;
+        }
+        rebuilt.addAll(raw.subList(copied, raw.size()));
+        List<Object> cosmetic = delivery.cosmeticRaw();
+        List<Object> combined = rebuilt;
+        if (!cosmetic.isEmpty()) {
+            combined = new ArrayList<>(rebuilt.size() + cosmetic.size());
+            combined.addAll(rebuilt);
+            combined.addAll(cosmetic);
+        }
+        int maxPerBundle = trafficShaper.config().maxBundlePackets();
+        List<Object> sends = combined.isEmpty() ? List.of() : bridge.coalesceBounded(combined, maxPerBundle);
+        return new Delivery(rebuilt, delivery.corePriority(), cosmetic, delivery.cosmeticEstimatedBytes(),
+                sends, new HashMap<>(), null);
     }
 
     private static List<UUID> copyNonNull(Collection<UUID> viewers) {
