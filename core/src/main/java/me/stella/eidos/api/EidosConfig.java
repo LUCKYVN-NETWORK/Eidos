@@ -41,7 +41,7 @@ public record EidosConfig(
 
     public EidosConfig {
         asyncThreads = Math.max(2, Math.min(32, asyncThreads));
-        clientViewLimit = Math.max(1, clientViewLimit);
+        clientViewLimit = Math.max(0, clientViewLimit);
         spatialSnapshotPeriodMillis = Math.max(50L, spatialSnapshotPeriodMillis);
         maxSoundsPerTick = Math.max(1, maxSoundsPerTick);
         Objects.requireNonNull(defaultEntityExecutionMode, "defaultEntityExecutionMode cannot be null");
@@ -74,7 +74,7 @@ public record EidosConfig(
     public static EidosConfig defaults() {
         return new EidosConfig(
                 ResilientExecutionEngine.defaultAsyncThreadCount(),
-                50,
+                0,
                 PlayerSpatialIndex.DEFAULT_REFRESH_MILLIS,
                 PacketSoundDispatcher.DEFAULT_MAX_SOUNDS_PER_TICK,
                 ExecutionMode.VIRTUAL,
@@ -93,7 +93,7 @@ public record EidosConfig(
         int asyncThreads = configuredThreads > 0
                 ? configuredThreads
                 : ResilientExecutionEngine.defaultAsyncThreadCount();
-        int viewLimit = yaml.getInt("virtual-entities.client-view-limit", 50);
+        int viewLimit = yaml.getInt("virtual-entities.client-view-limit", 0);
         long snapshotMs = yaml.getLong("spatial-index.snapshot-period-millis", PlayerSpatialIndex.DEFAULT_REFRESH_MILLIS);
         int maxSounds = yaml.getInt("effects.sound.max-per-tick", PacketSoundDispatcher.DEFAULT_MAX_SOUNDS_PER_TICK);
         ExecutionMode entityMode = parseMode(yaml.getString("execution.entity-mode"), ExecutionMode.VIRTUAL);
@@ -143,7 +143,7 @@ public record EidosConfig(
 
     public static final class Builder {
         private int asyncThreads = ResilientExecutionEngine.defaultAsyncThreadCount();
-        private int clientViewLimit = 50;
+        private int clientViewLimit = 0;
         private long spatialSnapshotPeriodMillis = PlayerSpatialIndex.DEFAULT_REFRESH_MILLIS;
         private int maxSoundsPerTick = PacketSoundDispatcher.DEFAULT_MAX_SOUNDS_PER_TICK;
         private ExecutionMode defaultEntityExecutionMode = ExecutionMode.VIRTUAL;

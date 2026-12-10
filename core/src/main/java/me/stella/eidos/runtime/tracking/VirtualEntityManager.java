@@ -121,7 +121,7 @@ public final class VirtualEntityManager {
         this.frameCoordinator = Objects.requireNonNull(frameCoordinator, "frameCoordinator cannot be null");
         this.protocolGate = Objects.requireNonNull(protocolGate, "protocolGate cannot be null");
         this.idAllocator = new VirtualEntityIdAllocator(bridge);
-        this.clientViewLimit = Math.max(1, clientViewLimit);
+        this.clientViewLimit = Math.max(0, clientViewLimit);
         this.executionMode = Objects.requireNonNull(executionMode, "executionMode cannot be null");
     }
 
@@ -141,12 +141,18 @@ public final class VirtualEntityManager {
         return frameCoordinator;
     }
 
+    /** Most unpinned entities shown to one viewer at a time; {@code 0} when there is no cap. */
     public int clientViewLimit() {
         return clientViewLimit;
     }
 
+    /**
+     * Caps the unpinned entities shown to one viewer, nearest first; {@code 0} or below removes the cap, so every
+     * entity in range is shown as vanilla tracking would. A cap hides entities that are in range.
+     */
     public void setClientViewLimit(int clientViewLimit) {
-        this.clientViewLimit = Math.max(1, clientViewLimit);
+        this.clientViewLimit = Math.max(0, clientViewLimit);
+        markBudgetsDirty(playerLogicalViews.keySet());
     }
 
     /**
@@ -683,6 +689,7 @@ public final class VirtualEntityManager {
         boolean supportsDisplay = protocolGate.supportsDisplayEntities(viewerId);
 
         ViewerChunkTracker chunkTracker = spatialIndex.chunks();
+        int limit = clientViewLimit;
         List<RankedEntity> candidates = new ArrayList<>(logical.size());
         for (AbstractVirtualEntity entity : logical) {
             if (globallyBlocked
@@ -720,7 +727,7 @@ public final class VirtualEntityManager {
                     }
                 }
             }
-            if (!pinned && desired) {
+            if (limit > 0 && !pinned && desired) {
                 distSq *= INCUMBENT_DISTANCE_FACTOR;
             }
             candidates.add(new RankedEntity(entity, pinned, distSq));
@@ -730,9 +737,14 @@ public final class VirtualEntityManager {
             return;
         }
 
+        if (limit <= 0) {
+            for (RankedEntity ranked : candidates) {
+                ranked.entity().spawnFor(viewerId);
+            }
+            return;
+        }
         candidates.sort(Comparator.naturalOrder());
         int unpinnedRendered = 0;
-        int limit = clientViewLimit;
         for (RankedEntity ranked : candidates) {
             if (ranked.pinned()) {
                 ranked.entity().spawnFor(viewerId);
