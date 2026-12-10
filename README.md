@@ -22,6 +22,9 @@
   </p>
 </div>
 
+> [!WARNING]
+> **Eidos is still under heavy development.** APIs, configuration keys and defaults may change between versions without notice. Test each update on a staging server before deploying it to production.
+
 ---
 
 **Eidos** is the foundational Java infrastructure library and Paper/Leaf plugin for the LuckyVN Minecraft network. It consolidates commonly reimplemented systems across server cores — configurable sync/async/virtual-thread execution, packet-backed virtual entities, chunk-bucketed spatial indexing, bundled sound/particle distribution, and component data contracts — behind a version-independent API (`eidos-core`) isolated from per-version Mojang-mapped NMS bridges (`nms/v1_21_*`).
