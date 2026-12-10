@@ -1,5 +1,6 @@
 package me.stella.eidos.platform.lifecycle;
 
+import me.stella.eidos.api.ScopeId;
 import io.papermc.paper.event.packet.PlayerChunkLoadEvent;
 import io.papermc.paper.event.packet.PlayerChunkUnloadEvent;
 import me.stella.eidos.effects.sound.SoundDispatcher;
@@ -141,7 +142,7 @@ class ChunkTrackingLifecycleTest {
     void chunkEventsSpawnAndRemoveEntitiesThroughTheDrain() {
         Player player = player(world, Set.of(), 8);
         index.chunks().track(viewer, worldId);
-        VirtualArmorStandEntity stand = manager.createArmorStand(
+        VirtualArmorStandEntity stand = manager.createArmorStand(ScopeId.RUNTIME, 
                 EntityPosition.of(worldId, 40, 64, 8), ArmorStandState.DEFAULT);
         stand.addViewer(viewer);
         assertFalse(stand.isRenderedFor(viewer));
@@ -224,9 +225,9 @@ class ChunkTrackingLifecycleTest {
             }
         }
         index.seedSentChunks(player(world, sent, 3));
-        VirtualArmorStandEntity near = manager.createArmorStand(
+        VirtualArmorStandEntity near = manager.createArmorStand(ScopeId.RUNTIME, 
                 EntityPosition.of(worldId, 30, 64, 0), ArmorStandState.DEFAULT);
-        VirtualArmorStandEntity beyond = manager.createArmorStand(
+        VirtualArmorStandEntity beyond = manager.createArmorStand(ScopeId.RUNTIME, 
                 EntityPosition.of(worldId, 300, 64, 0), ArmorStandState.DEFAULT);
         near.addViewer(viewer);
         beyond.addViewer(viewer);

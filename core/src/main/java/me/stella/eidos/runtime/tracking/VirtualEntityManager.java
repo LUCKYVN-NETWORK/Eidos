@@ -1,5 +1,6 @@
 package me.stella.eidos.runtime.tracking;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.EidosExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -20,6 +21,7 @@ import me.stella.eidos.runtime.model.DisplayAppearance;
 import me.stella.eidos.runtime.model.EntityPosition;
 import me.stella.eidos.runtime.model.Transform;
 import org.bukkit.inventory.ItemStack;
+import org.jetbrains.annotations.ApiStatus;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -91,6 +93,8 @@ public final class VirtualEntityManager {
     private volatile boolean vanillaRange;
     private final EntityTrackingRanges trackingRanges = new EntityTrackingRanges();
     private volatile ExecutionMode executionMode;
+    /** Set by {@link #despawnAll()}: nothing can be created afterwards. */
+    private volatile boolean stopped;
 
     public VirtualEntityManager(PlatformBridge bridge,
                                 EidosExecutor executor,
@@ -244,64 +248,103 @@ public final class VirtualEntityManager {
         return activeEntities.size();
     }
 
-    public VirtualArmorStandEntity createArmorStand(EntityPosition position, ArmorStandState state) {
-        VirtualArmorStandEntity entity = new VirtualArmorStandEntity(
-                this, idAllocator.nextId(), position, state == null ? ArmorStandState.DEFAULT : state
-        );
-        activeEntities.put(entity.entityId(), entity);
-        return entity;
+    /**
+     * Creates an armor stand owned by {@code owner}. The owner is set before the entity is registered, so it is
+     * never visible unowned.
+     *
+     * @throws IllegalStateException after {@link #despawnAll()}; nothing is registered
+     */
+    @ApiStatus.Internal
+    public VirtualArmorStandEntity createArmorStand(ScopeId owner, EntityPosition position, ArmorStandState state) {
+        Objects.requireNonNull(owner, "owner cannot be null");
+        Objects.requireNonNull(state, "state cannot be null");
+        requireRunning();
+        return register(new VirtualArmorStandEntity(this, owner, idAllocator.nextId(), position, state));
     }
 
-    public VirtualDisplayEntity createDisplay(VirtualEntityType type,
+    /**
+     * Creates a display owned by {@code owner} that shows {@code content} from its first spawn.
+     *
+     * @throws IllegalStateException after {@link #despawnAll()}; nothing is registered
+     */
+    @ApiStatus.Internal
+    public VirtualDisplayEntity createDisplay(ScopeId owner,
                                               EntityPosition position,
+                                              VirtualDisplayEntity.Content content,
                                               Transform transform,
                                               DisplayAppearance appearance) {
-        VirtualDisplayEntity entity = new VirtualDisplayEntity(
-                this,
-                idAllocator.nextId(),
-                type,
-                position,
-                transform == null ? Transform.IDENTITY : transform,
-                appearance == null ? DisplayAppearance.DEFAULT : appearance
-        );
-        activeEntities.put(entity.entityId(), entity);
-        return entity;
-    }
-
-    public VirtualItemEntity createItem(EntityPosition position, ItemStack item, boolean gravity) {
-        VirtualItemEntity entity = new VirtualItemEntity(this, idAllocator.nextId(), position, item, gravity);
-        activeEntities.put(entity.entityId(), entity);
-        return entity;
+        Objects.requireNonNull(owner, "owner cannot be null");
+        Objects.requireNonNull(content, "content cannot be null");
+        requireRunning();
+        return register(new VirtualDisplayEntity(
+                this, owner, idAllocator.nextId(), content, position, transform, appearance
+        ));
     }
 
     /**
-     * Tags {@code entity} as belonging to {@code owner} (opaque, compared by identity).
+     * Creates a dropped-item entity owned by {@code owner}.
      *
-     * @throws IllegalStateException when the entity already belongs to a different owner
+     * @throws IllegalStateException after {@link #despawnAll()}; nothing is registered
      */
-    public <E extends AbstractVirtualEntity> E claim(E entity, Object owner) {
-        Objects.requireNonNull(entity, "entity cannot be null");
-        entity.claimOwner(owner);
-        return entity;
+    @ApiStatus.Internal
+    public VirtualItemEntity createItem(ScopeId owner, EntityPosition position, ItemStack item, boolean gravity) {
+        Objects.requireNonNull(owner, "owner cannot be null");
+        requireRunning();
+        return register(new VirtualItemEntity(this, owner, idAllocator.nextId(), position, item, gravity));
+    }
+
+    private void requireRunning() {
+        if (stopped) {
+            throw new IllegalStateException("Virtual entity manager is stopped; no new entities");
+        }
     }
 
     /**
-     * Destroys every active entity claimed by {@code owner}, with the same end state as
+     * Makes {@code entity} visible to the manager. A manager that stopped while this ran has already swept (or
+     * will sweep) the map, so the flag is read again after the put: despawnAll sets it before it sweeps, hence an
+     * entity put after the sweep always observes it here and is destroyed instead of left behind.
+     */
+    private <E extends AbstractVirtualEntity> E register(E entity) {
+        activeEntities.put(entity.entityId(), entity);
+        if (stopped) {
+            entity.destroy();
+            throw new IllegalStateException("Virtual entity manager is stopped; no new entities");
+        }
+        return entity;
+    }
+
+    /** Live entities owned by {@code owner}. */
+    @ApiStatus.Internal
+    public int countOwnedBy(ScopeId owner) {
+        Objects.requireNonNull(owner, "owner cannot be null");
+        int count = 0;
+        for (AbstractVirtualEntity entity : activeEntities.values()) {
+            if (entity.owner() == owner && !entity.isDestroyed()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Destroys every active entity owned by {@code owner}, with the same end state as
      * {@link AbstractVirtualEntity#destroy()} per entity, but sends one batched remove packet per
-     * affected viewer. Entities of other owners and unowned entities are untouched.
+     * affected viewer. Entities of other owners are untouched.
      *
      * @return number of entities destroyed
      */
-    public int destroyOwnedBy(Object owner) {
+    @ApiStatus.Internal
+    public int destroyOwnedBy(ScopeId owner) {
         return destroyOwnedBy(owner, false);
     }
 
     /**
-     * Like {@link #destroyOwnedBy(Object)}. With {@code immediate}, the remove packets are sent on the calling
+     * Like {@link #destroyOwnedBy(ScopeId)}. With {@code immediate}, the remove packets are sent on the calling
      * thread instead of each viewer's pipeline, as {@link #despawnAll()} does: use it when the runtime is
      * about to stop and queued pipeline work may never run.
      */
-    public int destroyOwnedBy(Object owner, boolean immediate) {
+    @ApiStatus.Internal
+    public int destroyOwnedBy(ScopeId owner, boolean immediate) {
         Objects.requireNonNull(owner, "owner cannot be null");
         Map<UUID, List<Integer>> idsByViewer = new HashMap<>();
         if (immediate) {
@@ -794,6 +837,8 @@ public final class VirtualEntityManager {
      * across all online players.
      */
     public void despawnAll() {
+        // Before the sweep: creation reads the flag again after registering, so a late entity cannot slip past.
+        stopped = true;
         Map<UUID, List<Integer>> idsByViewer = new HashMap<>();
         takePendingRemoves(idsByViewer);
         pendingDespawns.clear();

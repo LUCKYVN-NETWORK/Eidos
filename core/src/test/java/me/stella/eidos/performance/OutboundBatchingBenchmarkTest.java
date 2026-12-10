@@ -1,5 +1,6 @@
 package me.stella.eidos.performance;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -72,7 +73,7 @@ class OutboundBatchingBenchmarkTest {
         for (int i = 0; i < ENTITIES; i++) {
             double radius = 4 + (i % 9);
             double angle = i * 0.37;
-            VirtualArmorStandEntity stand = manager.createArmorStand(
+            VirtualArmorStandEntity stand = manager.createArmorStand(ScopeId.RUNTIME, 
                     EntityPosition.of(world, Math.cos(angle) * radius, 64 + (i % 5) * 0.5, Math.sin(angle) * radius),
                     ArmorStandState.DEFAULT);
             for (UUID v : viewers) {

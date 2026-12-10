@@ -1,5 +1,6 @@
 package me.stella.eidos.performance;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -132,7 +133,7 @@ class RenderRangeWasteBenchmarkTest {
         }
         spatialIndex.setSnapshot(new HashMap<>(points));
         for (int i = 0; i < ENTITIES; i++) {
-            VirtualArmorStandEntity s = manager.createArmorStand(ring(i, 0, 0), ArmorStandState.DEFAULT);
+            VirtualArmorStandEntity s = manager.createArmorStand(ScopeId.RUNTIME, ring(i, 0, 0), ArmorStandState.DEFAULT);
             for (UUID v : points.keySet()) {
                 s.addViewer(v);
             }
@@ -195,7 +196,7 @@ class RenderRangeWasteBenchmarkTest {
         UUID v = viewerAt(0, 0);
         spatialIndex.setSnapshot(new HashMap<>(points));
         for (int i = 0; i < ENTITIES; i++) {
-            VirtualArmorStandEntity s = manager.createArmorStand(EntityPosition.of(world, i * 2.0, 64, 0), ArmorStandState.DEFAULT);
+            VirtualArmorStandEntity s = manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, i * 2.0, 64, 0), ArmorStandState.DEFAULT);
             s.addViewer(v);
             stands.add(s);
         }

@@ -1,5 +1,6 @@
 package me.stella.eidos.runtime.entity;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.runtime.model.DisplayAppearance;
 import me.stella.eidos.runtime.model.EntityPosition;
 import me.stella.eidos.runtime.model.TextAppearance;
@@ -33,25 +34,61 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
     private volatile boolean appearanceDirty;
     private volatile boolean textDirty;
 
+    /**
+     * What a display shows, fixed when the entity is created so its first spawn already carries it. The display
+     * type follows from the content.
+     */
+    public static final class Content {
+        private final VirtualEntityType type;
+        private final @Nullable TextAppearance text;
+        private final @Nullable Material block;
+        private final @Nullable String blockData;
+        private final @Nullable ItemStack item;
+        private final int itemDisplayContext;
+
+        private Content(VirtualEntityType type, @Nullable TextAppearance text, @Nullable Material block,
+                        @Nullable String blockData, @Nullable ItemStack item, int itemDisplayContext) {
+            this.type = type;
+            this.text = text;
+            this.block = block;
+            this.blockData = blockData;
+            this.item = item;
+            this.itemDisplayContext = itemDisplayContext;
+        }
+
+        public static Content text(TextAppearance text) {
+            return new Content(VirtualEntityType.TEXT_DISPLAY,
+                    Objects.requireNonNull(text, "text cannot be null"), null, null, null, 8);
+        }
+
+        public static Content block(Material block, @Nullable String blockData) {
+            return new Content(VirtualEntityType.BLOCK_DISPLAY, null,
+                    Objects.requireNonNull(block, "block cannot be null"), blockData, null, 8);
+        }
+
+        public static Content item(ItemStack item, int itemDisplayContext) {
+            return new Content(VirtualEntityType.ITEM_DISPLAY, null, null, null,
+                    Objects.requireNonNull(item, "item cannot be null").clone(), itemDisplayContext);
+        }
+    }
+
     public VirtualDisplayEntity(VirtualEntityManager manager,
+                         ScopeId owner,
                          int entityId,
-                         VirtualEntityType type,
+                         Content content,
                          EntityPosition initialPosition,
                          Transform initialTransform,
                          DisplayAppearance initialAppearance) {
-        super(manager, entityId, validateDisplayType(type), initialPosition);
+        super(manager, owner, entityId, Objects.requireNonNull(content, "content cannot be null").type,
+                initialPosition);
         this.transform = Objects.requireNonNull(initialTransform, "initialTransform cannot be null");
         this.lastFlushedTransform = this.transform;
         this.appearance = Objects.requireNonNull(initialAppearance, "initialAppearance cannot be null");
-    }
-
-    private static VirtualEntityType validateDisplayType(VirtualEntityType type) {
-        if (type != VirtualEntityType.BLOCK_DISPLAY
-                && type != VirtualEntityType.ITEM_DISPLAY
-                && type != VirtualEntityType.TEXT_DISPLAY) {
-            throw new IllegalArgumentException("Expected a Display entity type, got " + type);
-        }
-        return type;
+        this.textAppearance = content.text;
+        this.blockMaterial = content.block;
+        this.blockData = content.blockData;
+        this.item = content.item;
+        this.itemDisplayContext = content.itemDisplayContext;
     }
 
     @Override

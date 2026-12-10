@@ -7,9 +7,13 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.server.PluginDisableEvent;
+import org.bukkit.plugin.Plugin;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -22,7 +26,7 @@ import java.util.logging.Logger;
  * <p>
  * Paper fires {@link PluginDisableEvent} before the plugin's {@code onDisable} and closes the plugin's jar only
  * after it, so closing here runs the plugin's hooks and waits for its tasks while its classes still load.
- * Only names are kept, never Plugin references.
+ * Scopes are keyed by name; Plugin instances are held only weakly, to refuse a disabled instance a new scope.
  */
 public final class PluginScopes implements Listener {
 
@@ -33,6 +37,8 @@ public final class PluginScopes implements Listener {
     private final Logger logger;
     private final Duration closeWait;
     private volatile boolean stopped;
+    /** Plugin instances whose scope Eidos closed because they were disabled; weak and by identity. */
+    private final Set<Plugin> disabled = Collections.newSetFromMap(new WeakHashMap<>());
 
     public PluginScopes(EidosExecutor executor, VirtualEntityManager entities, ComponentRegistry components,
                         Logger logger, Duration closeWait) {
@@ -44,7 +50,25 @@ public final class PluginScopes implements Listener {
     }
 
     /**
-     * The open scope of {@code owner}, created on first use.
+     * The open scope of {@code plugin}, created on first use.
+     *
+     * @throws IllegalStateException after {@link #closeAll}, or when this very plugin instance was disabled
+     *                               (its scope was closed for that): a disabled plugin cannot own anything
+     *                               new, and a reloaded instance is a different object with a fresh scope
+     */
+    public PluginScope scope(Plugin plugin) {
+        Objects.requireNonNull(plugin, "plugin cannot be null");
+        if (wasDisabled(plugin)) {
+            throw new IllegalStateException("Plugin '" + plugin.getName() + "' is disabled; its Eidos scope was closed. "
+                    + "Do not call scope() from onDisable: keep the scope from onEnable and release resources in "
+                    + "scope.onClose(...) hooks.");
+        }
+        return scope(plugin.getName());
+    }
+
+    /**
+     * The open scope named {@code owner}, created on first use. A scope of that name that is still closing is
+     * waited for first (bounded), so the new scope never overlaps its predecessor's teardown.
      *
      * @throws IllegalStateException after {@link #closeAll}
      */
@@ -54,6 +78,11 @@ public final class PluginScopes implements Listener {
             throw new IllegalStateException("Eidos is shutting down; no new scopes");
         }
         String key = key(owner);
+        PluginScope closing = open.get(key);
+        if (closing != null && closing.isClosing()) {
+            // Outside compute(): the closing scope removes itself from the map when it finishes.
+            closing.awaitClosed();
+        }
         PluginScope scope = open.compute(key, (ignored, existing) -> existing != null && existing.isOpen()
                 ? existing
                 : new PluginScope(owner, executor, entities, components, logger, closeWait, this::forget));
@@ -69,10 +98,16 @@ public final class PluginScopes implements Listener {
         List<String> names = new ArrayList<>();
         for (PluginScope scope : open.values()) {
             if (scope.isOpen()) {
-                names.add(scope.owner());
+                names.add(scope.id().name());
             }
         }
         return names;
+    }
+
+    private boolean wasDisabled(Plugin plugin) {
+        synchronized (disabled) {
+            return disabled.contains(plugin);
+        }
     }
 
     /** Closes every scope; called when Eidos itself shuts down. Later {@link #scope} calls fail. */
@@ -85,14 +120,19 @@ public final class PluginScopes implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPluginDisable(PluginDisableEvent event) {
-        PluginScope scope = open.get(key(event.getPlugin().getName()));
+        Plugin plugin = event.getPlugin();
+        // Recorded before the close, so a scope() call racing it cannot slip a new scope in behind the close.
+        synchronized (disabled) {
+            disabled.add(plugin);
+        }
+        PluginScope scope = open.get(key(plugin.getName()));
         if (scope != null) {
             scope.close();
         }
     }
 
     private void forget(PluginScope scope) {
-        open.remove(key(scope.owner()), scope);
+        open.remove(key(scope.id().name()), scope);
     }
 
     private static String key(String owner) {

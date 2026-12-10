@@ -1,5 +1,6 @@
 package me.stella.eidos.nms.v1_21_4.ordering;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.runtime.entity.VirtualArmorStandEntity;
 import me.stella.eidos.runtime.model.ArmorStandState;
 import me.stella.eidos.runtime.model.EntityPosition;
@@ -55,7 +56,7 @@ class RandomizedOrderingTest {
             }
             List<VirtualArmorStandEntity> entities = new ArrayList<>();
             for (int s = 0; s < SEEDS; s++) {
-                VirtualArmorStandEntity e = w.manager.createArmorStand(w.at(s % 20, 64, s / 20), ArmorStandState.DEFAULT);
+                VirtualArmorStandEntity e = w.manager.createArmorStand(ScopeId.RUNTIME, w.at(s % 20, 64, s / 20), ArmorStandState.DEFAULT);
                 for (UUID v : viewers) {
                     e.addViewer(v);
                 }

@@ -1,5 +1,6 @@
 package me.stella.eidos.runtime;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.EidosExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
@@ -114,7 +115,7 @@ class RejectedDrainFrameTest {
         List<VirtualArmorStandEntity> crowd = new ArrayList<>();
         Set<Integer> ids = new HashSet<>();
         for (int i = 0; i < 8; i++) {
-            VirtualArmorStandEntity e = manager.createArmorStand(
+            VirtualArmorStandEntity e = manager.createArmorStand(ScopeId.RUNTIME, 
                     EntityPosition.of(world, 1 + i * 0.1, 64, 0), ArmorStandState.DEFAULT);
             e.addViewer(viewer);
             crowd.add(e);

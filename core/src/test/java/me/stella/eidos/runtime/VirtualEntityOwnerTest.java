@@ -1,5 +1,6 @@
 package me.stella.eidos.runtime;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -64,7 +65,11 @@ class VirtualEntityOwnerTest {
     }
 
     private VirtualArmorStandEntity stand(int x) {
-        return manager.createArmorStand(EntityPosition.of(world, x, 64, 0), ArmorStandState.DEFAULT);
+        return manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, x, 64, 0), ArmorStandState.DEFAULT);
+    }
+
+    private VirtualArmorStandEntity stand(int x, ScopeId owner) {
+        return manager.createArmorStand(owner, EntityPosition.of(world, x, 64, 0), ArmorStandState.DEFAULT);
     }
 
     private UUID viewer() {
@@ -88,15 +93,15 @@ class VirtualEntityOwnerTest {
         UUID v1 = viewer();
         UUID v2 = viewer();
         setViewers(v1, v2);
-        Object ownerA = new Object();
-        Object ownerB = new Object();
+        ScopeId ownerA = ScopeId.next("t");
+        ScopeId ownerB = ScopeId.next("t");
 
         List<VirtualArmorStandEntity> mine = new ArrayList<>();
         List<VirtualArmorStandEntity> others = new ArrayList<>();
         for (int i = 0; i < 3; i++) {
-            mine.add(manager.claim(stand(i), ownerA));
+            mine.add(stand(i, ownerA));
         }
-        others.add(manager.claim(stand(10), ownerB));
+        others.add(stand(10, ownerB));
         others.add(stand(11));
         List<VirtualArmorStandEntity> everything = new ArrayList<>(mine);
         everything.addAll(others);
@@ -146,24 +151,24 @@ class VirtualEntityOwnerTest {
 
     @Test
     void destroyOwnedByIgnoresEntitiesDestroyedEarlier() {
-        Object owner = new Object();
-        VirtualArmorStandEntity a = manager.claim(stand(0), owner);
-        manager.claim(stand(1), owner);
+        ScopeId owner = ScopeId.next("t");
+        VirtualArmorStandEntity a = stand(0, owner);
+        stand(1, owner);
         a.destroy();
         assertEquals(1, manager.destroyOwnedBy(owner));
         assertEquals(0, manager.activeCount());
     }
 
     @Test
-    void claimConflictThrowsAndSameOwnerIsIdempotent() {
-        Object a = new Object();
-        Object b = new Object();
+    void ownerIsSetAtCreationAndTransfersOnlyFromTheExpectedOwner() {
+        ScopeId a = ScopeId.next("t");
+        ScopeId b = ScopeId.next("t");
         VirtualArmorStandEntity entity = stand(0);
-        assertNull(entity.owner());
-        assertSame(entity, manager.claim(entity, a));
-        assertSame(entity, manager.claim(entity, a));
-        assertSame(a, entity.owner());
-        assertThrows(IllegalStateException.class, () -> manager.claim(entity, b));
+        assertSame(ScopeId.RUNTIME, entity.owner());
+        assertSame(a, stand(1, a).owner());
+        assertFalse(entity.transferOwner(a, b), "the expected owner does not match");
+        assertTrue(entity.transferOwner(ScopeId.RUNTIME, a));
+        assertFalse(entity.transferOwner(ScopeId.RUNTIME, b), "already moved on");
         assertSame(a, entity.owner());
     }
 
@@ -171,7 +176,7 @@ class VirtualEntityOwnerTest {
     void concurrentChurnWhileDestroyingOwnerLeavesNoLeaks() throws Exception {
         UUID v = viewer();
         setViewers(v);
-        Object owner = new Object();
+        ScopeId owner = ScopeId.next("t");
         int workers = 4;
         int perWorker = 400;
         ExecutorService pool = Executors.newFixedThreadPool(workers + 1);
@@ -182,7 +187,7 @@ class VirtualEntityOwnerTest {
             futures.add(pool.submit(() -> {
                 start.await();
                 for (int i = 0; i < perWorker; i++) {
-                    VirtualArmorStandEntity e = manager.claim(stand(i % 50), owner);
+                    VirtualArmorStandEntity e = stand(i % 50, owner);
                     e.addViewer(v);
                     if (i % 3 == 0) {
                         e.destroy();

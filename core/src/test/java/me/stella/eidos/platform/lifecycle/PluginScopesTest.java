@@ -1,6 +1,8 @@
 package me.stella.eidos.platform.lifecycle;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.api.EidosScope;
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.data.contract.ComponentKey;
 import me.stella.eidos.data.contract.DataComponent;
 import me.stella.eidos.data.contract.ThreadPolicy;
@@ -90,7 +92,7 @@ class PluginScopesTest {
     }
 
     private VirtualArmorStandEntity stand(int x) {
-        return entities.createArmorStand(EntityPosition.of(world, x, 64, 0), ArmorStandState.DEFAULT);
+        return entities.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, x, 64, 0), ArmorStandState.DEFAULT);
     }
 
     @Test
@@ -112,7 +114,7 @@ class PluginScopesTest {
     void reloadedOwnerCanRegisterTheSameComponentAgain() {
         PluginScope before = scopes.scope("Addon");
         before.register(manaKey());
-        assertThrows(IllegalArgumentException.class, () -> components.register(manaKey()),
+        assertThrows(IllegalArgumentException.class, () -> components.register(manaKey(), ScopeId.RUNTIME),
                 "the id is taken while the scope is open");
 
         before.close();
@@ -126,7 +128,7 @@ class PluginScopesTest {
     @Test
     void closeRunsHooksLastFirstBeforeTasksAndEntitiesGo() throws Exception {
         PluginScope scope = scopes.scope("Addon");
-        VirtualArmorStandEntity owned = scope.track(stand(0));
+        VirtualArmorStandEntity owned = scope.entities().adopt(stand(0));
         VirtualArmorStandEntity foreign = stand(1);
         List<String> order = new CopyOnWriteArrayList<>();
         AtomicBoolean executorUsableInHook = new AtomicBoolean();
@@ -232,8 +234,12 @@ class PluginScopesTest {
         scope.close();
         VirtualArmorStandEntity late = stand(2);
 
-        assertThrows(IllegalStateException.class, () -> scope.track(late));
-        assertTrue(late.isDestroyed(), "an entity tracked after close is destroyed");
+        assertThrows(IllegalStateException.class, () -> scope.entities().adopt(late));
+        assertFalse(late.isDestroyed(), "a foreign entity is not destroyed by a refused adoption");
+        assertSame(ScopeId.RUNTIME, late.owner(), "a refused adoption leaves the previous owner");
+        assertThrows(IllegalStateException.class,
+                () -> scope.entities().createArmorStand(EntityPosition.of(world, 3, 64, 0), ArmorStandState.DEFAULT));
+        assertEquals(1, entities.activeCount(), "a refused creation registers nothing");
         assertThrows(IllegalStateException.class, () -> scope.register(manaKey()));
         assertTrue(components.findById("addon:mana").isEmpty(), "a key registered after close is removed");
     }
@@ -244,7 +250,7 @@ class PluginScopesTest {
         EidosScope b = scopes.scope("B");
         UUID viewer = UUID.randomUUID();
         spatialIndex.setSnapshot(Map.of(viewer, new PlayerSnapshot(viewer, world, 0, 64, 0, bridge.createHandle(viewer))));
-        VirtualArmorStandEntity shown = a.track(stand(3));
+        VirtualArmorStandEntity shown = a.entities().adopt(stand(3));
         shown.addViewer(viewer);
         await(() -> bridge.flattenedPacketsFor(viewer).stream().anyMatch(p -> p.kind().equals("SPAWN_AS")));
         bridge.clearDeliveries();

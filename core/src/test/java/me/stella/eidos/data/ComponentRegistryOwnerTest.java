@@ -1,5 +1,6 @@
 package me.stella.eidos.data;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.data.contract.ComponentKey;
 import me.stella.eidos.data.contract.ComponentProvider;
 import me.stella.eidos.data.contract.DataComponent;
@@ -68,7 +69,7 @@ class ComponentRegistryOwnerTest {
     @Test
     void ownerCanRegisterAgainAfterUnregister() {
         ComponentRegistry registry = new ComponentRegistry();
-        Object owner = new Object();
+        ScopeId owner = ScopeId.next("t");
         registry.register(key("a", CompA.class), owner);
         assertThrows(IllegalArgumentException.class, () -> registry.register(key("a", CompA.class), owner));
 
@@ -77,31 +78,31 @@ class ComponentRegistryOwnerTest {
         assertTrue(registry.findById("a").isEmpty());
         assertTrue(registry.findByType(CompA.class).isEmpty());
 
-        registry.register(key("a", CompA.class), new Object());
+        registry.register(key("a", CompA.class), ScopeId.next("t"));
         assertEquals(1, registry.size());
     }
 
     @Test
     void otherOwnersAndUnownedRegistrationsAreUntouched() {
         ComponentRegistry registry = new ComponentRegistry();
-        Object one = new Object();
-        Object two = new Object();
+        ScopeId one = ScopeId.next("t");
+        ScopeId two = ScopeId.next("t");
         registry.register(key("a", CompA.class), one);
         registry.register(key("b", CompB.class), two);
-        registry.register(key("c", CompC.class));
+        registry.register(key("c", CompC.class), ScopeId.RUNTIME);
 
         assertEquals(1, registry.unregisterOwnedBy(one));
         assertTrue(registry.findById("a").isEmpty());
         assertTrue(registry.findById("b").isPresent());
         assertTrue(registry.findById("c").isPresent());
-        assertEquals(0, registry.unregisterOwnedBy(new Object()));
+        assertEquals(0, registry.unregisterOwnedBy(ScopeId.next("t")));
         assertEquals(2, registry.size());
     }
 
     @Test
     void secondUnregisterReturnsZero() {
         ComponentRegistry registry = new ComponentRegistry();
-        Object owner = new Object();
+        ScopeId owner = ScopeId.next("t");
         registry.register(key("a", CompA.class), owner);
         registry.register(key("b", CompB.class), owner);
         assertEquals(2, registry.unregisterOwnedBy(owner));
@@ -111,7 +112,7 @@ class ComponentRegistryOwnerTest {
     @Test
     void providerRegisteredWithOwnerRegistersAndRemovesItsKey() {
         ComponentRegistry registry = new ComponentRegistry();
-        Object owner = new Object();
+        ScopeId owner = ScopeId.next("t");
         ComponentKey<CompA> key = key("a", CompA.class);
         registry.registerProvider(provider(key), owner);
         assertTrue(registry.providerFor(key).isPresent());
@@ -127,8 +128,8 @@ class ComponentRegistryOwnerTest {
     @Test
     void removingProviderOwnerKeepsForeignKey() {
         ComponentRegistry registry = new ComponentRegistry();
-        Object keyOwner = new Object();
-        Object providerOwner = new Object();
+        ScopeId keyOwner = ScopeId.next("t");
+        ScopeId providerOwner = ScopeId.next("t");
         ComponentKey<CompA> key = key("a", CompA.class);
         registry.register(key, keyOwner);
         registry.registerProvider(provider(key), providerOwner);
@@ -141,9 +142,9 @@ class ComponentRegistryOwnerTest {
         assertEquals(1, registry.unregisterOwnedBy(keyOwner));
         assertTrue(registry.providerFor(key).isEmpty());
         assertTrue(registry.findById("a").isEmpty());
-        // providerOwner bookkeeping must be gone with the provider
-        registry.register(key, null);
-        registry.registerProvider(provider(key), null);
+        // providerOwner bookkeeping must be gone with the provider (re-registered under another owner below)
+        registry.register(key, ScopeId.RUNTIME);
+        registry.registerProvider(provider(key), ScopeId.RUNTIME);
         assertEquals(0, registry.unregisterOwnedBy(providerOwner));
         assertTrue(registry.providerFor(key).isPresent());
     }
@@ -151,7 +152,7 @@ class ComponentRegistryOwnerTest {
     @Test
     void concurrentRegisterAndUnregisterStayConsistent() throws Exception {
         ComponentRegistry registry = new ComponentRegistry();
-        Object stable = new Object();
+        ScopeId stable = ScopeId.next("t");
         registry.register(key("stable", CompC.class), stable);
         int threads = 6;
         ExecutorService pool = Executors.newFixedThreadPool(threads);
@@ -159,7 +160,7 @@ class ComponentRegistryOwnerTest {
         try {
             java.util.List<Future<?>> futures = new java.util.ArrayList<>();
             for (int t = 0; t < threads; t++) {
-                Object owner = new Object();
+                ScopeId owner = ScopeId.next("t");
                 futures.add(pool.submit(() -> {
                     start.await();
                     for (int i = 0; i < 2000; i++) {

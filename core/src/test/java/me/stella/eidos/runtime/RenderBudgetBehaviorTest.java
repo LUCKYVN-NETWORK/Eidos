@@ -1,5 +1,6 @@
 package me.stella.eidos.runtime;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -79,7 +80,7 @@ class RenderBudgetBehaviorTest {
     }
 
     private VirtualArmorStandEntity stand(double x) {
-        return manager.createArmorStand(EntityPosition.of(world, x, 64, 0), ArmorStandState.DEFAULT);
+        return manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, x, 64, 0), ArmorStandState.DEFAULT);
     }
 
     private static void sleepQuietly(String what) {

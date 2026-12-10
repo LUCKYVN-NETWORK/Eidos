@@ -1,5 +1,6 @@
 package me.stella.eidos.platform.lifecycle;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.effects.sound.SoundDispatcher;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
@@ -75,7 +76,7 @@ class TeleportRerankTest {
         snapshot.put(viewer, new PlayerSnapshot(viewer, worldId, 0, 64, 0, bridge.createHandle(viewer)));
         index.setSnapshot(snapshot);
         for (int i = 0; i < 100; i++) {
-            VirtualArmorStandEntity stand = manager.createArmorStand(
+            VirtualArmorStandEntity stand = manager.createArmorStand(ScopeId.RUNTIME, 
                     EntityPosition.of(worldId, i * 10.0, 64, 0), ArmorStandState.DEFAULT);
             stand.addViewer(viewer);
             stands.add(stand);

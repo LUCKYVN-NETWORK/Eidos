@@ -1,5 +1,6 @@
 package me.stella.eidos.runtime;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.EidosExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.contract.TaskHandle;
@@ -112,7 +113,7 @@ class RemoveBatchingTest {
     }
 
     private VirtualArmorStandEntity stand(double x, UUID... viewers) {
-        VirtualArmorStandEntity e = manager.createArmorStand(EntityPosition.of(world, x, 64, 0), ArmorStandState.DEFAULT);
+        VirtualArmorStandEntity e = manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, x, 64, 0), ArmorStandState.DEFAULT);
         for (UUID v : viewers) {
             e.addViewer(v);
         }
@@ -255,10 +256,10 @@ class RemoveBatchingTest {
     void ownerTeardownSendsRemovesStillOwedToViewers() {
         UUID viewer = viewerAtOrigin();
         List<VirtualArmorStandEntity> crowd = crowd(10, viewer);
-        Object owner = new Object();
+        ScopeId owner = ScopeId.next("t");
         List<VirtualArmorStandEntity> doomed = crowd.subList(0, 6);
         List<VirtualArmorStandEntity> owned = crowd.subList(6, 10);
-        owned.forEach(e -> manager.claim(e, owner));
+        owned.forEach(e -> assertTrue(e.transferOwner(ScopeId.RUNTIME, owner)));
 
         doomed.forEach(VirtualArmorStandEntity::destroy);
         manager.destroyOwnedBy(owner, true);

@@ -1,5 +1,6 @@
 package me.stella.eidos.runtime.entity;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -67,7 +68,7 @@ class DeliveryOrderGuardTest {
         viewer = UUID.randomUUID();
         snapshot.put(viewer, new PlayerSnapshot(viewer, world, 0, 64, 0, bridge.createHandle(viewer)));
         spatialIndex.setSnapshot(new HashMap<>(snapshot));
-        entity = manager.createArmorStand(EntityPosition.of(world, 1, 64, 0), ArmorStandState.DEFAULT);
+        entity = manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, 1, 64, 0), ArmorStandState.DEFAULT);
         entity.addViewer(viewer);
         await("spawned", () -> entity.isRenderedFor(viewer) && count("SPAWN_AS") == 1);
         // The first move after a spawn is absolute; deliver one so later moves are deltas.

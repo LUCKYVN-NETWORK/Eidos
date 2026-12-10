@@ -1,5 +1,6 @@
 package me.stella.eidos.runtime.entity;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -61,7 +62,8 @@ class DisplayTransformDiffBaseTest {
     }
 
     private VirtualDisplayEntity display(Transform initial) {
-        return new VirtualDisplayEntity(manager, 777_001, VirtualEntityType.BLOCK_DISPLAY,
+        return new VirtualDisplayEntity(manager, ScopeId.RUNTIME, 777_001,
+                VirtualDisplayEntity.Content.block(org.bukkit.Material.STONE, null),
                 EntityPosition.of(world, 0, 64, 0), initial, DisplayAppearance.DEFAULT);
     }
 

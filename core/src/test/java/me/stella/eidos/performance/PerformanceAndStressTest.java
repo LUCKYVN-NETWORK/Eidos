@@ -1,5 +1,6 @@
 package me.stella.eidos.performance;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.effects.particle.PacketParticleDispatcher;
 import me.stella.eidos.effects.sound.PacketSoundDispatcher;
 import me.stella.eidos.effects.particle.ParticleRequest;
@@ -213,7 +214,7 @@ class PerformanceAndStressTest {
                 try {
                     start.await();
                     for (int i = 0; i < 12; i++) {
-                        VirtualArmorStandEntity entity = manager.createArmorStand(
+                        VirtualArmorStandEntity entity = manager.createArmorStand(ScopeId.RUNTIME, 
                                 EntityPosition.of(worldA, workerId * 2.0, 64, i), ArmorStandState.DEFAULT
                         );
                         UUID v1 = viewers.get((workerId + i) % viewers.size());

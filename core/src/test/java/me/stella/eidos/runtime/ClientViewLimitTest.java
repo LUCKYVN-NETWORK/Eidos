@@ -1,5 +1,6 @@
 package me.stella.eidos.runtime;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -68,7 +69,7 @@ class ClientViewLimitTest {
         manager = new VirtualEntityManager(bridge, engine, spatialIndex, frameCoordinator, new ClientProtocolGate(),
                 limit, ExecutionMode.VIRTUAL);
         for (int i = 0; i < ENTITIES; i++) {
-            VirtualArmorStandEntity stand = manager.createArmorStand(
+            VirtualArmorStandEntity stand = manager.createArmorStand(ScopeId.RUNTIME, 
                     EntityPosition.of(world, 1 + i * 0.5, 64, 0), ArmorStandState.DEFAULT);
             stand.addViewer(viewer);
             stands.add(stand);

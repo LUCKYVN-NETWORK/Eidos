@@ -2,6 +2,7 @@ package me.stella.eidos.api;
 
 import io.papermc.paper.plugin.configuration.PluginMeta;
 import me.stella.eidos.data.registry.ComponentRegistry;
+import me.stella.eidos.data.contract.ComponentLookup;
 import me.stella.eidos.effects.particle.PacketParticleDispatcher;
 import me.stella.eidos.effects.particle.ParticleDispatcher;
 import me.stella.eidos.effects.sound.PacketSoundDispatcher;
@@ -29,6 +30,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.Plugin;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
 import java.time.Duration;
@@ -37,6 +39,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -209,9 +212,25 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         return executor;
     }
 
-    @Override
-    public VirtualEntityManager entities() {
+    /** The entity manager, for the engine, hosts and tests; consumers create entities through their scope. */
+    @ApiStatus.Internal
+    public VirtualEntityManager entityManager() {
         return entityManager;
+    }
+
+    @Override
+    public void setGlobalViewerBlacklisted(UUID viewer, boolean blacklisted) {
+        entityManager.setGlobalViewerBlacklisted(viewer, blacklisted);
+    }
+
+    @Override
+    public boolean isGlobalViewerBlacklisted(UUID viewer) {
+        return entityManager.isGlobalViewerBlacklisted(viewer);
+    }
+
+    @Override
+    public int activeEntityCount() {
+        return entityManager.activeCount();
     }
 
     @Override
@@ -235,17 +254,17 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
     }
 
     @Override
-    public ComponentRegistry components() {
+    public ComponentLookup components() {
         return componentRegistry;
     }
 
     @Override
     public EidosScope scope(Plugin owner) {
-        Objects.requireNonNull(owner, "owner cannot be null");
-        return scope(owner.getName());
+        return scopes.scope(owner);
     }
 
-    @Override
+    /** The scope named {@code owner}, for hosts and tests that have no Plugin instance. */
+    @ApiStatus.Internal
     public EidosScope scope(String owner) {
         return scopes.scope(owner);
     }

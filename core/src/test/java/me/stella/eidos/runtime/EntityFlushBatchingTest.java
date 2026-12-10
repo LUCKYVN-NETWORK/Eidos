@@ -1,5 +1,6 @@
 package me.stella.eidos.runtime;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -79,7 +80,7 @@ class EntityFlushBatchingTest {
     private List<VirtualArmorStandEntity> crowd(int count) {
         List<VirtualArmorStandEntity> crowd = new ArrayList<>();
         for (int i = 0; i < count; i++) {
-            VirtualArmorStandEntity e = manager.createArmorStand(EntityPosition.of(world, 1 + i * 0.1, 64, 0), ArmorStandState.DEFAULT);
+            VirtualArmorStandEntity e = manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, 1 + i * 0.1, 64, 0), ArmorStandState.DEFAULT);
             viewers.forEach(e::addViewer);
             crowd.add(e);
         }
@@ -225,7 +226,7 @@ class EntityFlushBatchingTest {
     @Test
     void entityMovedWhileSpawningForANewViewerEndsAtTheServerPosition() {
         UUID early = addViewer();
-        VirtualArmorStandEntity e = manager.createArmorStand(EntityPosition.of(world, 2, 64, 0), ArmorStandState.DEFAULT);
+        VirtualArmorStandEntity e = manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, 2, 64, 0), ArmorStandState.DEFAULT);
         e.addViewer(early);
         await("rendered for the first viewer", () -> e.isRenderedFor(early));
 

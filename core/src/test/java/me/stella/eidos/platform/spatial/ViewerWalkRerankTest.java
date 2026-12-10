@@ -1,5 +1,6 @@
 package me.stella.eidos.platform.spatial;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -97,7 +98,7 @@ class ViewerWalkRerankTest {
         index.start();
         await("viewer indexed", () -> index.point(viewer) != null);
         for (int i = 0; i < ENTITIES; i++) {
-            VirtualArmorStandEntity stand = manager.createArmorStand(
+            VirtualArmorStandEntity stand = manager.createArmorStand(ScopeId.RUNTIME, 
                     EntityPosition.of(world, i * 2.0, 64, 0), ArmorStandState.DEFAULT);
             stand.addViewer(viewer);
             stands.add(stand);

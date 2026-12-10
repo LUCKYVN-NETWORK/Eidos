@@ -1,5 +1,6 @@
 package me.stella.eidos.runtime;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -7,6 +8,8 @@ import me.stella.eidos.platform.network.PacketFrameCoordinator;
 import me.stella.eidos.platform.spatial.PlayerSnapshot;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
 import me.stella.eidos.runtime.entity.AbstractVirtualEntity;
+import me.stella.eidos.runtime.entity.VirtualDisplayEntity;
+import me.stella.eidos.runtime.model.TextAppearance;
 import me.stella.eidos.runtime.entity.VirtualEntityType;
 import me.stella.eidos.runtime.model.ArmorStandState;
 import me.stella.eidos.runtime.model.DisplayAppearance;
@@ -77,16 +80,17 @@ class VanillaRenderRangeTest {
     }
 
     private AbstractVirtualEntity stand(double x) {
-        return manager.createArmorStand(EntityPosition.of(world, x, 64, 0), ArmorStandState.DEFAULT);
+        return manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, x, 64, 0), ArmorStandState.DEFAULT);
     }
 
     private AbstractVirtualEntity display(double x) {
-        return manager.createDisplay(VirtualEntityType.TEXT_DISPLAY, EntityPosition.of(world, x, 64, 0),
+        return manager.createDisplay(ScopeId.RUNTIME, EntityPosition.of(world, x, 64, 0),
+                VirtualDisplayEntity.Content.text(TextAppearance.of(net.kyori.adventure.text.Component.text("t"))),
                 Transform.IDENTITY, DisplayAppearance.DEFAULT);
     }
 
     private AbstractVirtualEntity item(double x) {
-        return manager.createItem(EntityPosition.of(world, x, 64, 0), new ItemStack() {
+        return manager.createItem(ScopeId.RUNTIME, EntityPosition.of(world, x, 64, 0), new ItemStack() {
             @Override
             public ItemStack clone() {
                 return this;

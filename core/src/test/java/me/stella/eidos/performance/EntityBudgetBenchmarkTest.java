@@ -1,5 +1,6 @@
 package me.stella.eidos.performance;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -94,7 +95,7 @@ class EntityBudgetBenchmarkTest {
     private long spawnAll() {
         long start = System.nanoTime();
         for (int i = 0; i < ENTITIES; i++) {
-            VirtualArmorStandEntity stand = manager.createArmorStand(position(i, 0), ArmorStandState.DEFAULT);
+            VirtualArmorStandEntity stand = manager.createArmorStand(ScopeId.RUNTIME, position(i, 0), ArmorStandState.DEFAULT);
             for (UUID v : viewers) {
                 stand.addViewer(v);
             }
