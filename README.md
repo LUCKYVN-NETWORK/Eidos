@@ -108,7 +108,7 @@ An entity whose position and metadata did not change sends 0 packets.
 ```text
 me.stella.eidos
 ├── api
-│   └── EidosConfig / EidosRuntime / EidosService
+│   └── EidosConfig / EidosRuntime / EidosService / EidosScope
 ├── execution
 │   ├── contract                            # ExecutionMode, ExecutionContext, EidosExecutor, TaskHandle, SyncDispatcher
 │   ├── engine                              # ResilientExecutionEngine, BukkitSyncDispatcher
@@ -116,13 +116,13 @@ me.stella.eidos
 │   └── primitive                           # AtomicSlot, SerialPipeline
 ├── platform
 │   ├── bridge                              # PlatformBridge, HudPacketBridge, WorldPacketBridge, ItemNbtBridge, Loader
-│   ├── network                             # PacketPriority, TrafficShaperConfig, ConnectionTrafficShaper, PacketFrame*
-│   ├── spatial                             # PlayerSnapshot, PlayerSpatialIndex
-│   └── lifecycle                           # BukkitLifecycleBridge
+│   ├── network                             # PacketPriority, TrafficShaperConfig, ConnectionTrafficShaper, PacketFrame*, OrderedGate
+│   ├── spatial                             # PlayerSnapshot, PlayerSpatialIndex, ViewerChunkTracker
+│   └── lifecycle                           # BukkitLifecycleBridge, PluginScope(s), ReloadGuard, TickEndDrainTrigger
 ├── runtime
-│   ├── entity                              # VirtualEntity, AbstractVirtualEntity, Virtual{ArmorStand,Display,Item}Entity
+│   ├── entity                              # VirtualEntity, AbstractVirtualEntity, Virtual{ArmorStand,Display,Item}Entity, ViewerDeliveryState
 │   ├── model                               # EntityPosition, Transform, DisplayAppearance, TextAppearance, ArmorStandState
-│   └── tracking                            # VirtualEntityManager, VirtualEntityIdAllocator, RelativeMoveTracker
+│   └── tracking                            # VirtualEntityManager, VirtualEntityIdAllocator, RelativeMoveTracker, EntityTrackingRanges
 ├── effects
 │   ├── contract                            # EffectDispatcher, EffectTarget
 │   ├── sound                               # SoundDispatcher, PacketSoundDispatcher, SoundRequest, SoundPriority
@@ -258,6 +258,8 @@ Rules:
 Default [config.yml](global/src/main/resources/config.yml):
 
 ```yaml
+# Eidos configuration
+
 execution:
   # 0 = auto-size from available CPU cores (clamped between 4 and 32)
   async-threads: 0
@@ -293,12 +295,12 @@ effects:
     max-per-tick: 500
 
 network:
-  # Maximum raw packets per ClientboundBundlePacket chunk
+  # Maximum raw packets per ClientboundBundlePacket chunk (prevents Netty event-loop stalls)
   max-bundle-packets: 128
   # Token-bucket byte budget per viewer per 50ms tick (2x burst capacity)
   max-bytes-per-viewer-per-tick: 24576
   # Maximum COSMETIC packets (particles, ambient sounds) per viewer per 50ms tick
-  max-cosmetic-packets-per-viewer-tick: 48
+  max-cosmetic-packets-per-viewer-per-tick: 48
   # Maximum bundle chunks delivered immediately before virtual-thread pacing yields
   max-chunks-per-viewer-per-tick: 2
   # Yield delay (ms) between paced chunks on the viewer's virtual FIFO pipeline
@@ -306,6 +308,10 @@ network:
   # Non-vanilla opt-in. false = congested viewers still receive every entity update (vanilla behaviour).
   # true = viewers with a backed-up connection skip some entity updates and are resynced once it drains.
   decimate-entity-updates: false
+
+reload-guard:
+  # Block plugin-manager reload/unload/disable/restart of Eidos while other plugins depend on it
+  enabled: true
 ```
 
 ---
