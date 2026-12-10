@@ -138,6 +138,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
             }
             for (Player online : Bukkit.getOnlinePlayers()) {
                 spatialIndex.seedPlayer(online);
+                spatialIndex.seedSentChunks(online);
                 protocolGate.observe(online);
             }
         }

@@ -6,6 +6,8 @@ import me.stella.eidos.platform.network.ConnectionTrafficShaper;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
 import me.stella.eidos.runtime.tracking.VirtualEntityManager;
+import io.papermc.paper.event.packet.PlayerChunkLoadEvent;
+import io.papermc.paper.event.packet.PlayerChunkUnloadEvent;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -61,8 +63,32 @@ public final class BukkitLifecycleBridge implements Listener {
         Player player = event.getPlayer();
         spatialIndex.seedPlayer(player);
         protocolGate.observe(player);
+        // From now on nothing shows until the client reports chunks (a chunk event may already have arrived).
+        spatialIndex.chunks().track(player.getUniqueId(), player.getWorld().getUID());
         if (entityManager.hasLogicalViews(player.getUniqueId())) {
             entityManager.markBudgetDirty(player.getUniqueId());
+        }
+    }
+
+    /** A chunk reached the viewer's client: entities in it become eligible. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onChunkSent(PlayerChunkLoadEvent event) {
+        UUID playerId = event.getPlayer().getUniqueId();
+        spatialIndex.chunks().markSent(playerId, event.getWorld().getUID(), event.getChunk().getX(), event.getChunk().getZ());
+        markIfViewing(playerId);
+    }
+
+    /** The viewer's client dropped a chunk: entities in it are removed from that viewer. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onChunkUnsent(PlayerChunkUnloadEvent event) {
+        UUID playerId = event.getPlayer().getUniqueId();
+        spatialIndex.chunks().markUnsent(playerId, event.getWorld().getUID(), event.getChunk().getX(), event.getChunk().getZ());
+        markIfViewing(playerId);
+    }
+
+    private void markIfViewing(UUID playerId) {
+        if (entityManager.hasLogicalViews(playerId)) {
+            entityManager.markBudgetDirty(playerId);
         }
     }
 
@@ -86,6 +112,7 @@ public final class BukkitLifecycleBridge implements Listener {
     public void onPlayerQuit(PlayerQuitEvent event) {
         UUID playerId = event.getPlayer().getUniqueId();
         spatialIndex.removePlayer(playerId);
+        spatialIndex.chunks().forget(playerId);
         entityManager.handlePlayerQuit(playerId);
         soundDispatcher.forgetPlayer(playerId);
         frameCoordinator.forgetViewer(playerId);
@@ -99,6 +126,8 @@ public final class BukkitLifecycleBridge implements Listener {
     public void onWorldChange(PlayerChangedWorldEvent event) {
         Player player = event.getPlayer();
         spatialIndex.seedPlayer(player);
+        // Chunks of the old world are gone; chunks already reported for the new world are kept.
+        spatialIndex.chunks().worldChanged(player.getUniqueId(), player.getWorld().getUID());
         entityManager.handlePlayerWorldOrRespawn(player.getUniqueId());
     }
 

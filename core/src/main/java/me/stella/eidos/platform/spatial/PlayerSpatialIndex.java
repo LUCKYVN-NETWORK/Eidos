@@ -7,6 +7,7 @@ import me.stella.eidos.execution.contract.TaskHandle;
 import me.stella.eidos.execution.flow.LaneFlow;
 import me.stella.eidos.platform.bridge.PlatformBridge;
 import org.bukkit.Bukkit;
+import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
@@ -233,6 +234,8 @@ public final class PlayerSpatialIndex {
     private boolean refreshCaptured;
     private boolean replacedSinceCapture;
     private final Map<UUID, Optional<PlayerSnapshot>> changedSinceCapture = new HashMap<>();
+
+    private final ViewerChunkTracker chunkTracker = new ViewerChunkTracker();
 
     private volatile boolean running;
     private volatile @Nullable Consumer<Collection<UUID>> movementListener;
@@ -470,6 +473,43 @@ public final class PlayerSpatialIndex {
         }
     }
 
+    /** The chunks each viewer's client holds; see {@link ViewerChunkTracker}. */
+    public ViewerChunkTracker chunks() {
+        return chunkTracker;
+    }
+
+    /**
+     * Main thread: records the chunks around {@code player} that its client already holds, for players online
+     * before chunk events were being observed. Samples {@link Player#isChunkSent(long)} over the square of
+     * chunks within the player's send view distance (plus one) of its current chunk. A player with none sampled
+     * stays untracked.
+     */
+    public void seedSentChunks(Player player) {
+        if (player == null || !player.isOnline()) {
+            return;
+        }
+        Location loc = player.getLocation();
+        World world = loc.getWorld();
+        if (world == null) {
+            return;
+        }
+        int centerX = loc.getBlockX() >> 4;
+        int centerZ = loc.getBlockZ() >> 4;
+        int radius = Math.max(2, player.getSendViewDistance()) + 1;
+        List<Long> held = new ArrayList<>();
+        for (int cx = centerX - radius; cx <= centerX + radius; cx++) {
+            for (int cz = centerZ - radius; cz <= centerZ + radius; cz++) {
+                if (player.isChunkSent(Chunk.getChunkKey(cx, cz))) {
+                    held.add(ViewerChunkTracker.key(cx, cz));
+                }
+            }
+        }
+        if (!held.isEmpty()) {
+            // Nothing sampled means no information: stay untracked rather than hide every entity.
+            chunkTracker.replace(player.getUniqueId(), world.getUID(), held);
+        }
+    }
+
     public void removePlayer(UUID playerId) {
         if (playerId == null) {
             return;
@@ -510,6 +550,7 @@ public final class PlayerSpatialIndex {
         synchronized (updateLock) {
             currentSnapshot = WorldSpatialSnapshot.EMPTY;
         }
+        chunkTracker.clear();
     }
 
     private static int chunkCoord(double coord) {

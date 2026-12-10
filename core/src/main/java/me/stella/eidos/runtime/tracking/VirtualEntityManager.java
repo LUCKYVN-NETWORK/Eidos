@@ -9,6 +9,7 @@ import me.stella.eidos.platform.network.PacketFrameCoordinator;
 import me.stella.eidos.platform.network.PacketPriority;
 import me.stella.eidos.platform.spatial.PlayerSnapshot;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
+import me.stella.eidos.platform.spatial.ViewerChunkTracker;
 import me.stella.eidos.runtime.entity.AbstractVirtualEntity;
 import me.stella.eidos.runtime.entity.VirtualArmorStandEntity;
 import me.stella.eidos.runtime.entity.VirtualDisplayEntity;
@@ -584,6 +585,7 @@ public final class VirtualEntityManager {
         boolean globallyBlocked = globalViewerBlacklist.contains(viewerId) || viewerPoint == null;
         boolean supportsDisplay = protocolGate.supportsDisplayEntities(viewerId);
 
+        ViewerChunkTracker chunkTracker = spatialIndex.chunks();
         double globalRange = renderRange;
         List<RankedEntity> candidates = new ArrayList<>(logical.size());
         for (AbstractVirtualEntity entity : logical) {
@@ -603,6 +605,12 @@ public final class VirtualEntityManager {
             double distSq = pos.distanceSquared(viewerPoint.x(), viewerPoint.y(), viewerPoint.z());
             boolean pinned = entity.isPinnedFor(viewerId);
             boolean desired = entity.isDesiredFor(viewerId);
+            // Like vanilla tracking, an entity is only shown while the viewer's client holds its chunk.
+            if (!pinned && !chunkTracker.allows(viewerId, pos.worldId(),
+                    Math.floorDiv((int) Math.floor(pos.x()), 16), Math.floorDiv((int) Math.floor(pos.z()), 16))) {
+                entity.despawnFor(viewerId);
+                continue;
+            }
             if (!pinned) {
                 double range = entity.effectiveRenderRange(globalRange);
                 if (range > 0.0d) {
