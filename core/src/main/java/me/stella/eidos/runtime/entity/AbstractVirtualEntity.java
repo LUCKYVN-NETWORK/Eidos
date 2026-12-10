@@ -163,15 +163,6 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         manager.markBudgetsDirty(logicalViewers);
     }
 
-    /** The range in blocks that applies to this entity, {@code 0} for unlimited. */
-    public final double effectiveRenderRange(double globalRange) {
-        double own = renderRange;
-        if (own == 0.0d) {
-            return globalRange;
-        }
-        return Double.isInfinite(own) ? 0.0d : own;
-    }
-
     @Override
     public final boolean isVisible() {
         return visible && !visibilityLocked && !destroyed;

@@ -127,7 +127,14 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
             return;
         }
         started = true;
-        entityManager.setRenderRange(config.resolveRenderRange(Bukkit::getViewDistance));
+        if (config.vanillaRenderRange()) {
+            if (lifecycleBridge != null && ownerPlugin != null) {
+                lifecycleBridge.loadTrackingRanges();
+            }
+            entityManager.useVanillaRenderRange();
+        } else {
+            entityManager.setRenderRange(config.renderRange());
+        }
         spatialIndex.start();
         if (ownerPlugin != null && lifecycleBridge != null) {
             Bukkit.getPluginManager().registerEvents(lifecycleBridge, ownerPlugin);

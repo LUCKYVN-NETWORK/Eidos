@@ -109,6 +109,7 @@ class TeleportRerankTest {
                     case "getUniqueId" -> id;
                     case "isOnline" -> true;
                     case "getLocation" -> where.clone();
+                    case "getSendViewDistance" -> 10;
                     case "equals" -> proxy == args[0];
                     case "hashCode" -> id.hashCode();
                     case "toString" -> "player-" + id;

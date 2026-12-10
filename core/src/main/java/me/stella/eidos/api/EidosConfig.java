@@ -17,8 +17,9 @@ import java.util.Objects;
  * flushed by the shared async drain, at most once per 50 ms with one bundle per viewer, in every mode.
  * <p>
  * {@code renderRange} is the horizontal distance in blocks within which a viewer is sent a virtual entity:
- * {@link #RENDER_RANGE_AUTO} (NaN) means the server view distance times 16 blocks, a value of {@code 0} or
- * below means unlimited.
+ * {@link #RENDER_RANGE_VANILLA} (NaN) uses the vanilla tracking range of the entity's type (from
+ * {@code spigot.yml}), limited by the viewer's send view distance; a number is used as given for every entity;
+ * a value of {@code 0} or below means unlimited.
  */
 public record EidosConfig(
         int asyncThreads,
@@ -32,11 +33,11 @@ public record EidosConfig(
         double renderRange
 ) {
 
-    /** Marks a render range derived from the server view distance. */
-    public static final double RENDER_RANGE_AUTO = Double.NaN;
+    /** Marks the vanilla render range: per entity type, limited by the viewer's send view distance. */
+    public static final double RENDER_RANGE_VANILLA = Double.NaN;
 
-    /** Blocks per chunk of view distance, and the fallback range (10 chunks) when the view distance is unknown. */
-    public static final double FALLBACK_RENDER_RANGE = 160.0d;
+    /** The same as {@link #RENDER_RANGE_VANILLA}; the name earlier versions used for the default. */
+    public static final double RENDER_RANGE_AUTO = RENDER_RANGE_VANILLA;
 
     public EidosConfig {
         asyncThreads = Math.max(2, Math.min(32, asyncThreads));
@@ -57,7 +58,7 @@ public record EidosConfig(
                        ExecutionMode defaultEffectExecutionMode,
                        TrafficShaperConfig trafficShaper) {
         this(asyncThreads, clientViewLimit, spatialSnapshotPeriodMillis, maxSoundsPerTick,
-                defaultEntityExecutionMode, defaultEffectExecutionMode, trafficShaper, true, RENDER_RANGE_AUTO);
+                defaultEntityExecutionMode, defaultEffectExecutionMode, trafficShaper, true, RENDER_RANGE_VANILLA);
     }
 
     public EidosConfig(int asyncThreads,
@@ -67,7 +68,7 @@ public record EidosConfig(
                        ExecutionMode defaultEntityExecutionMode,
                        ExecutionMode defaultEffectExecutionMode) {
         this(asyncThreads, clientViewLimit, spatialSnapshotPeriodMillis, maxSoundsPerTick,
-                defaultEntityExecutionMode, defaultEffectExecutionMode, TrafficShaperConfig.defaults(), true, RENDER_RANGE_AUTO);
+                defaultEntityExecutionMode, defaultEffectExecutionMode, TrafficShaperConfig.defaults(), true, RENDER_RANGE_VANILLA);
     }
 
     public static EidosConfig defaults() {
@@ -80,7 +81,7 @@ public record EidosConfig(
                 ExecutionMode.VIRTUAL,
                 TrafficShaperConfig.defaults(),
                 true,
-                RENDER_RANGE_AUTO
+                RENDER_RANGE_VANILLA
         );
     }
 
@@ -102,35 +103,27 @@ public record EidosConfig(
                 parseRenderRange(yaml.get("virtual-entities.render-range")));
     }
 
-    /** {@code auto}, a missing or unreadable value: {@link #RENDER_RANGE_AUTO}; a number: blocks. */
+    /**
+     * {@code vanilla}, {@code auto} (the value earlier versions used for the server view distance, now the
+     * same as {@code vanilla}), a missing or unreadable value: {@link #RENDER_RANGE_VANILLA}; a number: blocks.
+     */
     static double parseRenderRange(Object raw) {
         if (raw instanceof Number number) {
             return number.doubleValue();
         }
-        if (raw instanceof String text && !text.isBlank() && !text.trim().equalsIgnoreCase("auto")) {
+        if (raw instanceof String text && !text.isBlank()) {
             try {
                 return Double.parseDouble(text.trim());
             } catch (NumberFormatException ignored) {
-                return RENDER_RANGE_AUTO;
+                return RENDER_RANGE_VANILLA;
             }
         }
-        return RENDER_RANGE_AUTO;
+        return RENDER_RANGE_VANILLA;
     }
 
-    /**
-     * The range in blocks to apply: {@code viewDistanceChunks} x 16 for {@link #RENDER_RANGE_AUTO}, or
-     * {@link #FALLBACK_RENDER_RANGE} when the view distance is unknown; {@code 0} means unlimited.
-     */
-    public double resolveRenderRange(java.util.function.IntSupplier viewDistanceChunks) {
-        if (!Double.isNaN(renderRange)) {
-            return renderRange;
-        }
-        try {
-            int chunks = viewDistanceChunks.getAsInt();
-            return chunks > 0 ? chunks * 16.0d : FALLBACK_RENDER_RANGE;
-        } catch (RuntimeException | LinkageError e) {
-            return FALLBACK_RENDER_RANGE;
-        }
+    /** Whether the render range is the vanilla per-type range rather than a number of blocks. */
+    public boolean vanillaRenderRange() {
+        return Double.isNaN(renderRange);
     }
 
     private static ExecutionMode parseMode(String raw, ExecutionMode fallback) {
@@ -157,7 +150,7 @@ public record EidosConfig(
         private ExecutionMode defaultEffectExecutionMode = ExecutionMode.VIRTUAL;
         private TrafficShaperConfig trafficShaper = TrafficShaperConfig.defaults();
         private boolean reloadGuardEnabled = true;
-        private double renderRange = RENDER_RANGE_AUTO;
+        private double renderRange = RENDER_RANGE_VANILLA;
 
         public Builder asyncThreads(int asyncThreads) {
             this.asyncThreads = asyncThreads;
@@ -199,16 +192,27 @@ public record EidosConfig(
             return this;
         }
 
-        /** Horizontal render range in blocks; {@code 0} or below is unlimited. */
+        /**
+         * Horizontal render range in blocks, the same for every entity; {@code 0} or below is unlimited and
+         * NaN is the vanilla range.
+         */
         public Builder renderRange(double blocks) {
-            this.renderRange = Double.isNaN(blocks) ? RENDER_RANGE_AUTO : blocks;
+            this.renderRange = blocks;
             return this;
         }
 
-        /** Render range of the server view distance times 16 blocks (the default). */
-        public Builder renderRangeAuto() {
-            this.renderRange = RENDER_RANGE_AUTO;
+        /**
+         * The vanilla render range (the default): each entity type's tracking range, limited by the viewer's
+         * send view distance.
+         */
+        public Builder renderRangeVanilla() {
+            this.renderRange = RENDER_RANGE_VANILLA;
             return this;
+        }
+
+        /** The same as {@link #renderRangeVanilla()}. */
+        public Builder renderRangeAuto() {
+            return renderRangeVanilla();
         }
 
         public EidosConfig build() {

@@ -8,7 +8,12 @@ import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
 import me.stella.eidos.runtime.tracking.VirtualEntityManager;
 import io.papermc.paper.event.packet.PlayerChunkLoadEvent;
 import io.papermc.paper.event.packet.PlayerChunkUnloadEvent;
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.World;
+import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.event.world.WorldLoadEvent;
+import org.bukkit.event.world.WorldUnloadEvent;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -129,6 +134,37 @@ public final class BukkitLifecycleBridge implements Listener {
         // Chunks of the old world are gone; chunks already reported for the new world are kept.
         spatialIndex.chunks().worldChanged(player.getUniqueId(), player.getWorld().getUID());
         entityManager.handlePlayerWorldOrRespawn(player.getUniqueId());
+    }
+
+    /**
+     * Main thread: reads the entity tracking ranges of every loaded world from {@code spigot.yml}. Worlds
+     * loaded later are read by {@link #onWorldLoad}; unreadable configuration leaves the vanilla defaults.
+     */
+    public void loadTrackingRanges() {
+        ConfigurationSection spigot = spigotConfig();
+        entityManager.trackingRanges().load(spigot);
+        for (World world : Bukkit.getWorlds()) {
+            entityManager.trackingRanges().loadWorld(world.getUID(), world.getName(), spigot);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onWorldLoad(WorldLoadEvent event) {
+        World world = event.getWorld();
+        entityManager.trackingRanges().loadWorld(world.getUID(), world.getName(), spigotConfig());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onWorldUnload(WorldUnloadEvent event) {
+        entityManager.trackingRanges().forgetWorld(event.getWorld().getUID());
+    }
+
+    private static @Nullable ConfigurationSection spigotConfig() {
+        try {
+            return Bukkit.spigot().getSpigotConfig();
+        } catch (RuntimeException | LinkageError e) {
+            return null;
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

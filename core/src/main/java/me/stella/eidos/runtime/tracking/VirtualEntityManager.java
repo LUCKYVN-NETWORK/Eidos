@@ -86,6 +86,8 @@ public final class VirtualEntityManager {
 
     private volatile int clientViewLimit;
     private volatile double renderRange;
+    private volatile boolean vanillaRange;
+    private final EntityTrackingRanges trackingRanges = new EntityTrackingRanges();
     private volatile ExecutionMode executionMode;
 
     public VirtualEntityManager(PlatformBridge bridge,
@@ -145,21 +147,77 @@ public final class VirtualEntityManager {
         this.clientViewLimit = Math.max(1, clientViewLimit);
     }
 
-    /** Horizontal render range in blocks; {@code 0} when unlimited. */
+    /**
+     * Horizontal render range in blocks that applies to every entity without its own range: {@code 0} when
+     * unlimited, {@link Double#NaN} in vanilla mode (see {@link #useVanillaRenderRange()}).
+     */
     public double renderRange() {
-        return renderRange;
+        return vanillaRange ? Double.NaN : renderRange;
+    }
+
+    /** Whether each entity uses the tracking range of its type, limited by the viewer's send view distance. */
+    public boolean isVanillaRenderRange() {
+        return vanillaRange;
+    }
+
+    /** The per-type tracking ranges used in vanilla mode; load them from the server's spigot configuration. */
+    public EntityTrackingRanges trackingRanges() {
+        return trackingRanges;
     }
 
     /**
      * Sets the horizontal distance in blocks beyond which an unpinned entity is not sent to a viewer
-     * ({@code 0} or below, NaN or infinite: unlimited) and re-ranks every viewer.
+     * ({@code 0} or below, NaN or infinite: unlimited) and re-ranks every viewer. The same distance applies to
+     * every entity and is not limited by the viewer's send view distance.
      */
     public void setRenderRange(double renderRange) {
         double next = normalizeRange(renderRange);
-        if (next != this.renderRange) {
+        if (next != this.renderRange || vanillaRange) {
             this.renderRange = next;
+            this.vanillaRange = false;
             markBudgetsDirty(playerLogicalViews.keySet());
         }
+    }
+
+    /**
+     * Applies the range vanilla entity tracking uses: the range of the entity's type in its world (see
+     * {@link #trackingRanges()}), at most the viewer's send view distance in blocks, and re-ranks every viewer.
+     */
+    public void useVanillaRenderRange() {
+        if (!vanillaRange) {
+            this.vanillaRange = true;
+            markBudgetsDirty(playerLogicalViews.keySet());
+        }
+    }
+
+    /**
+     * The range in blocks within which {@code entity} is shown to the viewer, {@code 0} for unlimited. The
+     * entity's own range replaces the type range, and either is limited by the viewer's send view distance in
+     * vanilla mode; an infinite own range is unlimited, and a global number is used as configured.
+     */
+    private double rangeFor(AbstractVirtualEntity entity, EntityPosition pos, PlayerSnapshot viewer) {
+        double own = entity.renderRange();
+        if (Double.isInfinite(own)) {
+            return 0.0d;
+        }
+        boolean vanilla = vanillaRange;
+        double base;
+        if (own > 0.0d) {
+            base = own;
+        } else if (vanilla) {
+            base = trackingRanges.rangeFor(pos.worldId(), entity.type());
+        } else {
+            return renderRange;
+        }
+        if (!vanilla) {
+            return base;
+        }
+        int sendDistance = viewer.sendViewDistance();
+        if (sendDistance <= 0) {
+            return Math.max(0.0d, base);
+        }
+        double cap = sendDistance * 16.0d;
+        return base > 0.0d ? Math.min(base, cap) : cap;
     }
 
     private static double normalizeRange(double range) {
@@ -584,7 +642,6 @@ public final class VirtualEntityManager {
         boolean supportsDisplay = protocolGate.supportsDisplayEntities(viewerId);
 
         ViewerChunkTracker chunkTracker = spatialIndex.chunks();
-        double globalRange = renderRange;
         List<RankedEntity> candidates = new ArrayList<>(logical.size());
         for (AbstractVirtualEntity entity : logical) {
             if (globallyBlocked
@@ -610,13 +667,12 @@ public final class VirtualEntityManager {
                 continue;
             }
             if (!pinned) {
-                double range = entity.effectiveRenderRange(globalRange);
+                double range = rangeFor(entity, pos, viewerPoint);
                 if (range > 0.0d) {
                     double dx = pos.x() - viewerPoint.x();
                     double dz = pos.z() - viewerPoint.z();
                     double horizontalSq = dx * dx + dz * dz;
-                    double bound = range;
-                    if (horizontalSq > bound * bound) {
+                    if (horizontalSq > range * range) {
                         entity.despawnFor(viewerId);
                         continue;
                     }

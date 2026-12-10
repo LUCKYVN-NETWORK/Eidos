@@ -426,7 +426,7 @@ public final class PlayerSpatialIndex {
             }
             Object handle = bridge.resolveConnectionHandle(player);
             next.add(new PlayerSnapshot(
-                    player.getUniqueId(), world.getUID(), loc.getX(), loc.getY(), loc.getZ(), handle
+                    player.getUniqueId(), world.getUID(), loc.getX(), loc.getY(), loc.getZ(), handle, player.getSendViewDistance()
             ));
         }
         return next;
@@ -443,7 +443,7 @@ public final class PlayerSpatialIndex {
         }
         Object handle = bridge.resolveConnectionHandle(player);
         seed(new PlayerSnapshot(
-                player.getUniqueId(), world.getUID(), loc.getX(), loc.getY(), loc.getZ(), handle
+                player.getUniqueId(), world.getUID(), loc.getX(), loc.getY(), loc.getZ(), handle, player.getSendViewDistance()
         ));
     }
 
@@ -461,7 +461,7 @@ public final class PlayerSpatialIndex {
         }
         Object handle = bridge.resolveConnectionHandle(player);
         seed(new PlayerSnapshot(
-                player.getUniqueId(), world.getUID(), at.getX(), at.getY(), at.getZ(), handle
+                player.getUniqueId(), world.getUID(), at.getX(), at.getY(), at.getZ(), handle, player.getSendViewDistance()
         ));
     }
 
