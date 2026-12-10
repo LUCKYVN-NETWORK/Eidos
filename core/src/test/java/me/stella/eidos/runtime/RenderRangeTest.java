@@ -28,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
-/** Horizontal render range: entry at R, exit beyond 1.1 R, pinned and per-entity exemptions. */
+/** Horizontal render range: shown within R and removed beyond R, with pinned and per-entity exemptions. */
 class RenderRangeTest {
 
     private static final double RANGE = 100.0;
@@ -131,7 +131,7 @@ class RenderRangeTest {
     }
 
     @Test
-    void entityEntersAtRangeAndLeavesPastTheExitMargin() {
+    void entityEntersAtRangeAndLeavesAsSoonAsItIsBeyondIt() {
         UUID viewer = viewerAtOrigin();
         VirtualArmorStandEntity entity = stand(100.5, 64, 0);
         entity.addViewer(viewer);
@@ -140,31 +140,30 @@ class RenderRangeTest {
         entity.setPosition(EntityPosition.of(world, 100, 64, 0));
         await("rendered at exactly R", () -> entity.isRenderedFor(viewer));
 
-        entity.setPosition(EntityPosition.of(world, 109.9, 64, 0));
-        holds("kept inside 1.1 R", 300, () -> entity.isRenderedFor(viewer));
-
-        entity.setPosition(EntityPosition.of(world, 110.5, 64, 0));
-        await("removed beyond 1.1 R", () -> !entity.isRenderedFor(viewer));
+        entity.setPosition(EntityPosition.of(world, 100.5, 64, 0));
+        await("removed just beyond R, with no exit margin", () -> !entity.isRenderedFor(viewer));
         await("remove delivered", () -> count(viewer, "REMOVE") == 1);
 
-        entity.setPosition(EntityPosition.of(world, 105, 64, 0));
-        holds("not respawned between R and 1.1 R", 300, () -> !entity.isRenderedFor(viewer));
+        entity.setPosition(EntityPosition.of(world, 100, 64, 0));
+        await("respawned at R", () -> entity.isRenderedFor(viewer));
+        assertEquals(2, count(viewer, "SPAWN_AS"));
     }
 
     @Test
-    void oscillatingBetweenRangeAndExitMarginCausesNoSpawnOrRemoveChurn() {
+    void crossingTheRangeEdgeSpawnsAndRemovesEachTime() {
         UUID viewer = viewerAtOrigin();
         VirtualArmorStandEntity entity = stand(95, 64, 0);
         entity.addViewer(viewer);
         await("rendered", () -> entity.isRenderedFor(viewer));
 
-        for (int i = 0; i < 12; i++) {
-            entity.setPosition(EntityPosition.of(world, i % 2 == 0 ? 108 : 95, 64, 0));
-            sleep(SETTLE_MILLIS);
+        for (int i = 0; i < 4; i++) {
+            entity.setPosition(EntityPosition.of(world, 105, 64, 0));
+            await("removed beyond R", () -> !entity.isRenderedFor(viewer));
+            entity.setPosition(EntityPosition.of(world, 95, 64, 0));
+            await("shown within R", () -> entity.isRenderedFor(viewer));
         }
-        assertTrue(entity.isRenderedFor(viewer));
-        assertEquals(1, count(viewer, "SPAWN_AS"), "spawned once");
-        assertEquals(0, count(viewer, "REMOVE"), "never removed");
+        await("every crossing delivered", () -> count(viewer, "REMOVE") == 4);
+        assertTrue(count(viewer, "SPAWN_AS") >= 5);
     }
 
     @Test

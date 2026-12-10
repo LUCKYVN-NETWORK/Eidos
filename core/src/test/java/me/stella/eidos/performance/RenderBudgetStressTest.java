@@ -416,7 +416,7 @@ class RenderBudgetStressTest {
                     double dx = e.position().x() - at.x();
                     double dz = e.position().z() - at.z();
                     double horizontalSq = dx * dx + dz * dz;
-                    double exit = range * 1.1;
+                    double exit = range; // no exit margin: an entity leaves as soon as it is beyond the range
                     if (horizontalSq <= range * range) {
                         inRange++;
                     } else if (horizontalSq <= exit * exit) {
@@ -426,7 +426,7 @@ class RenderBudgetStressTest {
                         unpinnedRendered++;
                         if (horizontalSq > exit * exit) {
                             violations.add("entity " + e.entityId() + " rendered for viewer " + vi
-                                    + " beyond the exit margin, horizontal " + Math.sqrt(horizontalSq));
+                                    + " beyond the range, horizontal " + Math.sqrt(horizontalSq));
                         }
                         if (horizontalSq > range * range) {
                             bandRendered++;

@@ -44,8 +44,6 @@ public final class VirtualEntityManager {
 
     /** Squared-distance factor for entities already rendered: a newcomer must be roughly 10% closer to displace one. */
     private static final double INCUMBENT_DISTANCE_FACTOR = 0.826;
-    /** A rendered entity stays in range until its horizontal distance exceeds this multiple of the range. */
-    static final double RANGE_EXIT_FACTOR = 1.1d;
     private static final long DRAIN_INTERVAL_NANOS = 50_000_000L;
 
     private record RankedEntity(AbstractVirtualEntity entity, boolean pinned, double distanceSq)
@@ -617,7 +615,7 @@ public final class VirtualEntityManager {
                     double dx = pos.x() - viewerPoint.x();
                     double dz = pos.z() - viewerPoint.z();
                     double horizontalSq = dx * dx + dz * dz;
-                    double bound = desired ? range * RANGE_EXIT_FACTOR : range;
+                    double bound = range;
                     if (horizontalSq > bound * bound) {
                         entity.despawnFor(viewerId);
                         continue;
