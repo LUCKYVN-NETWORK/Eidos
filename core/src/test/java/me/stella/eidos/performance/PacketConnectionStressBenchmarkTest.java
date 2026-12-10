@@ -93,7 +93,7 @@ class PacketConnectionStressBenchmarkTest {
         // 20 distinct sounds * 200 viewers = 4,000 logical deliveries
         for (int i = 0; i < 20; i++) {
             sounds.dispense(world, i * 1.5, 64.0, 0.0,
-                    SoundRequest.ofKey("custom:storm_" + i, SoundCategory.PLAYERS, 1.0f, 1.0f, SoundPriority.IMPORTANT),
+                    SoundRequest.ofKey("custom:storm_" + i, 1.0f, 1.0f).withCategory(SoundCategory.PLAYERS).withPriority(SoundPriority.IMPORTANT),
                     128.0);
         }
         sounds.flushNow();
@@ -153,9 +153,9 @@ class PacketConnectionStressBenchmarkTest {
             }
             List<ParticleRequest> burst = new ArrayList<>(10);
             for (int p = 0; p < 10; p++) {
-                burst.add(new ParticleRequest(Particle.FLAME, 0, 0, 0, 0.01f, 1));
+                burst.add(ParticleRequest.of(Particle.FLAME, 1, 0, 0, 0, 0.01f));
             }
-            particleFuture = particles.dispenseBatch(world, 0, 64, 0, burst, 32.0);
+            particleFuture = particles.deliverBatch(world, 0, 64, 0, burst, 32.0);
         }
 
         assertEquals(200, particleFuture.get(3, TimeUnit.SECONDS));
@@ -208,9 +208,9 @@ class PacketConnectionStressBenchmarkTest {
             frames.addOrdered(all, PacketPriority.CRITICAL, () -> List.of(
                     new FakePlatformBridge.PacketRecord("SPAWN_AS", 777, "boss")
             ));
-            particles.dispenseBatch(world, 0, 64, 0, List.of(
-                    new ParticleRequest(Particle.FLAME, 0, 0, 0, 0.01f, 5),
-                    new ParticleRequest(Particle.SMOKE, 0, 0, 0, 0.01f, 5)
+            particles.deliverBatch(world, 0, 64, 0, List.of(
+                    ParticleRequest.of(Particle.FLAME, 5, 0, 0, 0, 0.01f),
+                    ParticleRequest.of(Particle.SMOKE, 5, 0, 0, 0, 0.01f)
             ), 32.0);
         }
 
@@ -330,8 +330,8 @@ class PacketConnectionStressBenchmarkTest {
 
         List<PositionedParticle> batch = new ArrayList<>(40);
         for (int i = 0; i < 20; i++) {
-            batch.add(new PositionedParticle(worldA, i, 64, 0, new ParticleRequest(Particle.END_ROD, 0, 0, 0, 0, 1)));
-            batch.add(new PositionedParticle(worldB, i, 64, 0, new ParticleRequest(Particle.FLAME, 0, 0, 0, 0, 1)));
+            batch.add(new PositionedParticle(worldA, i, 64, 0, ParticleRequest.of(Particle.END_ROD, 1, 0, 0, 0, 0)));
+            batch.add(new PositionedParticle(worldB, i, 64, 0, ParticleRequest.of(Particle.FLAME, 1, 0, 0, 0, 0)));
         }
 
         int reached = particles.dispenseTo(viewers, batch).get(3, TimeUnit.SECONDS);
@@ -418,8 +418,7 @@ class PacketConnectionStressBenchmarkTest {
 
         List<CompletableFuture<Integer>> futures = new ArrayList<>(40);
         for (int i = 0; i < 40; i++) {
-            futures.add(particles.dispense(world, 0, 64, 0,
-                    new ParticleRequest(Particle.FLAME, 0, 0, 0, 0.01f, 1), 32.0));
+            futures.add(particles.deliverBatch(world, 0, 64, 0, List.of(ParticleRequest.of(Particle.FLAME, 1, 0, 0, 0, 0.01f)), 32.0));
         }
 
         particles.flushNow();

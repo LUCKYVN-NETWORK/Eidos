@@ -2,7 +2,7 @@ package me.stella.eidos.platform.lifecycle;
 
 import io.papermc.paper.event.packet.PlayerChunkLoadEvent;
 import io.papermc.paper.event.packet.PlayerChunkUnloadEvent;
-import me.stella.eidos.effects.sound.SoundDispatcher;
+import me.stella.eidos.effects.sound.PacketSoundDispatcher;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -65,9 +65,8 @@ class ChunkTrackingLifecycleTest {
         frames = new PacketFrameCoordinator(bridge, engine, index, logger);
         ClientProtocolGate gate = new ClientProtocolGate();
         manager = new VirtualEntityManager(bridge, engine, index, frames, gate, 50, ExecutionMode.VIRTUAL);
-        SoundDispatcher sounds = (SoundDispatcher) Proxy.newProxyInstance(
-                SoundDispatcher.class.getClassLoader(), new Class<?>[]{SoundDispatcher.class},
-                (proxy, method, args) -> null);
+        PacketSoundDispatcher sounds = new PacketSoundDispatcher(bridge, index, engine, logger,
+                ExecutionMode.VIRTUAL, 10, System::currentTimeMillis, false);
         lifecycle = new BukkitLifecycleBridge(index, gate, frames, manager, sounds);
         viewer = UUID.randomUUID();
         HashMap<UUID, PlayerSnapshot> snapshot = new HashMap<>();

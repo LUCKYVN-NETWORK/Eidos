@@ -1,6 +1,5 @@
 package me.stella.eidos.effects.sound;
 
-import me.stella.eidos.effects.contract.EffectTarget;
 import me.stella.eidos.execution.primitive.AtomicSlot;
 import me.stella.eidos.execution.contract.EidosExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
@@ -175,26 +174,10 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
     }
 
     @Override
-    public CompletableFuture<Integer> dispatch(EffectTarget target, SoundRequest request) {
-        Objects.requireNonNull(target, "target cannot be null");
-        Objects.requireNonNull(request, "request cannot be null");
-        return switch (target) {
-            case EffectTarget.Area area -> {
-                dispense(area.worldId(), area.x(), area.y(), area.z(), request, area.radius());
-                yield CompletableFuture.completedFuture(0);
-            }
-            case EffectTarget.Players players -> dispenseTo(
-                    players.playerIds(),
-                    players.worldId() != null ? players.worldId() : resolveFirstWorld(players.playerIds()),
-                    0.0d, 0.0d, 0.0d,
-                    request
-            );
-        };
-    }
-
-    @Override
     public void dispense(UUID worldId, double x, double y, double z, SoundRequest request, double range) {
-        if (!running || worldId == null || request == null || range <= 0.0d) {
+        Objects.requireNonNull(worldId, "worldId cannot be null");
+        Objects.requireNonNull(request, "request cannot be null");
+        if (!running || range <= 0.0d) {
             return;
         }
         SoundKey key = new SoundKey(
@@ -214,7 +197,10 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
     @Override
     public CompletableFuture<Integer> dispenseTo(Collection<UUID> recipients, UUID worldId,
                                                  double x, double y, double z, SoundRequest request) {
-        if (!running || recipients == null || recipients.isEmpty() || worldId == null || request == null) {
+        Objects.requireNonNull(recipients, "players cannot be null");
+        Objects.requireNonNull(worldId, "worldId cannot be null");
+        Objects.requireNonNull(request, "request cannot be null");
+        if (!running || recipients.isEmpty()) {
             return CompletableFuture.completedFuture(0);
         }
         List<UUID> targetsCopy = List.copyOf(recipients);
@@ -228,30 +214,12 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
                 return 0;
             }
             int sent = 0;
-            PacketPriority pktPriority = switch (request.priority()) {
-                case CRITICAL -> PacketPriority.CRITICAL;
-                case IMPORTANT -> PacketPriority.NORMAL;
-                case AMBIENT -> PacketPriority.COSMETIC;
-            };
             for (UUID uid : targetsCopy) {
                 if (uid == null) {
                     continue;
                 }
                 PlayerSnapshot pt = snapshot.point(uid);
-                if (pt != null && worldId.equals(pt.worldId())
-                        && pt.connectionHandle() != null
-                        && bridge.isHandleConnected(pt.connectionHandle())) {
-                    ViewerBackpressure.CongestionLevel level = trafficShaper.backpressure()
-                            .levelForHandle(pt.connectionHandle());
-                    if ((request.priority() == SoundPriority.AMBIENT
-                            && (level != ViewerBackpressure.CongestionLevel.GREEN || !bridge.isHandleWritable(pt.connectionHandle())))
-                            || (request.priority() == SoundPriority.IMPORTANT
-                            && (level == ViewerBackpressure.CongestionLevel.RED || level == ViewerBackpressure.CongestionLevel.CRITICAL))) {
-                        droppedByBudget.increment();
-                        continue;
-                    }
-                    trafficShaper.deliverPreCoalesced(uid, pt.connectionHandle(), List.of(packet), pktPriority);
-                    dispatchedPackets.increment();
+                if (pt != null && worldId.equals(pt.worldId()) && deliverDirect(uid, pt, packet, request.priority())) {
                     sent++;
                 }
             }
@@ -260,6 +228,58 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
     }
 
     @Override
+    public CompletableFuture<Integer> dispenseTo(Collection<UUID> players, SoundRequest request) {
+        Objects.requireNonNull(players, "players cannot be null");
+        Objects.requireNonNull(request, "request cannot be null");
+        if (!running || players.isEmpty()) {
+            return CompletableFuture.completedFuture(0);
+        }
+        List<UUID> targetsCopy = List.copyOf(players);
+        return executor.supply(executionMode, () -> {
+            PlayerSpatialIndex.WorldSpatialSnapshot snapshot = spatialIndex.snapshot();
+            int sent = 0;
+            for (UUID uid : targetsCopy) {
+                if (uid == null) {
+                    continue;
+                }
+                PlayerSnapshot pt = snapshot.point(uid);
+                if (pt == null) {
+                    continue;
+                }
+                Object packet = buildPacket(request, pt.x(), pt.y(), pt.z());
+                if (packet != null && deliverDirect(uid, pt, packet, request.priority())) {
+                    sent++;
+                }
+            }
+            return sent;
+        });
+    }
+
+    /** Hands one prebuilt packet to one viewer's traffic shaper, shedding it on a congested connection. */
+    private boolean deliverDirect(UUID viewerId, PlayerSnapshot viewer, Object packet, SoundPriority priority) {
+        Object handle = viewer.connectionHandle();
+        if (handle == null || !bridge.isHandleConnected(handle)) {
+            return false;
+        }
+        ViewerBackpressure.CongestionLevel level = trafficShaper.backpressure().levelForHandle(handle);
+        if ((priority == SoundPriority.AMBIENT
+                && (level != ViewerBackpressure.CongestionLevel.GREEN || !bridge.isHandleWritable(handle)))
+                || (priority == SoundPriority.IMPORTANT
+                && (level == ViewerBackpressure.CongestionLevel.RED || level == ViewerBackpressure.CongestionLevel.CRITICAL))) {
+            droppedByBudget.increment();
+            return false;
+        }
+        PacketPriority pktPriority = switch (priority) {
+            case CRITICAL -> PacketPriority.CRITICAL;
+            case IMPORTANT -> PacketPriority.NORMAL;
+            case AMBIENT -> PacketPriority.COSMETIC;
+        };
+        trafficShaper.deliverPreCoalesced(viewerId, handle, List.of(packet), pktPriority);
+        dispatchedPackets.increment();
+        return true;
+    }
+
+    /** Sends everything queued so far; runs every {@link #FLUSH_PERIOD_MILLIS} ms on the flush task. */
     public void flushNow() {
         if (!running || pendingSounds.isEmpty()) {
             return;
@@ -381,7 +401,7 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
         }
     }
 
-    @Override
+    /** Releases the per-player cooldown and token bucket state; called when the player leaves. */
     public void forgetPlayer(UUID playerId) {
         if (playerId != null) {
             budgets.remove(playerId);
@@ -389,7 +409,7 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
         }
     }
 
-    @Override
+    /** Stops the flush task and discards queued sounds; later calls do nothing. */
     public void shutdown() {
         running = false;
         flushTask.cleanupAndClear(TaskHandle::cancel);
@@ -398,27 +418,23 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
         lastPlayed.clear();
     }
 
-    @Override
+    /** @return number of merged sounds waiting for the next flush */
     public int pendingCount() {
         return pendingSounds.size();
     }
 
-    @Override
     public long dispatchedPackets() {
         return dispatchedPackets.sum();
     }
 
-    @Override
     public long droppedByCap() {
         return droppedByCap.sum();
     }
 
-    @Override
     public long droppedByCooldown() {
         return droppedByCooldown.sum();
     }
 
-    @Override
     public long droppedByBudget() {
         return droppedByBudget.sum();
     }
@@ -435,15 +451,6 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
         );
     }
 
-    private UUID resolveFirstWorld(Collection<UUID> playerIds) {
-        for (UUID uid : playerIds) {
-            PlayerSnapshot pt = spatialIndex.point(uid);
-            if (pt != null) {
-                return pt.worldId();
-            }
-        }
-        return null;
-    }
 
     static int quantiseCoord(double coord) {
         return (int) Math.floor(coord * 2.0d);
