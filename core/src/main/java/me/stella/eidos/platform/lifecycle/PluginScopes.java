@@ -120,7 +120,10 @@ public final class PluginScopes implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPluginDisable(PluginDisableEvent event) {
-        Plugin plugin = event.getPlugin();
+        pluginDisabled(event.getPlugin());
+    }
+
+    void pluginDisabled(Plugin plugin) {
         // Recorded before the close, so a scope() call racing it cannot slip a new scope in behind the close.
         synchronized (disabled) {
             disabled.add(plugin);

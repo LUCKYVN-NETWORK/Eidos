@@ -1,0 +1,240 @@
+package me.stella.eidos.performance;
+
+import me.stella.eidos.api.ScopeId;
+import me.stella.eidos.data.contract.ComponentKey;
+import me.stella.eidos.data.contract.DataComponent;
+import me.stella.eidos.data.contract.ThreadPolicy;
+import me.stella.eidos.data.registry.ComponentRegistry;
+import me.stella.eidos.execution.contract.ExecutionMode;
+import me.stella.eidos.execution.engine.ResilientExecutionEngine;
+import me.stella.eidos.platform.bridge.ClientProtocolGate;
+import me.stella.eidos.platform.lifecycle.PluginScope;
+import me.stella.eidos.platform.lifecycle.PluginScopes;
+import me.stella.eidos.platform.network.PacketFrameCoordinator;
+import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
+import me.stella.eidos.runtime.entity.VirtualArmorStandEntity;
+import me.stella.eidos.runtime.model.ArmorStandState;
+import me.stella.eidos.runtime.model.EntityPosition;
+import me.stella.eidos.runtime.tracking.VirtualEntityManager;
+import me.stella.eidos.testsupport.FakePlatformBridge;
+import me.stella.eidos.testsupport.FakeSyncDispatcher;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Queue;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.logging.Logger;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Creation, adoption and registration racing {@code close()}: nothing may be left owned by a closed scope.
+ */
+class ScopeRaceStressTest {
+
+    private static final Logger LOG = Logger.getLogger("ScopeRaceStressTest");
+    private static final int ITERATIONS = 200;
+    private static final int THREADS = 16;
+
+    private record C0() implements DataComponent { public ComponentKey<?> key() { return null; } }
+    private record C1() implements DataComponent { public ComponentKey<?> key() { return null; } }
+    private record C2() implements DataComponent { public ComponentKey<?> key() { return null; } }
+    private record C3() implements DataComponent { public ComponentKey<?> key() { return null; } }
+    private record C4() implements DataComponent { public ComponentKey<?> key() { return null; } }
+    private record C5() implements DataComponent { public ComponentKey<?> key() { return null; } }
+    private record C6() implements DataComponent { public ComponentKey<?> key() { return null; } }
+    private record C7() implements DataComponent { public ComponentKey<?> key() { return null; } }
+
+    private final UUID world = UUID.randomUUID();
+    private FakeSyncDispatcher sync;
+    private ResilientExecutionEngine engine;
+    private FakePlatformBridge bridge;
+    private PlayerSpatialIndex spatialIndex;
+    private PacketFrameCoordinator frameCoordinator;
+    private VirtualEntityManager entities;
+    private ComponentRegistry components;
+    private PluginScopes scopes;
+    private ExecutorService pool;
+
+    @BeforeEach
+    void setUp() {
+        sync = new FakeSyncDispatcher();
+        engine = new ResilientExecutionEngine(LOG, sync, 4);
+        bridge = new FakePlatformBridge();
+        spatialIndex = new PlayerSpatialIndex(bridge, engine, LOG);
+        frameCoordinator = new PacketFrameCoordinator(bridge, engine, spatialIndex, LOG);
+        entities = new VirtualEntityManager(bridge, engine, spatialIndex, frameCoordinator, new ClientProtocolGate(),
+                100, ExecutionMode.VIRTUAL);
+        components = new ComponentRegistry();
+        scopes = new PluginScopes(engine, entities, components, LOG, Duration.ofSeconds(2));
+        pool = Executors.newFixedThreadPool(THREADS + 1);
+    }
+
+    @AfterEach
+    void tearDown() {
+        pool.shutdownNow();
+        scopes.closeAll();
+        entities.despawnAll();
+        frameCoordinator.clearAllPipelines();
+        spatialIndex.shutdown();
+        engine.close();
+        sync.close();
+    }
+
+    private EntityPosition at(int x) {
+        return EntityPosition.of(world, x % 50, 64, 0);
+    }
+
+    @Test
+    void creationRacingCloseLeavesNoEntityOwnedByTheClosedScope() throws Exception {
+        for (int iteration = 0; iteration < ITERATIONS; iteration++) {
+            PluginScope scope = scopes.scope("Race");
+            Queue<VirtualArmorStandEntity> created = new ConcurrentLinkedQueue<>();
+            AtomicInteger refused = new AtomicInteger();
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<?>> work = new ArrayList<>();
+            for (int t = 0; t < THREADS; t++) {
+                work.add(pool.submit(() -> {
+                    start.await();
+                    for (int i = 0; i < 1_000_000; i++) {
+                        try {
+                            created.add(scope.entities().createArmorStand(at(i), ArmorStandState.DEFAULT));
+                        } catch (IllegalStateException closed) {
+                            refused.incrementAndGet();
+                            return null;
+                        }
+                    }
+                    return null;
+                }));
+            }
+            int closeAfter = ThreadLocalRandom.current().nextInt(1, 60);
+            work.add(pool.submit(() -> {
+                start.await();
+                while (created.size() < closeAfter) {
+                    Thread.onSpinWait();
+                }
+                scope.close();
+                return null;
+            }));
+            start.countDown();
+            for (Future<?> f : work) {
+                f.get(30, TimeUnit.SECONDS);
+            }
+
+            assertFalse(scope.isOpen());
+            assertEquals(0, entities.activeCount(), "iteration " + iteration + ": nothing registered survives");
+            assertEquals(0, scope.entities().count());
+            for (VirtualArmorStandEntity entity : created) {
+                assertTrue(entity.isDestroyed(), "iteration " + iteration + ": a returned entity is destroyed");
+            }
+            assertEquals(THREADS, refused.get(), "every creator ended on the closed scope");
+        }
+    }
+
+    @Test
+    void adoptionRacingCloseLeavesNoEntityOwnedByTheClosedScope() throws Exception {
+        for (int iteration = 0; iteration < ITERATIONS; iteration++) {
+            PluginScope scope = scopes.scope("Race");
+            List<VirtualArmorStandEntity> pending = new ArrayList<>();
+            for (int i = 0; i < 64; i++) {
+                pending.add(entities.createArmorStand(ScopeId.RUNTIME, at(i), ArmorStandState.DEFAULT));
+            }
+            Queue<VirtualArmorStandEntity> adopted = new ConcurrentLinkedQueue<>();
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<?>> work = new ArrayList<>();
+            for (int t = 0; t < THREADS; t++) {
+                int offset = t;
+                work.add(pool.submit(() -> {
+                    start.await();
+                    for (int i = 0; i < pending.size(); i++) {
+                        VirtualArmorStandEntity entity = pending.get((i + offset * 4) % pending.size());
+                        try {
+                            adopted.add(scope.entities().adopt(entity));
+                        } catch (IllegalStateException | IllegalArgumentException refusedOrAlreadyTaken) {
+                            // closed scope, or another thread adopted it first
+                        }
+                    }
+                    return null;
+                }));
+            }
+            work.add(pool.submit(() -> {
+                start.await();
+                while (adopted.size() < ThreadLocalRandom.current().nextInt(1, 40)) {
+                    Thread.onSpinWait();
+                }
+                scope.close();
+                return null;
+            }));
+            start.countDown();
+            for (Future<?> f : work) {
+                f.get(30, TimeUnit.SECONDS);
+            }
+
+            for (VirtualArmorStandEntity entity : pending) {
+                if (entity.owner() == scope.id()) {
+                    assertTrue(entity.isDestroyed(), "iteration " + iteration + ": an entity owned by a closed scope");
+                }
+            }
+            for (VirtualArmorStandEntity entity : adopted) {
+                assertTrue(entity.isDestroyed(), "iteration " + iteration + ": an adopted entity is destroyed");
+            }
+            assertEquals(0, scope.entities().count());
+            entities.destroyOwnedBy(ScopeId.RUNTIME);
+            assertEquals(0, entities.activeCount());
+        }
+    }
+
+    @Test
+    void componentRegistrationRacingCloseLeavesNothingRegistered() throws Exception {
+        Class<?>[] types = {C0.class, C1.class, C2.class, C3.class, C4.class, C5.class, C6.class, C7.class};
+        for (int iteration = 0; iteration < ITERATIONS; iteration++) {
+            PluginScope scope = scopes.scope("Race");
+            CountDownLatch start = new CountDownLatch(1);
+            AtomicInteger registered = new AtomicInteger();
+            List<Future<?>> work = new ArrayList<>();
+            for (int t = 0; t < types.length; t++) {
+                int index = t;
+                work.add(pool.submit(() -> {
+                    start.await();
+                    try {
+                        register(scope, index, types[index]);
+                        registered.incrementAndGet();
+                    } catch (IllegalStateException closed) {
+                        // refused after close; must have left nothing behind
+                    }
+                    return null;
+                }));
+            }
+            work.add(pool.submit(() -> {
+                start.await();
+                while (registered.get() < ThreadLocalRandom.current().nextInt(0, 6)) {
+                    Thread.onSpinWait();
+                }
+                scope.close();
+                return null;
+            }));
+            start.countDown();
+            for (Future<?> f : work) {
+                f.get(30, TimeUnit.SECONDS);
+            }
+            assertEquals(0, components.size(), "iteration " + iteration + ": nothing stays registered");
+        }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void register(PluginScope scope, int index, Class<?> type) {
+        scope.register(ComponentKey.of("race:c" + index, (Class) type, ThreadPolicy.values()[0]));
+    }
+}
