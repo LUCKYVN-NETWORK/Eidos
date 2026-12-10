@@ -91,11 +91,15 @@ public final class RelativeMoveTracker {
             this.pos = pos;
             this.target = target;
             this.syncAll = syncAll;
-            this.yawByte = (byte) Math.floor(pos.yaw() * 256.0f / 360.0f);
-            this.pitchByte = (byte) Math.floor(pos.pitch() * 256.0f / 360.0f);
+            this.yawByte = (byte) target[3];
+            this.pitchByte = (byte) target[4];
         }
 
-        /** The packet that brings {@code viewer}'s client to this batch's position; advances the viewer's base. */
+        /**
+         * The packet that brings {@code viewer}'s client to this batch's position; advances the viewer's base.
+         * Returns {@code null} when the encoded move is (0, 0, 0) and the rotation bytes are unchanged for this
+         * viewer, as vanilla sends nothing for movement below its encoding resolution.
+         */
         public Object packetFor(UUID viewer) {
             synchronized (RelativeMoveTracker.this) {
                 long[] base = bases.get(viewer);
@@ -104,6 +108,9 @@ public final class RelativeMoveTracker {
                     long dy = target[1] - base[1];
                     long dz = target[2] - base[2];
                     if (isShortRange(dx) && isShortRange(dy) && isShortRange(dz)) {
+                        if (dx == 0L && dy == 0L && dz == 0L && base[3] == target[3] && base[4] == target[4]) {
+                            return null; // below the encoding resolution: this client already shows the target
+                        }
                         bases.put(viewer, target);
                         return deltaPackets.computeIfAbsent(new Delta(dx, dy, dz), d -> bridge.createRelativeMovePacket(
                                 entityId, (short) d.dx(), (short) d.dy(), (short) d.dz(), yawByte, pitchByte,
@@ -127,7 +134,12 @@ public final class RelativeMoveTracker {
     }
 
     private static long[] encode(EntityPosition pos) {
-        return new long[]{encodeCoord(pos.x()), encodeCoord(pos.y()), encodeCoord(pos.z())};
+        return new long[]{encodeCoord(pos.x()), encodeCoord(pos.y()), encodeCoord(pos.z()),
+                packDegrees(pos.yaw()), packDegrees(pos.pitch())};
+    }
+
+    static byte packDegrees(float degrees) {
+        return (byte) Math.floor(degrees * 256.0f / 360.0f);
     }
 
     static long encodeCoord(double coord) {

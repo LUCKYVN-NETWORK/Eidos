@@ -177,6 +177,34 @@ class EntityFlushBatchingTest {
     }
 
     @Test
+    void movementBelowTheEncodingResolutionEmitsNothingButATurnStillSends() {
+        UUID v = addViewer();
+        List<VirtualArmorStandEntity> crowd = crowd(5);
+
+        // the first move of an entity is a full sync; settle it so the next ones are relative
+        for (VirtualArmorStandEntity e : crowd) {
+            EntityPosition p = e.position();
+            e.setPosition(EntityPosition.of(world, p.x() + 0.5, p.y(), p.z()));
+        }
+        await("first moves delivered", () -> moves(v) == 5);
+        sleep(100);
+        bridge.clearDeliveries();
+
+        for (VirtualArmorStandEntity e : crowd) {
+            EntityPosition p = e.position();
+            e.setPosition(EntityPosition.of(world, p.x() + 0.00002, p.y(), p.z()));
+        }
+        sleep(250);
+        assertEquals(0, bridge.packetsFor(v).size(), "jitter below 1/4096 block sends no packet");
+
+        for (VirtualArmorStandEntity e : crowd) {
+            EntityPosition p = e.position();
+            e.setPosition(new EntityPosition(world, p.x(), p.y(), p.z(), 90.0f, 0.0f));
+        }
+        await("turns delivered", () -> moves(v) == 5);
+    }
+
+    @Test
     void framedChangesStillFlushIntoTheCallersFrame() {
         UUID v = addViewer();
         List<VirtualArmorStandEntity> crowd = crowd(4);

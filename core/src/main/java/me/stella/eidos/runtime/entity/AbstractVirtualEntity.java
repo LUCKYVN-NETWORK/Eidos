@@ -628,7 +628,10 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
             List<Object> viewerPackets = new ArrayList<>(4);
             if (!needsResync) {
                 if (flushPos && prevPos != posHash) {
-                    viewerPackets.add(moves.packetFor(viewerId));
+                    Object move = moves.packetFor(viewerId);
+                    if (move != null) {
+                        viewerPackets.add(move);
+                    }
                     lastPositionHashByViewer.put(viewerId, posHash);
                 }
                 if (!metaPackets.isEmpty()) {
