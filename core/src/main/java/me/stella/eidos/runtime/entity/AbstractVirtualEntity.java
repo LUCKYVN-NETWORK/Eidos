@@ -72,7 +72,12 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
      */
     volatile Consumer<String> handshakeHook;
 
+    /** Horizontal distance in blocks a moved entity or viewer covers before its viewers are ranked again. */
+    public static final double RERANK_DISTANCE = 2.0d;
+
     private volatile EntityPosition position;
+    private volatile EntityPosition rankedAt;
+    private final AtomicBoolean rerankMarked = new AtomicBoolean(false);
     private volatile double renderRange;
     private volatile boolean visible = true;
     private volatile boolean visibilityLocked = false;
@@ -130,7 +135,33 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         if (destroyed || newPosition == null) {
             return;
         }
-        applyPosition(newPosition);
+        if (applyPosition(newPosition)) {
+            rerankIfMovedFar(newPosition);
+        }
+    }
+
+    /**
+     * Records the position the viewers were last ranked against; a later {@link #setPositionFast} re-ranks them
+     * only once the entity has moved {@link #RERANK_DISTANCE} blocks horizontally from it.
+     */
+    public final void markRanked(EntityPosition at) {
+        rankedAt = at;
+        rerankMarked.set(false);
+    }
+
+    /** Marks the logical viewers dirty once, until the next ranking, when the entity left its last-ranked spot. */
+    private void rerankIfMovedFar(EntityPosition now) {
+        EntityPosition ranked = rankedAt;
+        if (ranked != null && ranked.sameWorld(now.worldId())) {
+            double dx = now.x() - ranked.x();
+            double dz = now.z() - ranked.z();
+            if (dx * dx + dz * dz < RERANK_DISTANCE * RERANK_DISTANCE) {
+                return;
+            }
+        }
+        if (rerankMarked.compareAndSet(false, true)) {
+            manager.markBudgetsDirty(logicalViewers);
+        }
     }
 
     private boolean applyPosition(EntityPosition newPosition) {

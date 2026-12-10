@@ -24,7 +24,8 @@ public interface VirtualEntity {
     void setPosition(EntityPosition position);
 
     /**
-     * Updates position without recomputing viewer render budgets (ideal for fixed-viewer animations).
+     * Updates position and re-ranks viewers only once the entity has moved 2 blocks horizontally from where they
+     * were last ranked (ideal for fixed-viewer animations); a smaller move leaves the render budgets as they are.
      */
     void setPositionFast(EntityPosition position);
 

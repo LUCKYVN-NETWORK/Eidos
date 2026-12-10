@@ -70,6 +70,8 @@ public final class VirtualEntityManager {
     private final Set<UUID> globalViewerBlacklist = ConcurrentHashMap.newKeySet();
 
     private final Set<UUID> dirtyBudgets = ConcurrentHashMap.newKeySet();
+    /** Where each viewer stood when it was last ranked; a snapshot that moved it 2 blocks marks it dirty. */
+    private final ConcurrentHashMap<UUID, PlayerSnapshot> lastRankedAt = new ConcurrentHashMap<>();
     /** Ids of destroyed entities whose remove packet is still owed to a viewer; sent as one packet per viewer by the drain. */
     private final ConcurrentHashMap<UUID, ConcurrentLinkedQueue<Integer>> pendingRemoves = new ConcurrentHashMap<>();
     /** Entities a viewer stopped wanting; each is settled when the drain assembles the viewer's remove packet. */
@@ -402,6 +404,41 @@ public final class VirtualEntityManager {
         requestDrain();
     }
 
+    /** Number of viewers with a recorded ranking position; zero once every viewer has quit. */
+    public int rankedViewerCount() {
+        return lastRankedAt.size();
+    }
+
+    /**
+     * Marks dirty every viewer of virtual entities that is in another world, or at least
+     * {@link AbstractVirtualEntity#RERANK_DISTANCE} blocks horizontally from where it was last ranked, in
+     * {@code snapshot}. Called after each spatial refresh, off the main thread; costs O(viewers).
+     */
+    public void onSnapshotPublished(PlayerSpatialIndex.WorldSpatialSnapshot snapshot) {
+        List<UUID> moved = null;
+        for (UUID viewerId : playerLogicalViews.keySet()) {
+            PlayerSnapshot now = snapshot.point(viewerId);
+            if (now == null) {
+                continue;
+            }
+            PlayerSnapshot before = lastRankedAt.get(viewerId);
+            if (before != null && before.worldId().equals(now.worldId())) {
+                double dx = now.x() - before.x();
+                double dz = now.z() - before.z();
+                if (dx * dx + dz * dz < AbstractVirtualEntity.RERANK_DISTANCE * AbstractVirtualEntity.RERANK_DISTANCE) {
+                    continue;
+                }
+            }
+            if (moved == null) {
+                moved = new ArrayList<>();
+            }
+            moved.add(viewerId);
+        }
+        if (moved != null) {
+            markBudgetsDirty(moved);
+        }
+    }
+
     public void markBudgetsDirty(Collection<UUID> viewerIds) {
         if (viewerIds == null || viewerIds.isEmpty()) {
             return;
@@ -635,9 +672,13 @@ public final class VirtualEntityManager {
         }
         Set<AbstractVirtualEntity> logical = playerLogicalViews.get(viewerId);
         if (logical == null || logical.isEmpty()) {
+            lastRankedAt.remove(viewerId);
             return;
         }
         PlayerSnapshot viewerPoint = spatialIndex.point(viewerId);
+        if (viewerPoint != null) {
+            lastRankedAt.put(viewerId, viewerPoint);
+        }
         boolean globallyBlocked = globalViewerBlacklist.contains(viewerId) || viewerPoint == null;
         boolean supportsDisplay = protocolGate.supportsDisplayEntities(viewerId);
 
@@ -653,6 +694,7 @@ public final class VirtualEntityManager {
                 continue;
             }
             EntityPosition pos = entity.position();
+            entity.markRanked(pos);
             if (!pos.sameWorld(viewerPoint.worldId())) {
                 entity.despawnFor(viewerId);
                 continue;
@@ -712,6 +754,7 @@ public final class VirtualEntityManager {
         pendingRemoves.remove(viewerId);
         inFlightRemoves.remove(viewerId);
         pendingDespawns.remove(viewerId);
+        lastRankedAt.remove(viewerId);
         Set<AbstractVirtualEntity> logical = playerLogicalViews.remove(viewerId);
         if (logical != null) {
             for (AbstractVirtualEntity entity : logical) {
@@ -767,6 +810,7 @@ public final class VirtualEntityManager {
         pendingDespawns.clear();
         activeEntities.clear();
         playerLogicalViews.clear();
+        lastRankedAt.clear();
         globalViewerBlacklist.clear();
     }
 }

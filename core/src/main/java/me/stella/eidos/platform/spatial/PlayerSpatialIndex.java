@@ -34,7 +34,7 @@ import java.util.logging.Logger;
  */
 public final class PlayerSpatialIndex {
 
-    public static final long DEFAULT_REFRESH_MILLIS = 500L;
+    public static final long DEFAULT_REFRESH_MILLIS = 100L;
 
     public static final class WorldSpatialSnapshot {
         public static final WorldSpatialSnapshot EMPTY = new WorldSpatialSnapshot(Map.of(), Map.of());
@@ -239,6 +239,7 @@ public final class PlayerSpatialIndex {
 
     private volatile boolean running;
     private volatile @Nullable Consumer<Collection<UUID>> movementListener;
+    private volatile @Nullable Consumer<WorldSpatialSnapshot> snapshotListener;
     private volatile WorldSpatialSnapshot currentSnapshot = WorldSpatialSnapshot.EMPTY;
 
     public PlayerSpatialIndex(PlatformBridge bridge, EidosExecutor executor, Logger logger) {
@@ -326,6 +327,22 @@ public final class PlayerSpatialIndex {
         if (listener != null && previous != null) {
             notifyMoved(listener, previous, published);
         }
+        Consumer<WorldSpatialSnapshot> publishedListener = snapshotListener;
+        if (publishedListener != null && published != null) {
+            try {
+                publishedListener.accept(published);
+            } catch (RuntimeException e) {
+                executor.reportUnhandled("PlayerSpatialIndex snapshot listener", e);
+            }
+        }
+    }
+
+    /**
+     * Registers a listener handed each snapshot a refresh publishes, after it is visible to queries. Runs on the
+     * refresh's virtual thread, never on the main thread. Pass {@code null} to remove it.
+     */
+    public void setSnapshotListener(@Nullable Consumer<WorldSpatialSnapshot> listener) {
+        this.snapshotListener = listener;
     }
 
     private void notifyMoved(Consumer<Collection<UUID>> listener,

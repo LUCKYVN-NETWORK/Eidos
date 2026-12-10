@@ -13,7 +13,7 @@ execution:
 
 spatial-index:
   # How often online player coordinates are snapshotted on the main thread (ms)
-  snapshot-period-millis: 500
+  snapshot-period-millis: 100
 
 virtual-entities:
   # Maximum non-pinned virtual entities rendered simultaneously per viewer

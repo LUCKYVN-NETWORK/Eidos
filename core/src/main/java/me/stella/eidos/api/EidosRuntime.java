@@ -94,6 +94,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
                 config.clientViewLimit(), config.defaultEntityExecutionMode()
         );
         this.spatialIndex.setMovementListener(entityManager::markBudgetsDirty);
+        this.spatialIndex.setSnapshotListener(entityManager::onSnapshotPublished);
         this.soundDispatcher = new PacketSoundDispatcher(
                 bridge, spatialIndex, executor, trafficShaper, logger,
                 config.defaultEffectExecutionMode(), config.maxSoundsPerTick()
