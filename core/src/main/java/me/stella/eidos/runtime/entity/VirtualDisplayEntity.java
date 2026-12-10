@@ -19,7 +19,8 @@ import java.util.Objects;
 public final class VirtualDisplayEntity extends AbstractVirtualEntity {
 
     private volatile Transform transform;
-    private volatile Transform previousSentTransform;
+    /** Diff base of the shared dirty-metadata packet: advanced only by a flush, never by a spawn or resync. */
+    private volatile Transform lastFlushedTransform;
     private volatile DisplayAppearance appearance;
     private volatile @Nullable TextAppearance textAppearance;
     private volatile @Nullable Material blockMaterial;
@@ -40,7 +41,7 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
                          DisplayAppearance initialAppearance) {
         super(manager, entityId, validateDisplayType(type), initialPosition);
         this.transform = Objects.requireNonNull(initialTransform, "initialTransform cannot be null");
-        this.previousSentTransform = this.transform;
+        this.lastFlushedTransform = this.transform;
         this.appearance = Objects.requireNonNull(initialAppearance, "initialAppearance cannot be null");
     }
 
@@ -123,7 +124,6 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
 
     @Override
     protected List<Object> buildSpawnPackets(EntityPosition at) {
-        this.previousSentTransform = transform;
         return bridge.createDisplaySpawnPackets(
                 entityId(), entityUuid(), type(), at,
                 transform, appearance, textAppearance,
@@ -137,11 +137,11 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
         if (transformDirty) {
             transformDirty = false;
             Transform next = this.transform;
-            Transform prev = this.previousSentTransform;
+            Transform prev = this.lastFlushedTransform;
             Object pkt = bridge.createDisplayTransformPacket(
                     entityId(), prev, next, next.interpolationDuration() > 0
             );
-            this.previousSentTransform = next;
+            this.lastFlushedTransform = next;
             if (pkt != null) {
                 packets.add(pkt);
             }
@@ -167,20 +167,17 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
         Object transformPkt = bridge.createDisplayTransformPacket(
                 entityId(), null, resyncTransform, resyncTransform.interpolationDuration() > 0
         );
-        this.previousSentTransform = current;
         if (transformPkt != null) {
             packets.add(transformPkt);
         }
         DisplayAppearance currentAppearance = this.appearance;
-        if (appearanceDirty || !DisplayAppearance.DEFAULT.equals(currentAppearance)) {
-            appearanceDirty = false;
+        if (!DisplayAppearance.DEFAULT.equals(currentAppearance)) {
             packets.add(bridge.createDisplayAppearancePacket(
                     entityId(), currentAppearance, resyncTransform.interpolationDuration()
             ));
         }
         TextAppearance currentText = this.textAppearance;
         if (currentText != null) {
-            textDirty = false;
             packets.add(bridge.createDisplayTextPacket(entityId(), currentText));
         }
         return packets;

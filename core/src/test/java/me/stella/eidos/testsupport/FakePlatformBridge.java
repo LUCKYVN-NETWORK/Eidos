@@ -107,6 +107,13 @@ public final class FakePlatformBridge implements PlatformBridge {
         return coalesceCalls.sum();
     }
 
+    /** Diff base ({@code previous}) of every display transform packet built, in build order; null = full state. */
+    private final List<Transform> transformDiffBases = new CopyOnWriteArrayList<>();
+
+    public List<Transform> transformDiffBases() {
+        return transformDiffBases;
+    }
+
     public void clearDeliveries() {
         deliveries.clear();
     }
@@ -299,6 +306,7 @@ public final class FakePlatformBridge implements PlatformBridge {
     @Nullable
     public Object createDisplayTransformPacket(int entityId, @Nullable Transform previous,
                                                Transform next, boolean startInterpolation) {
+        transformDiffBases.add(previous);
         return new PacketRecord("TRANSFORM_DISPLAY", entityId, next);
     }
 
