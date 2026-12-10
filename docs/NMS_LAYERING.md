@@ -107,3 +107,24 @@ class initialization, so one renamed accessor no longer turns the whole accessor
 - **Head rotation and passengers** still go through encode + `STREAM_CODEC.decode` because their only
   non-`Entity` constructors are private. Worth measuring; a `static final` method handle to the private
   buffer constructor would not avoid the buffer either.
+
+## Real-packet tests (`nms/v1_21_4`)
+
+The tests in `me.stella.eidos.nms.v1_21_4.ordering` and `SpawnHeadYawTest` build packets with the real 1.21.4
+constructors and apply them to a transcription of the client's handlers (`RealClient`). Booting the server
+registries needs the server's runtime libraries, which are not part of the build. They are read from
+`libs/nms/test-libs/` (git-ignored) and the tests are **skipped**, not failed, when
+`libs/nms/test-libs/_classpath.jar` is absent, so the normal offline build passes on any machine.
+
+To assemble `test-libs`:
+
+1. Copy the libraries the server bundle ships (the `libraries/` tree of the Paperclip/Leaf 1.21.4 bundle, plus
+   `versions/` jars it names) flat into `libs/nms/test-libs/`.
+2. Create `libs/nms/test-libs/_classpath.jar`, a jar with no classes whose `META-INF/MANIFEST.MF` has a
+   `Class-Path:` entry naming each jar copied above (relative file names, space separated). Surefire appends it
+   to the test classpath, and it takes precedence for `netty-buffer`, `netty-common`, `log4j-api` and
+   `paper-api`, which the module's POM excludes from the test classpath.
+3. Run `mvn -B -o "-Dcook.skip=true" -pl nms/v1_21_4 -am test`; the reports show the tests as run instead of skipped.
+
+`target/ordering-results.txt`, `ordering-random.txt` and `ordering-stall.txt` list, for each scenario, the
+packets the client received in delivery order and the final position and metadata error.
