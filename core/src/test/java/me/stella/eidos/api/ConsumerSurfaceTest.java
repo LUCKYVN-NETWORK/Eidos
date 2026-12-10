@@ -1,0 +1,66 @@
+package me.stella.eidos.api;
+
+import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.EngineExecutor;
+import me.stella.eidos.platform.spatial.PlayerLocator;
+import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
+import org.junit.jupiter.api.Test;
+
+import java.lang.reflect.Method;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** The types plugins receive must not expose engine lifecycle or engine-only members. */
+class ConsumerSurfaceTest {
+
+    private static Set<String> names(Class<?> type) {
+        return java.util.Arrays.stream(type.getMethods()).map(Method::getName).collect(Collectors.toSet());
+    }
+
+    @Test
+    void consumerExecutorHasNoEngineLifecycle() {
+        Set<String> names = names(EidosExecutor.class);
+        for (String engineOnly : new String[]{"close", "markShuttingDown", "isClosed", "reportUnhandled",
+                "tryExecute", "transition"}) {
+            assertFalse(names.contains(engineOnly), engineOnly + " must not be on EidosExecutor");
+        }
+        assertFalse(AutoCloseable.class.isAssignableFrom(EidosExecutor.class));
+    }
+
+    @Test
+    void engineExecutorCarriesTheLifecycle() {
+        assertTrue(EidosExecutor.class.isAssignableFrom(EngineExecutor.class));
+        Set<String> names = names(EngineExecutor.class);
+        for (String member : new String[]{"close", "markShuttingDown", "isClosed", "reportUnhandled", "tryExecute"}) {
+            assertTrue(names.contains(member), member);
+        }
+    }
+
+    @Test
+    void serviceHasNoEngineHandlesOrAliases() {
+        Set<String> names = names(EidosService.class);
+        for (String removed : new String[]{"executor", "spatialIndex", "hudBridge", "worldBridge", "itemNbtBridge"}) {
+            assertFalse(names.contains(removed), removed + " must not be on EidosService");
+        }
+        assertEquals(PlayerLocator.class, methodReturn(EidosService.class, "players"));
+    }
+
+    @Test
+    void playerLocatorOnlyHasQueries() {
+        assertEquals(Set.of("point", "size", "nearby"), names(PlayerLocator.class));
+        assertTrue(PlayerLocator.class.isAssignableFrom(PlayerSpatialIndex.class));
+    }
+
+    private static Class<?> methodReturn(Class<?> type, String name) {
+        for (Method method : type.getMethods()) {
+            if (method.getName().equals(name)) {
+                return method.getReturnType();
+            }
+        }
+        throw new AssertionError("no method " + name);
+    }
+}

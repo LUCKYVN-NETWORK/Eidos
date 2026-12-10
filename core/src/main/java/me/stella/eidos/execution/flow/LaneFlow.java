@@ -1,6 +1,7 @@
 package me.stella.eidos.execution.flow;
 
 import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.contract.TaskHandle;
 
@@ -163,7 +164,7 @@ public final class LaneFlow<I, O> {
     /**
      * Starts this flow on {@code executor} with {@code input}. Equivalent to {@link EidosExecutor#start}.
      */
-    public TaskHandle<O> startOn(EidosExecutor executor, I input) {
+    public TaskHandle<O> startOn(EngineExecutor executor, I input) {
         return LaneFlowRun.start(executor, nodes, input);
     }
 
@@ -172,7 +173,7 @@ public final class LaneFlow<I, O> {
      * blocking. A failed or cancelled source counts as a failure before the first item, so only
      * {@link #exceptionally} handlers run.
      */
-    public TaskHandle<O> startAfter(EidosExecutor executor, CompletionStage<? extends I> source) {
+    public TaskHandle<O> startAfter(EngineExecutor executor, CompletionStage<? extends I> source) {
         return LaneFlowRun.startAfter(executor, nodes, source);
     }
 
@@ -180,10 +181,10 @@ public final class LaneFlow<I, O> {
      * Runs this flow on {@code executor} with {@code input} without a result future or handle. The run
      * cannot be cancelled. A failure no {@link #exceptionally} item handles, including a rejecting lane or
      * an engine closing while the run is queued, goes to {@code onFailure} if given, otherwise to
-     * {@link EidosExecutor#reportUnhandled}. {@code onFailure} runs on whichever thread ends the run and
+     * {@link EngineExecutor#reportUnhandled}. {@code onFailure} runs on whichever thread ends the run and
      * must not block.
      */
-    public void fireOn(EidosExecutor executor, I input, @Nullable Consumer<? super Throwable> onFailure) {
+    public void fireOn(EngineExecutor executor, I input, @Nullable Consumer<? super Throwable> onFailure) {
         LaneFlowRun.fire(Objects.requireNonNull(executor, "executor"), nodes, input, onFailure);
     }
 

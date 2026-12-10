@@ -1,7 +1,7 @@
 package me.stella.eidos.execution.engine;
 
 import me.stella.eidos.execution.contract.AbandonableTask;
-import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.contract.ExecutionContext;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.contract.SyncDispatcher;
@@ -41,7 +41,7 @@ import java.util.logging.Logger;
  * Three-lane execution engine isolating timing triggers, bounded CPU async pools,
  * Java 21 virtual threads, and main-thread Bukkit dispatch.
  */
-public final class ResilientExecutionEngine implements EidosExecutor {
+public final class ResilientExecutionEngine implements EngineExecutor {
 
     private final Logger logger;
     private final SyncDispatcher syncDispatcher;

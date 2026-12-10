@@ -5,15 +5,16 @@ import me.stella.eidos.execution.flow.LaneFlow;
 import java.time.Duration;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
-import java.util.Objects;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * Unified execution contract parameterized by {@link ExecutionMode}.
+ * Execution contract handed to plugins, parameterized by {@link ExecutionMode}. Every method names the lane its
+ * work runs on. Plugins obtain it from {@code EidosScope#executor()}, which owns what it runs; engine lifecycle
+ * lives on {@link EngineExecutor} and is not reachable through this type.
  */
-public interface EidosExecutor extends AutoCloseable {
+public interface EidosExecutor {
 
     boolean isMainThread();
 
@@ -38,80 +39,47 @@ public interface EidosExecutor extends AutoCloseable {
         return submit(mode, task).status();
     }
 
-    void execute(ExecutionMode mode, Runnable task);
-
     /**
-     * Hands {@code task} to {@code mode} as-is, without class loader propagation, and reports whether the lane
-     * accepted it. Returns {@code false} when the engine is closed or shutting down, the lane rejects the task,
-     * or the main thread is unavailable for {@code SYNC}. The task must not throw: a {@code SYNC} task run in
-     * place on the main thread that throws is also reported as not accepted.
-     * <p>
-     * An accepted task can still be dropped unrun if the engine closes while it is queued; implement
-     * {@link AbandonableTask} to be told.
+     * Runs {@code task} on {@code mode} without a result handle. A failure in the task is reported to the
+     * engine's log, not to the caller.
+     *
+     * @throws java.util.concurrent.RejectedExecutionException when this is a scope's executor and the scope is
+     *                                                         closed. The shared engine drops the task
+     *                                                         silently while it shuts down.
      */
-    default boolean tryExecute(ExecutionMode mode, Runnable task) {
-        if (isClosed()) {
-            return false;
-        }
-        execute(mode, task);
-        return true;
-    }
+    void execute(ExecutionMode mode, Runnable task);
 
     /**
      * Starts {@code flow} with {@code input}. See {@link LaneFlow} for lane hand-off, failure and cancellation
      * behavior.
      */
-    default <I, O> TaskHandle<O> start(LaneFlow<I, O> flow, I input) {
-        return flow.startOn(this, input);
-    }
+    <I, O> TaskHandle<O> start(LaneFlow<I, O> flow, I input);
 
     /**
      * Starts an input-less {@code flow}, typically one created with {@link LaneFlow#supply} or
      * {@link LaneFlow#run}.
      */
-    default <O> TaskHandle<O> start(LaneFlow<Void, O> flow) {
-        return flow.startOn(this, null);
-    }
+    <O> TaskHandle<O> start(LaneFlow<Void, O> flow);
 
     /**
-     * Runs {@code flow} with {@code input} and no result future; unhandled failures go to
-     * {@link #reportUnhandled}. See {@link LaneFlow#fireOn}.
+     * Runs {@code flow} with {@code input} and no result future; unhandled failures are logged. See
+     * {@link LaneFlow#fireOn}.
      */
-    default <I> void fire(LaneFlow<I, ?> flow, I input) {
-        flow.fireOn(this, input, null);
-    }
+    <I> void fire(LaneFlow<I, ?> flow, I input);
 
-    /**
-     * Runs an input-less {@code flow} with no result future; unhandled failures go to {@link #reportUnhandled}.
-     */
-    default void fire(LaneFlow<Void, ?> flow) {
-        flow.fireOn(this, null, null);
-    }
+    /** Runs an input-less {@code flow} with no result future; unhandled failures are logged. */
+    void fire(LaneFlow<Void, ?> flow);
 
     /**
      * Runs {@code flow} with {@code input} and no result future; unhandled failures, including rejection by a
      * lane, go to {@code onFailure} on whichever thread ends the run.
      */
-    default <I> void fire(LaneFlow<I, ?> flow, I input, Consumer<? super Throwable> onFailure) {
-        flow.fireOn(this, input, Objects.requireNonNull(onFailure, "onFailure"));
-    }
-
-    /**
-     * Receives failures nobody else handles, such as from {@link #fire} runs. The default hands them to the
-     * calling thread's uncaught exception handler; implementations log them.
-     */
-    default void reportUnhandled(String source, Throwable failure) {
-        Thread thread = Thread.currentThread();
-        thread.getUncaughtExceptionHandler().uncaughtException(thread,
-                new IllegalStateException("Unhandled failure in " + source, failure));
-    }
+    <I> void fire(LaneFlow<I, ?> flow, I input, Consumer<? super Throwable> onFailure);
 
     /**
      * Starts {@code flow} with the value of {@code source} once it completes, without blocking.
      */
-    default <I, O> TaskHandle<O> startAfter(LaneFlow<I, O> flow, CompletionStage<? extends I> source) {
-        return flow.startAfter(this, source);
-    }
+    <I, O> TaskHandle<O> startAfter(LaneFlow<I, O> flow, CompletionStage<? extends I> source);
 
     /**
      * One-off lane switch: when {@code source} completes, applies {@code fn} to its value on {@code lane} and
@@ -124,17 +92,7 @@ public interface EidosExecutor extends AutoCloseable {
     default <T, R> CompletableFuture<R> switchLane(CompletionStage<T> source,
                                                    ExecutionMode lane,
                                                    Function<? super T, ? extends R> fn) {
-        return LaneFlow.<T>input().<R>thenApply(lane, fn).startAfter(this, source).status();
-    }
-
-    /**
-     * @deprecated renamed to {@link #switchLane}, which has the same behavior.
-     */
-    @Deprecated(forRemoval = true)
-    default <T, R> CompletableFuture<R> transition(CompletableFuture<T> future,
-                                                   ExecutionMode targetMode,
-                                                   Function<T, R> mapper) {
-        return switchLane(future, targetMode, mapper);
+        return startAfter(LaneFlow.<T>input().<R>thenApply(lane, fn), source).status();
     }
 
     TaskHandle<Void> schedule(ExecutionMode mode, Duration delay, Runnable task);
@@ -146,17 +104,4 @@ public interface EidosExecutor extends AutoCloseable {
     TaskHandle<Void> scheduleWithFixedDelay(ExecutionMode mode, Duration initialDelay, Duration delay, Runnable task);
 
     TaskMetrics metrics();
-
-    boolean isClosed();
-
-    void markShuttingDown();
-
-    /**
-     * Stops every lane. Statuses of work that had not started complete exceptionally with
-     * {@link java.util.concurrent.RejectedExecutionException}; for one-shot work that failure means the task
-     * never ran. Periodic statuses complete the same way once they stop. Work already running is interrupted
-     * and settles its own status.
-     */
-    @Override
-    void close();
 }

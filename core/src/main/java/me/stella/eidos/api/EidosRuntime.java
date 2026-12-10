@@ -6,7 +6,7 @@ import me.stella.eidos.effects.particle.PacketParticleDispatcher;
 import me.stella.eidos.effects.particle.ParticleDispatcher;
 import me.stella.eidos.effects.sound.PacketSoundDispatcher;
 import me.stella.eidos.effects.sound.SoundDispatcher;
-import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.contract.SyncDispatcher;
 import me.stella.eidos.execution.engine.BukkitSyncDispatcher;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
@@ -23,12 +23,14 @@ import me.stella.eidos.platform.network.PacketFrame;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
 import me.stella.eidos.platform.network.SwiftNetworkProfile;
 import me.stella.eidos.platform.network.ViewerBackpressure;
+import me.stella.eidos.platform.spatial.PlayerLocator;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
 import me.stella.eidos.runtime.tracking.VirtualEntityManager;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.Plugin;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
 import java.time.Duration;
@@ -204,8 +206,9 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         shutdown();
     }
 
-    @Override
-    public EidosExecutor executor() {
+    /** The shared engine, for the bootstrap and tests. Plugins use {@code scope(plugin).executor()}. */
+    @ApiStatus.Internal
+    public EngineExecutor engine() {
         return executor;
     }
 
@@ -225,7 +228,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
     }
 
     @Override
-    public PlayerSpatialIndex spatialIndex() {
+    public PlayerLocator players() {
         return spatialIndex;
     }
 

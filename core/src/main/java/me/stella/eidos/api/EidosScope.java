@@ -33,7 +33,7 @@ public interface EidosScope extends AutoCloseable {
     /** False once closing has started. */
     boolean isOpen();
 
-    /** Executor whose work belongs to this scope; closing it closes only this scope's share. */
+    /** Executor whose work belongs to this scope. It stops with the scope; it has no close of its own. */
     EidosExecutor executor();
 
     /**

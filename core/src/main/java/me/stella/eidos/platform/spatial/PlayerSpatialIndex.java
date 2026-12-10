@@ -1,7 +1,7 @@
 package me.stella.eidos.platform.spatial;
 
 import me.stella.eidos.execution.primitive.AtomicSlot;
-import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.contract.TaskHandle;
 import me.stella.eidos.execution.flow.LaneFlow;
@@ -11,6 +11,7 @@ import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
 import java.time.Duration;
@@ -32,7 +33,7 @@ import java.util.logging.Logger;
  * Thread-safe, chunk-bucketed immutable snapshot of online player coordinates and connection handles.
  * Off-thread dispatchers query this index without ever touching Bukkit APIs.
  */
-public final class PlayerSpatialIndex {
+public final class PlayerSpatialIndex implements PlayerLocator {
 
     public static final long DEFAULT_REFRESH_MILLIS = 100L;
 
@@ -219,7 +220,7 @@ public final class PlayerSpatialIndex {
     }
 
     private final PlatformBridge bridge;
-    private final EidosExecutor executor;
+    private final EngineExecutor executor;
     private final long refreshPeriodMillis;
     private final Object updateLock = new Object();
     private final AtomicBoolean refreshInFlight = new AtomicBoolean(false);
@@ -242,18 +243,18 @@ public final class PlayerSpatialIndex {
     private volatile @Nullable Consumer<WorldSpatialSnapshot> snapshotListener;
     private volatile WorldSpatialSnapshot currentSnapshot = WorldSpatialSnapshot.EMPTY;
 
-    public PlayerSpatialIndex(PlatformBridge bridge, EidosExecutor executor, Logger logger) {
+    public PlayerSpatialIndex(PlatformBridge bridge, EngineExecutor executor, Logger logger) {
         this(bridge, executor, logger, DEFAULT_REFRESH_MILLIS);
     }
 
-    public PlayerSpatialIndex(PlatformBridge bridge, EidosExecutor executor, Logger logger, long refreshPeriodMillis) {
+    public PlayerSpatialIndex(PlatformBridge bridge, EngineExecutor executor, Logger logger, long refreshPeriodMillis) {
         this(bridge, executor, logger, refreshPeriodMillis, null);
     }
 
     /**
      * @param capture reads online players on the main thread; {@code null} reads them from Bukkit
      */
-    PlayerSpatialIndex(PlatformBridge bridge, EidosExecutor executor, Logger logger, long refreshPeriodMillis,
+    PlayerSpatialIndex(PlatformBridge bridge, EngineExecutor executor, Logger logger, long refreshPeriodMillis,
                        @Nullable Supplier<List<PlayerSnapshot>> capture) {
         this.bridge = Objects.requireNonNull(bridge, "bridge cannot be null");
         this.executor = Objects.requireNonNull(executor, "executor cannot be null");
@@ -266,6 +267,7 @@ public final class PlayerSpatialIndex {
                 .thenAccept(ExecutionMode.VIRTUAL, this::publishRefresh);
     }
 
+    @ApiStatus.Internal
     public void start() {
         running = true;
         refreshNow();
@@ -277,6 +279,7 @@ public final class PlayerSpatialIndex {
         ));
     }
 
+    @ApiStatus.Internal
     public void refreshNow() {
         if (!running || executor.isClosed()) {
             return;
@@ -304,6 +307,7 @@ public final class PlayerSpatialIndex {
      * main thread, and costs O(online players) per refresh. Players who only moved within a chunk, joined or
      * left are not reported. Pass {@code null} to remove it.
      */
+    @ApiStatus.Internal
     public void setMovementListener(@Nullable Consumer<Collection<UUID>> listener) {
         this.movementListener = listener;
     }
@@ -341,6 +345,7 @@ public final class PlayerSpatialIndex {
      * Registers a listener handed each snapshot a refresh publishes, after it is visible to queries. Runs on the
      * refresh's virtual thread, never on the main thread. Pass {@code null} to remove it.
      */
+    @ApiStatus.Internal
     public void setSnapshotListener(@Nullable Consumer<WorldSpatialSnapshot> listener) {
         this.snapshotListener = listener;
     }
@@ -449,6 +454,7 @@ public final class PlayerSpatialIndex {
         return next;
     }
 
+    @ApiStatus.Internal
     public void seedPlayer(Player player) {
         if (player == null || !player.isOnline()) {
             return;
@@ -468,6 +474,7 @@ public final class PlayerSpatialIndex {
      * Adds or moves a player to {@code at} instead of where the player currently is; for a teleport event,
      * which fires while the player is still at the origin. Visible to queries as soon as this returns.
      */
+    @ApiStatus.Internal
     public void seedPlayer(Player player, Location at) {
         if (player == null || at == null || !player.isOnline()) {
             return;
@@ -491,6 +498,7 @@ public final class PlayerSpatialIndex {
     }
 
     /** The chunks each viewer's client holds; see {@link ViewerChunkTracker}. */
+    @ApiStatus.Internal
     public ViewerChunkTracker chunks() {
         return chunkTracker;
     }
@@ -501,6 +509,7 @@ public final class PlayerSpatialIndex {
      * chunks within the player's send view distance (plus one) of its current chunk. A player with none sampled
      * stays untracked.
      */
+    @ApiStatus.Internal
     public void seedSentChunks(Player player) {
         if (player == null || !player.isOnline()) {
             return;
@@ -527,6 +536,7 @@ public final class PlayerSpatialIndex {
         }
     }
 
+    @ApiStatus.Internal
     public void removePlayer(UUID playerId) {
         if (playerId == null) {
             return;
@@ -537,6 +547,7 @@ public final class PlayerSpatialIndex {
         }
     }
 
+    @ApiStatus.Internal
     public void setSnapshot(Map<UUID, PlayerSnapshot> nextSnapshot) {
         synchronized (updateLock) {
             currentSnapshot = WorldSpatialSnapshot.fromMap(nextSnapshot);
@@ -544,23 +555,28 @@ public final class PlayerSpatialIndex {
         }
     }
 
+    @ApiStatus.Internal
     public WorldSpatialSnapshot snapshot() {
         return currentSnapshot;
     }
 
+    @Override
     @Nullable
     public PlayerSnapshot point(UUID playerId) {
         return currentSnapshot.point(playerId);
     }
 
+    @Override
     public int size() {
         return currentSnapshot.size();
     }
 
+    @Override
     public List<UUID> nearby(UUID worldId, double x, double y, double z, double radius) {
         return currentSnapshot.nearby(worldId, x, y, z, radius);
     }
 
+    @ApiStatus.Internal
     public void shutdown() {
         running = false;
         refreshTask.cleanupAndClear(TaskHandle::cancel);
