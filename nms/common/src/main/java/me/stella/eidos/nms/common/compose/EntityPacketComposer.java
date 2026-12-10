@@ -207,6 +207,35 @@ public final class EntityPacketComposer {
         return writeText(packets.metadata(entityId, 5), text).build();
     }
 
+    /**
+     * Content update for a block or item display. A block display with no block resolves to air so a cleared block
+     * replaces the old one on the client; an item display with no stack writes an empty one. Returns {@code null}
+     * for text displays, whose content goes through {@link #displayText}.
+     */
+    @Nullable
+    public Object displayContent(int entityId, VirtualEntityType type, @Nullable Material blockMaterial,
+                                @Nullable String blockData, @Nullable ItemStack item, int itemDisplayContext) {
+        if (type == VirtualEntityType.BLOCK_DISPLAY) {
+            return packets.metadata(entityId, 1)
+                    .putBlockState(MetaField.BLOCK_DISPLAY_STATE, blockMaterial != null ? blockMaterial : Material.AIR,
+                            blockData)
+                    .build();
+        }
+        if (type == VirtualEntityType.ITEM_DISPLAY) {
+            return packets.metadata(entityId, 2)
+                    .putItem(MetaField.ITEM_DISPLAY_STACK, item)
+                    .putDisplayContext(MetaField.ITEM_DISPLAY_CONTEXT, itemDisplayContext)
+                    .build();
+        }
+        return null;
+    }
+
+    public Object displayTeleportDuration(int entityId, int teleportDuration) {
+        return packets.metadata(entityId, 1)
+                .putInt(MetaField.DISPLAY_POS_ROT_DURATION, Math.max(0, teleportDuration))
+                .build();
+    }
+
     private static MetadataWriter writeText(MetadataWriter data, TextAppearance text) {
         return data
                 .putComponent(MetaField.TEXT_DISPLAY_TEXT, text.text())

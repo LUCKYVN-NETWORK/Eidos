@@ -32,6 +32,10 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
     private volatile boolean transformDirty;
     private volatile boolean appearanceDirty;
     private volatile boolean textDirty;
+    private volatile boolean contentDirty;
+    private volatile boolean teleportDurationDirty;
+    /** Set once the duration changes after construction, so a resync resets a client that saw an older value. */
+    private volatile boolean teleportDurationChanged;
 
     public VirtualDisplayEntity(VirtualEntityManager manager,
                          int entityId,
@@ -101,25 +105,49 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
         markMetadataDirty();
     }
 
+    /**
+     * Sets the block of a {@code BLOCK_DISPLAY}; viewers that already see the entity get the new block with the
+     * next flush. {@code blockData} wins over {@code material}; both {@code null} shows air.
+     */
     public void setBlock(@Nullable Material material, @Nullable String blockData) {
+        if (this.blockMaterial == material && Objects.equals(this.blockData, blockData)) {
+            return;
+        }
         this.blockMaterial = material;
         this.blockData = blockData;
+        this.contentDirty = true;
         markMetadataDirty();
     }
 
+    /**
+     * Sets the stack and display context of an {@code ITEM_DISPLAY}; viewers that already see the entity get the
+     * change with the next flush. A {@code null} item shows nothing.
+     */
     public void setItem(@Nullable ItemStack item, int itemDisplayContext) {
+        if (this.itemDisplayContext == itemDisplayContext && Objects.equals(this.item, item)) {
+            return;
+        }
         this.item = item == null ? null : item.clone();
         this.itemDisplayContext = itemDisplayContext;
+        this.contentDirty = true;
         markMetadataDirty();
     }
 
+    /** Ticks the client interpolates position changes over; sent to viewers that already see the entity. */
     public void setTeleportDuration(int teleportDuration) {
-        this.teleportDuration = Math.max(0, teleportDuration);
+        int next = Math.max(0, teleportDuration);
+        if (next == this.teleportDuration) {
+            return;
+        }
+        this.teleportDuration = next;
+        this.teleportDurationChanged = true;
+        this.teleportDurationDirty = true;
+        markMetadataDirty();
     }
 
     @Override
     protected int metadataFingerprint() {
-        return Objects.hash(transform, appearance, textAppearance, blockMaterial, blockData, item, itemDisplayContext);
+        return Objects.hash(transform, appearance, textAppearance, blockMaterial, blockData, item, itemDisplayContext, teleportDuration);
     }
 
     @Override
@@ -154,6 +182,14 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
             textDirty = false;
             packets.add(bridge.createDisplayTextPacket(entityId(), textAppearance));
         }
+        if (contentDirty) {
+            contentDirty = false;
+            addContent(packets);
+        }
+        if (teleportDurationDirty) {
+            teleportDurationDirty = false;
+            packets.add(bridge.createDisplayTeleportDurationPacket(entityId(), teleportDuration));
+        }
         return packets;
     }
 
@@ -180,6 +216,19 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
         if (currentText != null) {
             packets.add(bridge.createDisplayTextPacket(entityId(), currentText));
         }
+        addContent(packets);
+        if (teleportDuration > 0 || teleportDurationChanged) {
+            packets.add(bridge.createDisplayTeleportDurationPacket(entityId(), teleportDuration));
+        }
         return packets;
+    }
+
+    private void addContent(List<Object> packets) {
+        Object content = bridge.createDisplayContentPacket(
+                entityId(), type(), blockMaterial, blockData, item, itemDisplayContext
+        );
+        if (content != null) {
+            packets.add(content);
+        }
     }
 }
