@@ -56,7 +56,7 @@ public record ArmorStandState(
 
     private static final float[] ZERO_POSE = {0.0f, 0.0f, 0.0f};
 
-    /** A visible, normal-size stand with zero poses, no equipment and no passengers. */
+    /** The builder defaults: invisible marker stand, no base plate, no gravity, normal size, zero poses, no equipment or passengers. */
     public static final ArmorStandState DEFAULT = builder().build();
 
     public ArmorStandState {
@@ -177,7 +177,7 @@ public record ArmorStandState(
         return new Builder();
     }
 
-    /** Builder for {@link ArmorStandState}; unset parts keep their defaults. */
+    /** Builder for {@link ArmorStandState}; unset parts keep the defaults of {@link #DEFAULT}. */
     public static final class Builder {
         private boolean small;
         private boolean marker = true;
