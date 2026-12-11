@@ -135,7 +135,8 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
 
     @Override
     public final void setPosition(EntityPosition newPosition) {
-        if (destroyed || newPosition == null) {
+        Objects.requireNonNull(newPosition, "position cannot be null");
+        if (destroyed) {
             return;
         }
         if (applyPosition(newPosition)) {
@@ -145,7 +146,8 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
 
     @Override
     public final void setPositionFast(EntityPosition newPosition) {
-        if (destroyed || newPosition == null) {
+        Objects.requireNonNull(newPosition, "position cannot be null");
+        if (destroyed) {
             return;
         }
         if (applyPosition(newPosition)) {
@@ -242,7 +244,8 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
 
     @Override
     public final void addViewer(UUID playerId) {
-        if (destroyed || playerId == null) {
+        Objects.requireNonNull(playerId, "playerId cannot be null");
+        if (destroyed) {
             return;
         }
         if (logicalViewers.add(playerId)) {
@@ -253,9 +256,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
 
     @Override
     public final void removeViewer(UUID playerId) {
-        if (playerId == null) {
-            return;
-        }
+        Objects.requireNonNull(playerId, "playerId cannot be null");
         if (logicalViewers.remove(playerId)) {
             syncLogicalRegistration(playerId);
             pinnedViewers.remove(playerId);
@@ -297,7 +298,8 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
 
     @Override
     public final void pinViewer(UUID playerId) {
-        if (destroyed || playerId == null) {
+        Objects.requireNonNull(playerId, "playerId cannot be null");
+        if (destroyed) {
             return;
         }
         if (pinnedViewers.add(playerId)) {
@@ -307,7 +309,8 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
 
     @Override
     public final void unpinViewer(UUID playerId) {
-        if (playerId != null && pinnedViewers.remove(playerId)) {
+        Objects.requireNonNull(playerId, "playerId cannot be null");
+        if (pinnedViewers.remove(playerId)) {
             manager.markBudgetDirty(playerId);
         }
     }
@@ -324,9 +327,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
 
     @Override
     public final void setViewerBlacklisted(UUID playerId, boolean blacklisted) {
-        if (playerId == null) {
-            return;
-        }
+        Objects.requireNonNull(playerId, "playerId cannot be null");
         boolean changed = blacklisted ? instanceBlacklist.add(playerId) : instanceBlacklist.remove(playerId);
         if (changed) {
             manager.markBudgetDirty(playerId);

@@ -69,7 +69,7 @@ public interface VirtualEntity {
      * render ranges are re-evaluated. Moving to the current position sends nothing. Moving to another world
      * despawns it for viewers in the old world and spawns it for viewers in the new one.
      *
-     * @param position the new position, not null (a {@code null} is ignored)
+     * @param position the new position, not null
      */
     void setPosition(EntityPosition position);
 
@@ -79,7 +79,7 @@ public interface VirtualEntity {
      * (ideal for animations around fixed viewers); a smaller move leaves visibility as it is. The move itself
      * is sent to current viewers as usual.
      *
-     * @param position the new position, not null (a {@code null} is ignored)
+     * @param position the new position, not null
      */
     void setPositionFast(EntityPosition position);
 
@@ -129,7 +129,7 @@ public interface VirtualEntity {
      * spawned for them (now or as soon as they are online, in range and have the chunk). Adding a viewer twice
      * does nothing.
      *
-     * @param playerId the player's UUID (a {@code null} is ignored)
+     * @param playerId the player's UUID
      */
     void addViewer(UUID playerId);
 
@@ -137,7 +137,7 @@ public interface VirtualEntity {
      * Removes {@code playerId} as a logical viewer and despawns the entity for them. Also clears the player's
      * pin and per-entity blacklist entry for this entity.
      *
-     * @param playerId the player's UUID (a {@code null} is ignored)
+     * @param playerId the player's UUID
      */
     void removeViewer(UUID playerId);
 
@@ -160,14 +160,14 @@ public interface VirtualEntity {
      * spawned for them wherever they are in the same world. The viewer must still be a logical viewer, not
      * blacklisted, and in the entity's world.
      *
-     * @param playerId the player's UUID (a {@code null} is ignored)
+     * @param playerId the player's UUID
      */
     void pinViewer(UUID playerId);
 
     /**
      * Ends {@link #pinViewer} for {@code playerId}; normal range rules apply again.
      *
-     * @param playerId the player's UUID (a {@code null} is ignored)
+     * @param playerId the player's UUID
      */
     void unpinViewer(UUID playerId);
 
@@ -175,7 +175,7 @@ public interface VirtualEntity {
      * Hides this entity from {@code playerId} (or lifts that) without touching other viewers or the global
      * blacklist. Cleared by {@link #removeViewer}.
      *
-     * @param playerId    the player's UUID (a {@code null} is ignored)
+     * @param playerId    the player's UUID
      * @param blacklisted {@code true} to hide it from that player
      */
     void setViewerBlacklisted(UUID playerId, boolean blacklisted);
