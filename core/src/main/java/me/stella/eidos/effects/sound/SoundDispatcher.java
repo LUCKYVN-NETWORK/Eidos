@@ -1,10 +1,12 @@
 package me.stella.eidos.effects.sound;
 
+import me.stella.eidos.runtime.model.EntityPosition;
 import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.World;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -75,6 +77,20 @@ public interface SoundDispatcher {
     }
 
     /**
+     * Same as {@link #dispense(Location, SoundRequest, double)} using an {@link EntityPosition}.
+     *
+     * @param position where the sound plays, not null
+     * @param request  what to play, not null
+     * @param range    audible range in blocks; a non-positive or NaN range plays to nobody
+     * @throws NullPointerException if {@code position} or {@code request} is null
+     */
+    default void dispense(EntityPosition position, SoundRequest request, double range) {
+        Objects.requireNonNull(position, "position cannot be null");
+        Objects.requireNonNull(request, "request cannot be null");
+        dispense(position.worldId(), position.x(), position.y(), position.z(), request, range);
+    }
+
+    /**
      * Same as {@link #dispense(Location, SoundRequest, double)} for callers that hold no {@link Location}
      * (for example off the main thread).
      *
@@ -126,6 +142,20 @@ public interface SoundDispatcher {
             return CompletableFuture.completedFuture(0);
         }
         return dispenseTo(players, world.getUID(), location.getX(), location.getY(), location.getZ(), request);
+    }
+
+    /**
+     * Plays {@code request} to one player at their own current position. See
+     * {@link #dispenseTo(Collection, SoundRequest)}.
+     *
+     * @param player  recipient by id, not null
+     * @param request what to play, not null
+     * @return a future with {@code 1} if handed to the traffic shaper, or {@code 0} if offline or shut down
+     * @throws NullPointerException if {@code player} or {@code request} is null
+     */
+    default CompletableFuture<Integer> dispenseTo(UUID player, SoundRequest request) {
+        Objects.requireNonNull(player, "player cannot be null");
+        return dispenseTo(Collections.singletonList(player), request);
     }
 
     /**

@@ -13,6 +13,7 @@ import me.stella.eidos.platform.network.TrafficShaperConfig;
 import me.stella.eidos.platform.network.ConnectionTrafficShaper;
 import me.stella.eidos.platform.spatial.PlayerSnapshot;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
+import me.stella.eidos.runtime.model.EntityPosition;
 import me.stella.eidos.testsupport.FakePlatformBridge;
 import me.stella.eidos.testsupport.FakeSyncDispatcher;
 import org.bukkit.Location;
@@ -22,6 +23,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -180,8 +183,8 @@ class EffectsApiTest {
         assertThrows(NullPointerException.class, () -> sounds.dispense((Location) null, sound, 16.0));
         assertThrows(NullPointerException.class, () -> particles.dispense((Location) null, particle, 16.0));
         assertThrows(NullPointerException.class, () -> sounds.dispense(new Location(null, 0, 0, 0), (SoundRequest) null, 16.0));
-        assertThrows(NullPointerException.class, () -> sounds.dispenseTo(null, sound));
-        assertThrows(NullPointerException.class, () -> particles.dispenseTo(null, particle));
+        assertThrows(NullPointerException.class, () -> sounds.dispenseTo((List<UUID>) null, sound));
+        assertThrows(NullPointerException.class, () -> particles.dispenseTo((List<UUID>) null, particle));
         assertThrows(NullPointerException.class, () -> PositionedParticle.at(null, particle));
 
         Location unloaded = new Location(null, 0, 64, 0);
@@ -192,5 +195,53 @@ class EffectsApiTest {
         assertEquals(0, sounds.dispenseTo(List.of(UUID.randomUUID()), unloaded, sound).get(2, TimeUnit.SECONDS));
         assertNull(PositionedParticle.at(unloaded, particle));
         assertEquals(0, particles.deliverBatch(world, 0, 64, 0, List.of(), 16.0).get(2, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void nullRecipientsNanRangesClosedEngineAndConvenienceOverloadsAreHandled() throws Exception {
+        Map<UUID, PlayerSnapshot> snapshot = new HashMap<>();
+        UUID a = addPlayer(snapshot, 0, 64, 0);
+        UUID b = addPlayer(snapshot, 1, 64, 0);
+        spatialIndex.setSnapshot(snapshot);
+
+        SoundRequest sound = SoundRequest.ofKey("custom:null_safe", 1.0f, 1.0f);
+        ParticleRequest particle = ParticleRequest.of(Particle.FLAME, 1);
+
+        // Null recipients in collections are ignored, not thrown
+        assertEquals(2, sounds.dispenseTo(Arrays.asList(a, null, b), sound).get(2, TimeUnit.SECONDS));
+        assertEquals(2, sounds.dispenseTo(Arrays.asList(a, null, b), world, 0, 64, 0, sound).get(2, TimeUnit.SECONDS));
+        assertEquals(0, sounds.dispenseTo(Collections.singletonList(null), sound).get(2, TimeUnit.SECONDS));
+
+        var pFuture = particles.dispenseTo(Arrays.asList(a, null, b), particle);
+        particles.flushNow();
+        assertEquals(2, pFuture.get(2, TimeUnit.SECONDS));
+        assertEquals(0, particles.dispenseTo(Collections.singletonList(null), particle).get(2, TimeUnit.SECONDS));
+
+        // NaN and non-positive ranges queue nothing
+        sounds.dispense(world, 0, 64, 0, sound, Double.NaN);
+        sounds.dispense(world, 0, 64, 0, sound, 0.0);
+        sounds.dispense(world, 0, 64, 0, sound, -5.0);
+        assertEquals(0, sounds.pendingCount());
+        assertEquals(0, particles.deliverBatch(world, 0, 64, 0, List.of(particle), Double.NaN).get(2, TimeUnit.SECONDS));
+
+        // EntityPosition and single-player overloads
+        bridge.clearDeliveries();
+        sounds.dispense(EntityPosition.of(world, 0, 64, 0), sound, 16.0);
+        assertEquals(1, sounds.pendingCount());
+        assertEquals(1, sounds.dispenseTo(a, sound).get(2, TimeUnit.SECONDS));
+        particles.dispense(EntityPosition.of(world, 0, 64, 0), particle, 16.0);
+        var singleP = particles.dispenseTo(b, particle);
+        particles.flushNow();
+        assertEquals(1, singleP.get(2, TimeUnit.SECONDS));
+
+        assertThrows(NullPointerException.class, () -> sounds.dispense((EntityPosition) null, sound, 16.0));
+        assertThrows(NullPointerException.class, () -> sounds.dispenseTo((UUID) null, sound));
+        assertThrows(NullPointerException.class, () -> particles.dispense((EntityPosition) null, particle, 16.0));
+        assertThrows(NullPointerException.class, () -> particles.dispenseTo((UUID) null, particle));
+
+        // Engine closed while dispatcher still invoked completes with 0, never RejectedExecutionException
+        engine.close();
+        assertEquals(0, sounds.dispenseTo(List.of(a), sound).get(2, TimeUnit.SECONDS));
+        assertEquals(0, sounds.dispenseTo(List.of(a), world, 0, 64, 0, sound).get(2, TimeUnit.SECONDS));
     }
 }

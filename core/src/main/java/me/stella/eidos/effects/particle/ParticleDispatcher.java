@@ -1,5 +1,6 @@
 package me.stella.eidos.effects.particle;
 
+import me.stella.eidos.runtime.model.EntityPosition;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.World;
@@ -66,6 +67,20 @@ public interface ParticleDispatcher {
     }
 
     /**
+     * Same as {@link #dispense(Location, ParticleRequest, double)} using an {@link EntityPosition}.
+     *
+     * @param position where the particles appear, not null
+     * @param request  what to show, not null
+     * @param range    distance in blocks within which players receive it; a non-positive or NaN range reaches nobody
+     * @throws NullPointerException if {@code position} or {@code request} is null
+     */
+    default void dispense(EntityPosition position, ParticleRequest request, double range) {
+        Objects.requireNonNull(position, "position cannot be null");
+        Objects.requireNonNull(request, "request cannot be null");
+        dispense(position.worldId(), position.x(), position.y(), position.z(), request, range);
+    }
+
+    /**
      * Same as {@link #dispense(Location, ParticleRequest, double)} for callers that hold no {@link Location}
      * (for example off the main thread).
      *
@@ -125,6 +140,20 @@ public interface ParticleDispatcher {
      * @throws NullPointerException if {@code players} or {@code batch} is null
      */
     CompletableFuture<Integer> dispenseTo(Collection<UUID> players, Collection<PositionedParticle> batch);
+
+    /**
+     * Shows {@code request} to one player at their own position. See
+     * {@link #dispenseTo(Collection, ParticleRequest)}.
+     *
+     * @param player  recipient by id, not null
+     * @param request what to show, not null
+     * @return a future with {@code 1} if handed to the traffic shaper, or {@code 0} if offline or shut down
+     * @throws NullPointerException if {@code player} or {@code request} is null
+     */
+    default CompletableFuture<Integer> dispenseTo(UUID player, ParticleRequest request) {
+        Objects.requireNonNull(player, "player cannot be null");
+        return dispenseTo(Collections.singletonList(player), request);
+    }
 
     /**
      * Shows {@code request} to each listed player at that player's own position (taken from the latest

@@ -25,7 +25,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
@@ -180,7 +182,7 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
     public void dispense(UUID worldId, double x, double y, double z, SoundRequest request, double range) {
         Objects.requireNonNull(worldId, "worldId cannot be null");
         Objects.requireNonNull(request, "request cannot be null");
-        if (!running || range <= 0.0d) {
+        if (!running || !(range > 0.0d)) {
             return;
         }
         SoundKey key = new SoundKey(
@@ -206,8 +208,14 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
         if (!running || recipients.isEmpty()) {
             return CompletableFuture.completedFuture(0);
         }
-        List<UUID> targetsCopy = List.copyOf(recipients);
-        return executor.supply(executionMode, () -> {
+        List<UUID> targetsCopy = copyNonNull(recipients);
+        if (targetsCopy.isEmpty()) {
+            return CompletableFuture.completedFuture(0);
+        }
+        return supplyOrZero(() -> {
+            if (!running) {
+                return 0;
+            }
             PlayerSpatialIndex.WorldSpatialSnapshot snapshot = spatialIndex.snapshot();
             if (snapshot.size() == 0) {
                 return 0;
@@ -218,9 +226,6 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
             }
             int sent = 0;
             for (UUID uid : targetsCopy) {
-                if (uid == null) {
-                    continue;
-                }
                 PlayerSnapshot pt = snapshot.point(uid);
                 if (pt != null && worldId.equals(pt.worldId()) && deliverDirect(uid, pt, packet, request.priority())) {
                     sent++;
@@ -237,14 +242,17 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
         if (!running || players.isEmpty()) {
             return CompletableFuture.completedFuture(0);
         }
-        List<UUID> targetsCopy = List.copyOf(players);
-        return executor.supply(executionMode, () -> {
+        List<UUID> targetsCopy = copyNonNull(players);
+        if (targetsCopy.isEmpty()) {
+            return CompletableFuture.completedFuture(0);
+        }
+        return supplyOrZero(() -> {
+            if (!running) {
+                return 0;
+            }
             PlayerSpatialIndex.WorldSpatialSnapshot snapshot = spatialIndex.snapshot();
             int sent = 0;
             for (UUID uid : targetsCopy) {
-                if (uid == null) {
-                    continue;
-                }
                 PlayerSnapshot pt = snapshot.point(uid);
                 if (pt == null) {
                     continue;
@@ -256,6 +264,40 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
             }
             return sent;
         });
+    }
+
+    private static List<UUID> copyNonNull(Collection<UUID> source) {
+        List<UUID> out = new ArrayList<>(source.size());
+        for (UUID id : source) {
+            if (id != null) {
+                out.add(id);
+            }
+        }
+        return out;
+    }
+
+    private CompletableFuture<Integer> supplyOrZero(java.util.concurrent.Callable<Integer> task) {
+        try {
+            return executor.supply(executionMode, task).exceptionally(ex -> {
+                if (!running || isRejected(ex)) {
+                    return 0;
+                }
+                throw ex instanceof CompletionException ce ? ce : new CompletionException(ex);
+            });
+        } catch (RejectedExecutionException rejected) {
+            return CompletableFuture.completedFuture(0);
+        }
+    }
+
+    private static boolean isRejected(Throwable ex) {
+        Throwable current = ex;
+        while (current != null) {
+            if (current instanceof RejectedExecutionException) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     /** Hands one prebuilt packet to one viewer's traffic shaper, shedding it on a congested connection. */

@@ -134,7 +134,7 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
                                                    Collection<ParticleRequest> batch, double range) {
         Objects.requireNonNull(worldId, "worldId cannot be null");
         Objects.requireNonNull(batch, "batch cannot be null");
-        if (!running || batch.isEmpty() || range <= 0.0d) {
+        if (!running || batch.isEmpty() || !(range > 0.0d)) {
             return CompletableFuture.completedFuture(0);
         }
         List<ParticleRequest> requests = batch.stream().filter(Objects::nonNull).toList();
