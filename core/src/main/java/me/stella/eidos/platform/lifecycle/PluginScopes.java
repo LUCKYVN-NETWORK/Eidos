@@ -9,11 +9,10 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.server.PluginDisableEvent;
 import org.bukkit.plugin.Plugin;
 
+import java.lang.ref.WeakReference;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Set;
-import java.util.WeakHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -37,8 +36,12 @@ public final class PluginScopes implements Listener {
     private final Logger logger;
     private final Duration closeWait;
     private volatile boolean stopped;
-    /** Plugin instances whose scope Eidos closed because they were disabled; weak and by identity. */
-    private final Set<Plugin> disabled = Collections.newSetFromMap(new WeakHashMap<>());
+    /**
+     * The last disabled instance of each plugin, by lower-cased name, held weakly and compared by identity:
+     * Bukkit's {@code PluginBase} defines equals and hashCode by name, so an equality-based set would also
+     * refuse the new instance a plugman reload creates. One entry per plugin name.
+     */
+    private final Map<String, WeakReference<Plugin>> disabled = new HashMap<>();
 
     public PluginScopes(EngineExecutor executor, VirtualEntityManager entities, ComponentRegistry components,
                         Logger logger, Duration closeWait) {
@@ -106,7 +109,8 @@ public final class PluginScopes implements Listener {
 
     private boolean wasDisabled(Plugin plugin) {
         synchronized (disabled) {
-            return disabled.contains(plugin);
+            WeakReference<Plugin> last = disabled.get(key(plugin.getName()));
+            return last != null && last.get() == plugin;
         }
     }
 
@@ -126,7 +130,7 @@ public final class PluginScopes implements Listener {
     void pluginDisabled(Plugin plugin) {
         // Recorded before the close, so a scope() call racing it cannot slip a new scope in behind the close.
         synchronized (disabled) {
-            disabled.add(plugin);
+            disabled.put(key(plugin.getName()), new WeakReference<>(plugin));
         }
         PluginScope scope = open.get(key(plugin.getName()));
         if (scope != null) {

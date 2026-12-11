@@ -107,8 +107,9 @@ class ScopeOwnershipTest {
         return (Plugin) Proxy.newProxyInstance(Plugin.class.getClassLoader(), new Class<?>[]{Plugin.class},
                 (proxy, method, args) -> switch (method.getName()) {
                     case "getName" -> name;
-                    case "hashCode" -> System.identityHashCode(proxy);
-                    case "equals" -> proxy == args[0];
+                    // Like Bukkit's PluginBase: equal by name, so a reloaded instance equals the old one.
+                    case "hashCode" -> name.hashCode();
+                    case "equals" -> args[0] instanceof Plugin other && name.equals(other.getName());
                     case "toString" -> "Plugin[" + name + "]";
                     default -> throw new UnsupportedOperationException(method.getName());
                 });
