@@ -1,10 +1,12 @@
 package me.stella.eidos.execution.engine;
 
 import me.stella.eidos.execution.contract.AbandonableTask;
-import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.contract.TaskHandle;
 import me.stella.eidos.execution.contract.TaskMetrics;
+
+import org.jetbrains.annotations.ApiStatus;
 
 import java.time.Duration;
 import java.util.Objects;
@@ -16,7 +18,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
 /**
- * A revocable view of a shared {@link EidosExecutor}: everything submitted through it can be stopped at once
+ * A revocable view of a shared {@link EngineExecutor}: everything submitted through it can be stopped at once
  * without touching work submitted by anyone else.
  * <p>
  * {@link #close()} refuses new work, cancels this view's delayed and periodic tasks, skips its queued tasks
@@ -24,9 +26,10 @@ import java.util.concurrent.TimeUnit;
  * handed to this view runs again, which is what an unloading plugin needs before its jar closes.
  * {@link #markShuttingDown()} and {@link #close()} act on this view only; the shared executor keeps running.
  */
-public final class ScopedExecutor implements EidosExecutor {
+@ApiStatus.Internal
+public final class ScopedExecutor implements EngineExecutor {
 
-    private final EidosExecutor delegate;
+    private final EngineExecutor delegate;
     private final String name;
     private final Set<TaskHandle<?>> scheduled = ConcurrentHashMap.newKeySet();
     private final Object quiet = new Object();
@@ -34,7 +37,7 @@ public final class ScopedExecutor implements EidosExecutor {
     private int running;
     private volatile boolean closed;
 
-    public ScopedExecutor(EidosExecutor delegate, String name) {
+    public ScopedExecutor(EngineExecutor delegate, String name) {
         this.delegate = Objects.requireNonNull(delegate, "delegate cannot be null");
         this.name = Objects.requireNonNull(name, "name cannot be null");
     }
@@ -70,9 +73,10 @@ public final class ScopedExecutor implements EidosExecutor {
     @Override
     public void execute(ExecutionMode mode, Runnable task) {
         Objects.requireNonNull(task, "task cannot be null");
-        if (!closed) {
-            delegate.execute(mode, new ScopedTask(task));
+        if (closed) {
+            throw closedException();
         }
+        delegate.execute(mode, new ScopedTask(task));
     }
 
     @Override

@@ -255,6 +255,19 @@ public abstract class ComposedPlatformBridge implements PlatformBridge {
     }
 
     @Override
+    @Nullable
+    public final Object createDisplayContentPacket(int entityId, VirtualEntityType type, @Nullable Material blockMaterial,
+                                                   @Nullable String blockData, @Nullable ItemStack item,
+                                                   int itemDisplayContext) {
+        return entityComposer.displayContent(entityId, type, blockMaterial, blockData, item, itemDisplayContext);
+    }
+
+    @Override
+    public final Object createDisplayTeleportDurationPacket(int entityId, int teleportDuration) {
+        return entityComposer.displayTeleportDuration(entityId, teleportDuration);
+    }
+
+    @Override
     public final List<Object> createItemEntitySpawnPackets(int entityId, UUID uuid, EntityPosition pos,
                                                            ItemStack item, boolean gravity) {
         return entityComposer.itemEntitySpawn(entityId, uuid, pos, item, gravity);

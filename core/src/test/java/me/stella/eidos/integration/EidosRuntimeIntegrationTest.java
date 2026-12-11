@@ -13,6 +13,7 @@ import me.stella.eidos.effects.sound.SoundRequest;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.platform.network.PacketFrame;
 import me.stella.eidos.platform.spatial.PlayerSnapshot;
+import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
 import me.stella.eidos.runtime.model.ArmorStandState;
 import me.stella.eidos.runtime.model.EntityPosition;
 import me.stella.eidos.runtime.entity.VirtualArmorStandEntity;
@@ -80,7 +81,7 @@ class EidosRuntimeIntegrationTest {
             // Seed a viewer
             UUID world = UUID.randomUUID();
             UUID player = UUID.randomUUID();
-            service.spatialIndex().setSnapshot(Map.of(
+            ((PlayerSpatialIndex) service.players()).setSnapshot(Map.of(
                     player, new PlayerSnapshot(player, world, 0, 64, 0, bridge.createHandle(player))
             ));
 
@@ -102,7 +103,7 @@ class EidosRuntimeIntegrationTest {
 
             runtime.shutdown();
             assertFalse(runtime.isRunning());
-            assertTrue(service.executor().isClosed());
+            assertTrue(runtime.engine().isClosed());
             assertEquals(0, service.entities().activeCount());
         }
     }

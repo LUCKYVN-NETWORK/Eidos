@@ -1,6 +1,6 @@
 package me.stella.eidos.runtime;
 
-import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.contract.TaskHandle;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
@@ -73,9 +73,9 @@ class RenderBudgetDrainTest {
     }
 
     /** Executor that settles the next requested delayed async tasks as failed instead of scheduling them. */
-    private EidosExecutor refusingDelayedStarts(EidosExecutor delegate) {
-        return (EidosExecutor) Proxy.newProxyInstance(EidosExecutor.class.getClassLoader(),
-                new Class<?>[]{EidosExecutor.class}, (proxy, method, args) -> {
+    private EngineExecutor refusingDelayedStarts(EngineExecutor delegate) {
+        return (EngineExecutor) Proxy.newProxyInstance(EngineExecutor.class.getClassLoader(),
+                new Class<?>[]{EngineExecutor.class}, (proxy, method, args) -> {
                     if (method.getName().equals("schedule") && args.length == 3 && args[0] == ExecutionMode.ASYNC
                             && args[1] instanceof Duration && args[2] instanceof Runnable
                             && delayedStartsToRefuse.getAndUpdate(n -> n > 0 ? n - 1 : 0) > 0) {

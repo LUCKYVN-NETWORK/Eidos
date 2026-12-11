@@ -1,7 +1,7 @@
 package me.stella.eidos.effects.sound;
 
 import me.stella.eidos.execution.primitive.AtomicSlot;
-import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.contract.TaskHandle;
 import me.stella.eidos.platform.network.ConnectionTrafficShaper;
@@ -91,7 +91,7 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
 
     private final PlatformBridge bridge;
     private final PlayerSpatialIndex spatialIndex;
-    private final EidosExecutor executor;
+    private final EngineExecutor executor;
     private final ConnectionTrafficShaper trafficShaper;
     private final Logger logger;
     private final ExecutionMode executionMode;
@@ -113,7 +113,7 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
 
     public PacketSoundDispatcher(PlatformBridge bridge,
                                  PlayerSpatialIndex spatialIndex,
-                                 EidosExecutor executor,
+                                 EngineExecutor executor,
                                  Logger logger,
                                  ExecutionMode executionMode,
                                  int maxSoundsPerTick) {
@@ -124,7 +124,7 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
 
     public PacketSoundDispatcher(PlatformBridge bridge,
                                  PlayerSpatialIndex spatialIndex,
-                                 EidosExecutor executor,
+                                 EngineExecutor executor,
                                  ConnectionTrafficShaper trafficShaper,
                                  Logger logger,
                                  ExecutionMode executionMode,
@@ -135,7 +135,7 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
 
     public PacketSoundDispatcher(PlatformBridge bridge,
                                  PlayerSpatialIndex spatialIndex,
-                                 EidosExecutor executor,
+                                 EngineExecutor executor,
                                  Logger logger,
                                  ExecutionMode executionMode,
                                  int maxSoundsPerTick,
@@ -148,7 +148,7 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
 
     public PacketSoundDispatcher(PlatformBridge bridge,
                                  PlayerSpatialIndex spatialIndex,
-                                 EidosExecutor executor,
+                                 EngineExecutor executor,
                                  ConnectionTrafficShaper trafficShaper,
                                  Logger logger,
                                  ExecutionMode executionMode,

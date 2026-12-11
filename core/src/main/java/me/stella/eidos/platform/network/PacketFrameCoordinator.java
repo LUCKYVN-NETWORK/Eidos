@@ -1,7 +1,7 @@
 package me.stella.eidos.platform.network;
 
 import me.stella.eidos.execution.contract.AbandonableTask;
-import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.primitive.SerialPipeline;
 import me.stella.eidos.platform.bridge.PlatformBridge;
@@ -108,7 +108,7 @@ public final class PacketFrameCoordinator {
     }
 
     private final PlatformBridge bridge;
-    private final EidosExecutor executor;
+    private final EngineExecutor executor;
     private final PlayerSpatialIndex spatialIndex;
     private final ConnectionTrafficShaper trafficShaper;
     private final Logger logger;
@@ -121,7 +121,7 @@ public final class PacketFrameCoordinator {
     private final LongAdder deliveredSends = new LongAdder();
 
     public PacketFrameCoordinator(PlatformBridge bridge,
-                                  EidosExecutor executor,
+                                  EngineExecutor executor,
                                   PlayerSpatialIndex spatialIndex,
                                   Logger logger) {
         this(bridge, executor, spatialIndex,
@@ -129,7 +129,7 @@ public final class PacketFrameCoordinator {
     }
 
     public PacketFrameCoordinator(PlatformBridge bridge,
-                                  EidosExecutor executor,
+                                  EngineExecutor executor,
                                   PlayerSpatialIndex spatialIndex,
                                   ConnectionTrafficShaper trafficShaper,
                                   Logger logger) {

@@ -67,20 +67,6 @@ class ExecutionEngineTest {
     }
 
     @Test
-    @SuppressWarnings("removal")
-    void deprecatedTransitionStillSwitchesLanes() throws Exception {
-        CompletableFuture<String> pipeline = engine.transition(
-                engine.supply(ExecutionMode.VIRTUAL, () -> Thread.currentThread().isVirtual()),
-                ExecutionMode.SYNC,
-                wasVirtual -> {
-                    engine.assertMainThread("transition-check");
-                    return wasVirtual + "->" + Thread.currentThread().getName();
-                }
-        );
-        assertEquals("true->FakeServerMain", pipeline.get(2, TimeUnit.SECONDS));
-    }
-
-    @Test
     void assertMainThreadRejectsWorkerThreads() {
         ExecutionException ex = assertThrows(ExecutionException.class, () ->
                 engine.run(ExecutionMode.ASYNC, () -> engine.assertMainThread("bukkit-mutate")).get(2, TimeUnit.SECONDS));

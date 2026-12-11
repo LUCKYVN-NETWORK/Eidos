@@ -6,6 +6,7 @@ import me.stella.eidos.data.contract.ComponentProvider;
 import me.stella.eidos.data.contract.DataComponent;
 import me.stella.eidos.data.registry.ComponentRegistry;
 import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.engine.ScopedExecutor;
 import me.stella.eidos.runtime.entity.AbstractVirtualEntity;
 import me.stella.eidos.runtime.tracking.VirtualEntityManager;
@@ -44,7 +45,7 @@ public final class PluginScope implements EidosScope {
     private final AtomicInteger state = new AtomicInteger(OPEN);
     private final Deque<Runnable> hooks = new ArrayDeque<>();
 
-    PluginScope(String owner, EidosExecutor sharedExecutor, VirtualEntityManager entities, ComponentRegistry components,
+    PluginScope(String owner, EngineExecutor sharedExecutor, VirtualEntityManager entities, ComponentRegistry components,
                 Logger logger, Duration closeWait, Consumer<PluginScope> onClosed) {
         this.owner = Objects.requireNonNull(owner, "owner cannot be null");
         this.executor = new ScopedExecutor(sharedExecutor, owner);

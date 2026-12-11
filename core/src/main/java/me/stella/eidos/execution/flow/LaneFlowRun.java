@@ -1,7 +1,7 @@
 package me.stella.eidos.execution.flow;
 
 import me.stella.eidos.execution.contract.AbandonableTask;
-import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.contract.TaskHandle;
 import me.stella.eidos.execution.flow.LaneFlow.Kind;
@@ -20,7 +20,7 @@ import java.util.function.Consumer;
  * One run of a {@link LaneFlow}.
  * <p>
  * Exactly one thread advances a run at a time: the starting thread, a lane thread after a dispatch, or the
- * thread completing an awaited stage. Ownership moves only through {@link EidosExecutor#tryExecute} or a
+ * thread completing an awaited stage. Ownership moves only through {@link EngineExecutor#tryExecute} or a
  * future completion, both of which publish the plain fields below. After handing ownership off, the
  * advancing thread returns without touching the run again.
  * <p>
@@ -29,7 +29,7 @@ import java.util.function.Consumer;
  */
 final class LaneFlowRun<O> implements TaskHandle<O>, AbandonableTask {
 
-    private final EidosExecutor executor;
+    private final EngineExecutor executor;
     private final Node[] nodes;
     /** {@code null} for fire-and-forget runs. */
     private final @Nullable CompletableFuture<O> result;
@@ -47,7 +47,7 @@ final class LaneFlowRun<O> implements TaskHandle<O>, AbandonableTask {
     private @Nullable ExecutionMode pendingLane;
     private volatile @Nullable CompletableFuture<?> awaiting;
 
-    private LaneFlowRun(EidosExecutor executor, Node[] nodes, boolean tracked,
+    private LaneFlowRun(EngineExecutor executor, Node[] nodes, boolean tracked,
                         @Nullable Consumer<? super Throwable> failureSink) {
         this.executor = executor;
         this.nodes = nodes;
@@ -56,20 +56,20 @@ final class LaneFlowRun<O> implements TaskHandle<O>, AbandonableTask {
         this.loader = Thread.currentThread().getContextClassLoader();
     }
 
-    static <O> TaskHandle<O> start(EidosExecutor executor, Node[] nodes, @Nullable Object input) {
+    static <O> TaskHandle<O> start(EngineExecutor executor, Node[] nodes, @Nullable Object input) {
         LaneFlowRun<O> run = new LaneFlowRun<>(executor, nodes, true, null);
         run.value = input;
         run.advance();
         return run;
     }
 
-    static <O> TaskHandle<O> startAfter(EidosExecutor executor, Node[] nodes, CompletionStage<?> source) {
+    static <O> TaskHandle<O> startAfter(EngineExecutor executor, Node[] nodes, CompletionStage<?> source) {
         LaneFlowRun<O> run = new LaneFlowRun<>(executor, nodes, true, null);
         run.await(source.toCompletableFuture());
         return run;
     }
 
-    static void fire(EidosExecutor executor, Node[] nodes, @Nullable Object input,
+    static void fire(EngineExecutor executor, Node[] nodes, @Nullable Object input,
                      @Nullable Consumer<? super Throwable> failureSink) {
         LaneFlowRun<Object> run = new LaneFlowRun<>(executor, nodes, false, failureSink);
         run.value = input;

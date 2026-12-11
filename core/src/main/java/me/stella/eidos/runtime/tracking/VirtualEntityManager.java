@@ -1,6 +1,7 @@
 package me.stella.eidos.runtime.tracking;
 
-import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.EngineExecutor;
+import org.jetbrains.annotations.ApiStatus;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
 import me.stella.eidos.platform.bridge.PlatformBridge;
@@ -59,7 +60,7 @@ public final class VirtualEntityManager {
     }
 
     private final PlatformBridge bridge;
-    private final EidosExecutor executor;
+    private final EngineExecutor executor;
     private final PlayerSpatialIndex spatialIndex;
     private final PacketFrameCoordinator frameCoordinator;
     private final ClientProtocolGate protocolGate;
@@ -93,7 +94,7 @@ public final class VirtualEntityManager {
     private volatile ExecutionMode executionMode;
 
     public VirtualEntityManager(PlatformBridge bridge,
-                                EidosExecutor executor,
+                                EngineExecutor executor,
                                 PlayerSpatialIndex spatialIndex,
                                 PacketFrameCoordinator frameCoordinator,
                                 ClientProtocolGate protocolGate,
@@ -107,7 +108,7 @@ public final class VirtualEntityManager {
      *                    {@code 0} or below is unlimited
      */
     public VirtualEntityManager(PlatformBridge bridge,
-                                EidosExecutor executor,
+                                EngineExecutor executor,
                                 PlayerSpatialIndex spatialIndex,
                                 PacketFrameCoordinator frameCoordinator,
                                 ClientProtocolGate protocolGate,
@@ -129,7 +130,8 @@ public final class VirtualEntityManager {
         return bridge;
     }
 
-    public EidosExecutor executor() {
+    @ApiStatus.Internal
+    public EngineExecutor executor() {
         return executor;
     }
 

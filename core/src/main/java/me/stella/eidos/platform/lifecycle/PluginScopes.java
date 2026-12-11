@@ -1,7 +1,7 @@
 package me.stella.eidos.platform.lifecycle;
 
 import me.stella.eidos.data.registry.ComponentRegistry;
-import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.runtime.tracking.VirtualEntityManager;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -27,14 +27,14 @@ import java.util.logging.Logger;
 public final class PluginScopes implements Listener {
 
     private final Map<String, PluginScope> open = new ConcurrentHashMap<>();
-    private final EidosExecutor executor;
+    private final EngineExecutor executor;
     private final VirtualEntityManager entities;
     private final ComponentRegistry components;
     private final Logger logger;
     private final Duration closeWait;
     private volatile boolean stopped;
 
-    public PluginScopes(EidosExecutor executor, VirtualEntityManager entities, ComponentRegistry components,
+    public PluginScopes(EngineExecutor executor, VirtualEntityManager entities, ComponentRegistry components,
                         Logger logger, Duration closeWait) {
         this.executor = Objects.requireNonNull(executor, "executor cannot be null");
         this.entities = Objects.requireNonNull(entities, "entities cannot be null");

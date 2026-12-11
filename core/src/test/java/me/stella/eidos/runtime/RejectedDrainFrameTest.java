@@ -1,6 +1,6 @@
 package me.stella.eidos.runtime;
 
-import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -68,9 +68,9 @@ class RejectedDrainFrameTest {
     }
 
     /** Executor that refuses frame jobs on the virtual lane while {@code refuseFrames} is set, as a shutting-down one does. */
-    private EidosExecutor refusingFrames(EidosExecutor delegate) {
-        return (EidosExecutor) Proxy.newProxyInstance(EidosExecutor.class.getClassLoader(),
-                new Class<?>[]{EidosExecutor.class}, (proxy, method, args) -> {
+    private EngineExecutor refusingFrames(EngineExecutor delegate) {
+        return (EngineExecutor) Proxy.newProxyInstance(EngineExecutor.class.getClassLoader(),
+                new Class<?>[]{EngineExecutor.class}, (proxy, method, args) -> {
                     if (refuseFrames.get() && method.getName().equals("tryExecute") && args.length == 2
                             && args[0] == ExecutionMode.VIRTUAL
                             && args[1].getClass().getSimpleName().equals("FrameJob")) {

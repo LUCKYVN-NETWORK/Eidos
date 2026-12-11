@@ -156,6 +156,19 @@ public interface PlatformBridge extends HudPacketBridge, WorldPacketBridge, Item
 
     Object createDisplayTextPacket(int entityId, TextAppearance text);
 
+    /**
+     * Metadata packet that replaces what a block or item display shows: the block state of a {@code BLOCK_DISPLAY}
+     * (air when both block arguments are null) or the stack and display context of an {@code ITEM_DISPLAY} (an
+     * empty stack when {@code item} is null). Returns {@code null} for other entity types.
+     */
+    @Nullable
+    Object createDisplayContentPacket(int entityId, VirtualEntityType type, @Nullable Material blockMaterial,
+                                      @Nullable String blockData, @Nullable ItemStack item,
+                                      int itemDisplayContext);
+
+    /** Metadata packet that sets how many ticks the client interpolates a display's position changes over. */
+    Object createDisplayTeleportDurationPacket(int entityId, int teleportDuration);
+
     List<Object> createItemEntitySpawnPackets(int entityId, UUID uuid, EntityPosition pos,
                                               ItemStack item, boolean gravity);
 

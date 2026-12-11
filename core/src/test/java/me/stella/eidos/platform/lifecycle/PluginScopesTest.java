@@ -6,6 +6,7 @@ import me.stella.eidos.data.contract.DataComponent;
 import me.stella.eidos.data.contract.ThreadPolicy;
 import me.stella.eidos.data.registry.ComponentRegistry;
 import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.contract.TaskHandle;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
@@ -133,7 +134,7 @@ class PluginScopesTest {
         scope.onClose(() -> order.add("first"));
         scope.onClose(() -> {
             order.add("second");
-            executorUsableInHook.set(!scope.executor().isClosed());
+            executorUsableInHook.set(!((EngineExecutor) scope.executor()).isClosed());
             throw new IllegalStateException("a failing hook must not stop the others");
         });
         scope.onClose(() -> order.add("third"));
@@ -180,7 +181,8 @@ class PluginScopesTest {
         ExecutionException refused = assertThrows(ExecutionException.class,
                 () -> executor.submit(ExecutionMode.ASYNC, () -> 1).status().get(1, TimeUnit.SECONDS));
         assertInstanceOf(RejectedExecutionException.class, refused.getCause());
-        assertFalse(executor.tryExecute(ExecutionMode.ASYNC, () -> fail("ran")));
+        assertThrows(RejectedExecutionException.class, () -> executor.execute(ExecutionMode.ASYNC, () -> fail("ran")));
+        assertFalse(((EngineExecutor) executor).tryExecute(ExecutionMode.ASYNC, () -> fail("ran")));
         assertFalse(engine.isClosed(), "the shared engine keeps running");
     }
 

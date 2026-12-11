@@ -1,6 +1,6 @@
 package me.stella.eidos.runtime;
 
-import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.contract.TaskHandle;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
@@ -80,9 +80,9 @@ class RemoveBatchingTest {
     }
 
     /** Executor that refuses the next requested drain starts, delayed or direct, as a closing engine would. */
-    private EidosExecutor refusingStarts(EidosExecutor delegate) {
-        return (EidosExecutor) Proxy.newProxyInstance(EidosExecutor.class.getClassLoader(),
-                new Class<?>[]{EidosExecutor.class}, (proxy, method, args) -> {
+    private EngineExecutor refusingStarts(EngineExecutor delegate) {
+        return (EngineExecutor) Proxy.newProxyInstance(EngineExecutor.class.getClassLoader(),
+                new Class<?>[]{EngineExecutor.class}, (proxy, method, args) -> {
                     if (method.getName().equals("schedule") && args.length == 3 && args[0] == ExecutionMode.ASYNC
                             && args[1] instanceof Duration && args[2] instanceof Runnable
                             && delayedStartsToRefuse.getAndUpdate(n -> n > 0 ? n - 1 : 0) > 0) {

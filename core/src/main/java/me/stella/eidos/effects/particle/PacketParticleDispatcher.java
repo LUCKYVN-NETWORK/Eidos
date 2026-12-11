@@ -1,6 +1,6 @@
 package me.stella.eidos.effects.particle;
 
-import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.contract.TaskHandle;
 import me.stella.eidos.execution.primitive.AtomicSlot;
@@ -55,7 +55,7 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
 
     private final PlatformBridge bridge;
     private final PlayerSpatialIndex spatialIndex;
-    private final EidosExecutor executor;
+    private final EngineExecutor executor;
     private final PacketFrameCoordinator frameCoordinator;
     private final ConnectionTrafficShaper trafficShaper;
     private final ExecutionMode executionMode;
@@ -71,7 +71,7 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
 
     public PacketParticleDispatcher(PlatformBridge bridge,
                                     PlayerSpatialIndex spatialIndex,
-                                    EidosExecutor executor,
+                                    EngineExecutor executor,
                                     PacketFrameCoordinator frameCoordinator,
                                     ExecutionMode executionMode) {
         this(bridge, spatialIndex, executor, frameCoordinator,
@@ -83,7 +83,7 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
 
     public PacketParticleDispatcher(PlatformBridge bridge,
                                     PlayerSpatialIndex spatialIndex,
-                                    EidosExecutor executor,
+                                    EngineExecutor executor,
                                     PacketFrameCoordinator frameCoordinator,
                                     ConnectionTrafficShaper trafficShaper,
                                     ExecutionMode executionMode) {
@@ -92,7 +92,7 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
 
     public PacketParticleDispatcher(PlatformBridge bridge,
                                     PlayerSpatialIndex spatialIndex,
-                                    EidosExecutor executor,
+                                    EngineExecutor executor,
                                     PacketFrameCoordinator frameCoordinator,
                                     ConnectionTrafficShaper trafficShaper,
                                     ExecutionMode executionMode,

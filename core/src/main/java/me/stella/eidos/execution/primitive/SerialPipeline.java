@@ -1,6 +1,6 @@
 package me.stella.eidos.execution.primitive;
 
-import me.stella.eidos.execution.contract.EidosExecutor;
+import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 
 import java.util.Objects;
@@ -16,7 +16,7 @@ import java.util.logging.Logger;
  */
 public final class SerialPipeline {
 
-    private final EidosExecutor executor;
+    private final EngineExecutor executor;
     private final ExecutionMode executionMode;
     private final Logger logger;
     private final Queue<Runnable> queue = new ConcurrentLinkedQueue<>();
@@ -27,15 +27,15 @@ public final class SerialPipeline {
     /**
      * A pipeline that accepts and silently drops every task. Safe to share across keys.
      */
-    public static SerialPipeline discarding(EidosExecutor executor, ExecutionMode executionMode, Logger logger) {
+    public static SerialPipeline discarding(EngineExecutor executor, ExecutionMode executionMode, Logger logger) {
         return new SerialPipeline(executor, executionMode, logger, true);
     }
 
-    public SerialPipeline(EidosExecutor executor, ExecutionMode executionMode, Logger logger) {
+    public SerialPipeline(EngineExecutor executor, ExecutionMode executionMode, Logger logger) {
         this(executor, executionMode, logger, false);
     }
 
-    private SerialPipeline(EidosExecutor executor, ExecutionMode executionMode, Logger logger, boolean discarding) {
+    private SerialPipeline(EngineExecutor executor, ExecutionMode executionMode, Logger logger, boolean discarding) {
         this.discarding = discarding;
         this.executor = Objects.requireNonNull(executor, "executor cannot be null");
         this.executionMode = Objects.requireNonNull(executionMode, "executionMode cannot be null");
