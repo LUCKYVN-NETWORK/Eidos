@@ -126,6 +126,7 @@ class ChunkGateTest {
         spatialIndex.chunks().markSent(viewer, world, 2, 0);
         manager.markBudgetDirty(viewer);
         await("spawned once the chunk is sent", () -> entity.isRenderedFor(viewer));
+        await("spawn delivered", () -> count(viewer, "SPAWN_AS") >= 1);
         assertEquals(1, count(viewer, "SPAWN_AS"));
     }
 
