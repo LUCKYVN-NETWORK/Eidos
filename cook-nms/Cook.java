@@ -9,6 +9,8 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -29,6 +31,7 @@ public final class Cook {
         Path outDir = cookDir.resolve("nms");
         Path instancesDir = cookDir.resolve("instances");
         boolean force = Boolean.getBoolean("cook.force");
+        boolean testLibs = Boolean.getBoolean("cook.testlibs");
         Files.createDirectories(outDir);
 
         List<Path> bundles = new ArrayList<>();
@@ -53,14 +56,23 @@ public final class Cook {
                 continue;
             }
             Path target = outDir.resolve(entry.fileName());
-            if (!force && Files.isRegularFile(target)
+            Path instance = instancesDir.resolve(stripJar(jar.getFileName().toString()));
+            Path testLibsDir = outDir.resolve("test-libs-" + entry.id());
+            boolean jarUpToDate = !force && Files.isRegularFile(target)
                     && Files.getLastModifiedTime(target).compareTo(Files.getLastModifiedTime(jar)) >= 0
-                    && entry.sha256().equalsIgnoreCase(sha256(target))) {
+                    && entry.sha256().equalsIgnoreCase(sha256(target));
+            boolean libsUpToDate = !testLibs || Files.isRegularFile(testLibsDir.resolve("_classpath.jar"));
+            if (jarUpToDate && libsUpToDate) {
                 System.out.println("[cook-nms] " + jar.getFileName() + ": up-to-date -> " + cookDir.relativize(target));
                 continue;
             }
-            cook(jar, entry, instancesDir.resolve(stripJar(jar.getFileName().toString())), target);
-            cooked++;
+            if (!jarUpToDate || !Files.isDirectory(instance.resolve("libraries"))) {
+                cook(jar, entry, instance, target);
+                cooked++;
+            }
+            if (testLibs && (!libsUpToDate || force)) {
+                assembleTestLibs(instance.resolve("libraries"), testLibsDir);
+            }
         }
         System.out.println("[cook-nms] done (" + cooked + " cooked)");
     }
@@ -88,6 +100,44 @@ public final class Cook {
         }
         Files.copy(binary, target, StandardCopyOption.REPLACE_EXISTING);
         System.out.println("[cook-nms] " + bundle.getFileName() + ": cooked " + entry.id() + " -> " + target);
+    }
+
+    private static void assembleTestLibs(Path librariesDir, Path destDir) throws IOException {
+        if (!Files.isDirectory(librariesDir)) {
+            throw new IllegalStateException("Expected unpacked libraries directory at " + librariesDir);
+        }
+        Files.createDirectories(destDir);
+        List<String> names = new ArrayList<>();
+        try (Stream<Path> walk = Files.walk(librariesDir)) {
+            List<Path> jars = walk
+                    .filter(Files::isRegularFile)
+                    .filter(p -> p.getFileName().toString().endsWith(".jar"))
+                    .sorted((a, b) -> a.getFileName().toString().compareTo(b.getFileName().toString()))
+                    .toList();
+            for (Path jar : jars) {
+                String name = jar.getFileName().toString();
+                Files.copy(jar, destDir.resolve(name), StandardCopyOption.REPLACE_EXISTING);
+                names.add(name);
+            }
+        }
+        StringBuilder manifest = new StringBuilder("Manifest-Version: 1.0\r\n");
+        StringBuilder line = new StringBuilder("Class-Path:");
+        for (String name : names) {
+            if (line.length() + 1 + name.length() > 70) {
+                manifest.append(line).append("\r\n");
+                line = new StringBuilder(" ").append(name);
+            } else {
+                line.append(' ').append(name);
+            }
+        }
+        manifest.append(line).append("\r\n\r\n");
+        Path classpathJar = destDir.resolve("_classpath.jar");
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(classpathJar))) {
+            out.putNextEntry(new JarEntry("META-INF/MANIFEST.MF"));
+            out.write(manifest.toString().getBytes(StandardCharsets.UTF_8));
+            out.closeEntry();
+        }
+        System.out.println("[cook-nms] assembled " + names.size() + " test libs -> " + classpathJar);
     }
 
     private static VersionEntry readVersionEntry(Path jar) throws IOException {

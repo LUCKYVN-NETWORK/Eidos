@@ -41,5 +41,36 @@
             <version>9.0.19</version>
             <scope>provided</scope>
         </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <argLine>-Dterminal.jline=false -Dterminal.ansi=false -Dorg.jline.terminal.dumb=true -Dlog4j2.disable.jmx=true</argLine>
+                    <!-- Server runtime libraries (Bootstrap needs them); jars live in the git-ignored libs/nms/test-libs-1.21.11. -->
+                    <classpathDependencyExcludes>
+                        <classpathDependencyExclude>io.netty:netty-buffer</classpathDependencyExclude>
+                        <classpathDependencyExclude>io.netty:netty-common</classpathDependencyExclude>
+                        <classpathDependencyExclude>io.papermc.paper:paper-api</classpathDependencyExclude>
+                        <classpathDependencyExclude>org.apache.logging.log4j:log4j-api</classpathDependencyExclude>
+                        <classpathDependencyExclude>com.mojang:datafixerupper</classpathDependencyExclude>
+                    </classpathDependencyExcludes>
+                    <systemPropertyVariables>
+                        <eidos.nms.testlibs>${eidos.nms.dir}/test-libs-1.21.11/_classpath.jar</eidos.nms.testlibs>
+                    </systemPropertyVariables>
+                    <additionalClasspathElements>
+                        <additionalClasspathElement>${eidos.nms.dir}/test-libs-1.21.11/_classpath.jar</additionalClasspathElement>
+                    </additionalClasspathElements>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
 </project>

@@ -8,8 +8,10 @@ runs:
       id: nms-cache
       uses: actions/cache@v4
       with:
-        path: libs/nms/*.jar
-        key: eidos-nms-paper-1.21.4-1.21.11-v3
+        path: |
+          libs/nms/*.jar
+          libs/nms/test-libs-*
+        key: eidos-nms-paper-1.21.4-1.21.11-v4
 
     - name: Fetch and cook Paper bundles
       if: steps.nms-cache.outputs.cache-hit != 'true'
@@ -31,12 +33,15 @@ runs:
 
           rm -rf cook-nms/nms
           mkdir -p cook-nms/nms
-          java -Dcook.dir=cook-nms cook-nms/Cook.java "libs/dist-server/${project}-${mc_version}.jar"
+          java -Dcook.dir=cook-nms -Dcook.testlibs=true cook-nms/Cook.java "libs/dist-server/${project}-${mc_version}.jar"
 
           local cooked_jar
           cooked_jar="$(find cook-nms/nms -maxdepth 1 -type f -name '*.jar' | head -n 1)"
           test -s "${cooked_jar}"
           mv "${cooked_jar}" "libs/nms/${dest_name}"
+          rm -rf "libs/nms/test-libs-${mc_version}"
+          mv "cook-nms/nms/test-libs-${mc_version}" "libs/nms/test-libs-${mc_version}"
+          test -s "libs/nms/test-libs-${mc_version}/_classpath.jar"
         }
 
         fetch_and_cook paper 1.21.4 leaf-1.21.4.jar
@@ -48,7 +53,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        for f in leaf-1.21.4.jar leaf-1.21.11.jar; do
+        for f in leaf-1.21.4.jar leaf-1.21.11.jar test-libs-1.21.4/_classpath.jar test-libs-1.21.11/_classpath.jar; do
           test -s "libs/nms/${f}"
         done
         ls -lh libs/nms/*.jar

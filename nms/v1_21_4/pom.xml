@@ -55,17 +55,20 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <argLine>-Dterminal.jline=false -Dterminal.ansi=false -Dorg.jline.terminal.dumb=true -Dlog4j2.disable.jmx=true</argLine>
-                    <!-- Server runtime libraries (Bootstrap needs them); jars live in the git-ignored libs/nms/test-libs. -->
+                    <!-- Server runtime libraries (Bootstrap needs them); jars live in the git-ignored libs/nms/test-libs-1.21.4 (or legacy test-libs). -->
                     <classpathDependencyExcludes>
                         <classpathDependencyExclude>io.netty:netty-buffer</classpathDependencyExclude>
                         <classpathDependencyExclude>io.netty:netty-common</classpathDependencyExclude>
                         <classpathDependencyExclude>io.papermc.paper:paper-api</classpathDependencyExclude>
                         <classpathDependencyExclude>org.apache.logging.log4j:log4j-api</classpathDependencyExclude>
+                        <classpathDependencyExclude>com.mojang:datafixerupper</classpathDependencyExclude>
                     </classpathDependencyExcludes>
                     <systemPropertyVariables>
-                        <eidos.nms.testlibs>${eidos.nms.dir}/test-libs/_classpath.jar</eidos.nms.testlibs>
+                        <eidos.nms.testlibs>${eidos.nms.dir}/test-libs-1.21.4/_classpath.jar</eidos.nms.testlibs>
+                        <eidos.nms.testlibs.legacy>${eidos.nms.dir}/test-libs/_classpath.jar</eidos.nms.testlibs.legacy>
                     </systemPropertyVariables>
                     <additionalClasspathElements>
+                        <additionalClasspathElement>${eidos.nms.dir}/test-libs-1.21.4/_classpath.jar</additionalClasspathElement>
                         <additionalClasspathElement>${eidos.nms.dir}/test-libs/_classpath.jar</additionalClasspathElement>
                     </additionalClasspathElements>
                 </configuration>
