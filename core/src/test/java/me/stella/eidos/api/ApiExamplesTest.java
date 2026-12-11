@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Logger;
@@ -57,11 +58,32 @@ class ApiExamplesTest {
         sync = new FakeSyncDispatcher();
         bridge = new FakePlatformBridge();
         runtime = EidosRuntime.builder(Logger.getLogger("ApiExamples"), sync, bridge)
-                .config(EidosConfig.builder().spatialSnapshotPeriodMillis(500L).build())
+                // Long period: without a server every refresh captures no players and would replace the
+                // snapshot planted below.
+                .config(EidosConfig.builder().spatialSnapshotPeriodMillis(60_000L).build())
                 .build();
+        PlayerSpatialIndex index = (PlayerSpatialIndex) runtime.players();
+        CountDownLatch firstRefresh = new CountDownLatch(1);
+        // Chained, not replaced: the runtime's own listener keeps the entity manager in step.
+        index.setSnapshotListener(snapshot -> {
+            runtime.entityManager().onSnapshotPublished(snapshot);
+            firstRefresh.countDown();
+        });
         runtime.start();
-        ((PlayerSpatialIndex) runtime.players()).setSnapshot(Map.of(
+        // The refresh start() fires would replace the planted snapshot if it captured after it.
+        assertTrue(awaitQuietly(firstRefresh), "the first spatial refresh publishes");
+        index.setSnapshotListener(runtime.entityManager()::onSnapshotPublished);
+        index.setSnapshot(Map.of(
                 playerId, new PlayerSnapshot(playerId, world, 10, 64, 10, bridge.createHandle(playerId))));
+    }
+
+    private static boolean awaitQuietly(CountDownLatch latch) {
+        try {
+            return latch.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     @AfterEach
@@ -270,7 +292,7 @@ class ApiExamplesTest {
         // Everyone within 24 blocks of the point; returns nothing, may be merged or dropped under load.
         eidos.sounds().dispense(world, 10, 64, 10, pling.withPriority(SoundPriority.AMBIENT), 24);
 
-        // Chosen players only, at each player's own position; the future says how many were reached.
+        // Chosen players only, at each player's own position; the future counts the players it was handed to.
         return eidos.sounds().dispenseTo(List.of(playerId), pling.withPriority(SoundPriority.CRITICAL));
     }
 
