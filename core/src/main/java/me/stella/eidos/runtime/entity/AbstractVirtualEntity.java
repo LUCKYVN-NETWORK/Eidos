@@ -30,6 +30,9 @@ import java.util.function.Consumer;
 /**
  * Shared thread-safe virtual entity base with UUID-only viewer tracking, dirty-flag coalescing,
  * per-viewer state deduplication, and strict per-viewer FIFO packet ordering.
+ * <p>
+ * Plugins use the entity classes through {@link VirtualEntity}; the protected members and the members marked
+ * {@code @ApiStatus.Internal} are for the engine and the version modules.
  */
 public abstract class AbstractVirtualEntity implements VirtualEntity {
 
@@ -80,7 +83,7 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
      */
     volatile Consumer<String> handshakeHook;
 
-    /** Horizontal distance in blocks a moved entity or viewer covers before its viewers are ranked again. */
+    /** Horizontal distance in blocks a moved entity covers before {@link #setPositionFast} ranks its viewers again. */
     public static final double RERANK_DISTANCE = 2.0d;
 
     private volatile EntityPosition position;
@@ -309,6 +312,12 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         }
     }
 
+    /**
+     * Whether {@code playerId} is pinned by {@link #pinViewer}.
+     *
+     * @param playerId the player's UUID
+     * @return {@code true} if pinned; {@code false} for {@code null}
+     */
     public final boolean isPinnedFor(UUID playerId) {
         return playerId != null && pinnedViewers.contains(playerId);
     }
@@ -324,6 +333,13 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         }
     }
 
+    /**
+     * Whether {@code playerId} is hidden from this entity by {@link #setViewerBlacklisted}; the global blacklist
+     * is separate.
+     *
+     * @param playerId the player's UUID
+     * @return {@code true} if blacklisted for this entity; {@code false} for {@code null}
+     */
     public final boolean isBlacklistedFor(UUID playerId) {
         return playerId != null && instanceBlacklist.contains(playerId);
     }
@@ -655,6 +671,12 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         }
     }
 
+    /**
+     * Whether the entity is currently spawned for {@code playerId}.
+     *
+     * @param viewerId the player's UUID
+     * @return {@code true} if rendered for that player; {@code false} for {@code null}
+     */
     public final boolean isRenderedFor(UUID viewerId) {
         return viewerId != null && renderedViewers.contains(viewerId);
     }
@@ -878,6 +900,11 @@ public abstract class AbstractVirtualEntity implements VirtualEntity {
         }
     }
 
+    /**
+     * Whether viewers need a 1.19.4 or newer client to see this entity.
+     *
+     * @return {@code true} for display entities
+     */
     public boolean requiresDisplayProtocol() {
         return false;
     }

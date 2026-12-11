@@ -11,7 +11,28 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Immutable ArmorStand metadata, poses, equipment, and passenger snapshot.
+ * Immutable armor stand state: flags, name, scale, limb poses, equipment and passengers. Arrays and maps are
+ * copied in and out, so an instance never changes.
+ *
+ * @param small             small (half size) stand
+ * @param marker            marker stand: no hitbox
+ * @param noBasePlate       hide the base plate
+ * @param arms              show arms
+ * @param invisible         hide the stand itself (equipment and name still show)
+ * @param noGravity         sent as the no-gravity flag
+ * @param customName        name shown above the stand, or {@code null} for none
+ * @param customNameVisible whether the name is shown
+ * @param scale             size factor via the scale attribute, 1.0 is normal; the builder clamps it to
+ *                          0.0625..16.0, the constructor does not
+ * @param headPose          head rotation as {@code {x, y, z}} in degrees; any other array length means zero
+ * @param bodyPose          body rotation, same format
+ * @param leftArmPose       left arm rotation, same format
+ * @param rightArmPose      right arm rotation, same format
+ * @param leftLegPose       left leg rotation, same format
+ * @param rightLegPose      right leg rotation, same format
+ * @param equipment         items per slot; an absent slot is empty
+ * @param passengers        protocol entity ids ({@link me.stella.eidos.runtime.entity.VirtualEntity#entityId()}) of
+ *                          entities that ride this stand
  */
 public record ArmorStandState(
         boolean small,
@@ -35,6 +56,7 @@ public record ArmorStandState(
 
     private static final float[] ZERO_POSE = {0.0f, 0.0f, 0.0f};
 
+    /** A visible, normal-size stand with zero poses, no equipment and no passengers. */
     public static final ArmorStandState DEFAULT = builder().build();
 
     public ArmorStandState {
@@ -119,6 +141,11 @@ public record ArmorStandState(
         return stateFingerprint();
     }
 
+    /**
+     * Hash over every field, used to suppress equal updates.
+     *
+     * @return the fingerprint
+     */
     public int stateFingerprint() {
         int h = Objects.hash(small, marker, noBasePlate, arms, invisible, noGravity,
                 customName, customNameVisible, scale, equipment);
@@ -132,14 +159,25 @@ public record ArmorStandState(
         return h;
     }
 
+    /**
+     * A builder initialised with this state.
+     *
+     * @return a new builder
+     */
     public Builder toBuilder() {
         return new Builder(this);
     }
 
+    /**
+     * Starts a builder holding {@link #DEFAULT}.
+     *
+     * @return a new builder
+     */
     public static Builder builder() {
         return new Builder();
     }
 
+    /** Builder for {@link ArmorStandState}; unset parts keep their defaults. */
     public static final class Builder {
         private boolean small;
         private boolean marker = true;
@@ -182,81 +220,97 @@ public record ArmorStandState(
             this.passengers = state.passengers;
         }
 
+        /** Small (half size) stand. */
         public Builder small(boolean small) {
             this.small = small;
             return this;
         }
 
+        /** Marker stand: no hitbox. */
         public Builder marker(boolean marker) {
             this.marker = marker;
             return this;
         }
 
+        /** Hides the base plate. */
         public Builder noBasePlate(boolean noBasePlate) {
             this.noBasePlate = noBasePlate;
             return this;
         }
 
+        /** Shows arms. */
         public Builder arms(boolean arms) {
             this.arms = arms;
             return this;
         }
 
+        /** Hides the stand itself. */
         public Builder invisible(boolean invisible) {
             this.invisible = invisible;
             return this;
         }
 
+        /** Sets the no-gravity flag. */
         public Builder noGravity(boolean noGravity) {
             this.noGravity = noGravity;
             return this;
         }
 
+        /** Name above the stand, or {@code null} for none. */
         public Builder customName(@Nullable Component customName) {
             this.customName = customName;
             return this;
         }
 
+        /** Whether the name is shown. */
         public Builder customNameVisible(boolean customNameVisible) {
             this.customNameVisible = customNameVisible;
             return this;
         }
 
+        /** Size factor, clamped to 0.0625..16.0; 1.0 is normal. */
         public Builder scale(double scale) {
             this.scale = Math.max(0.0625d, Math.min(16.0d, scale));
             return this;
         }
 
+        /** Head rotation in degrees around X, Y and Z. */
         public Builder headPose(float xDeg, float yDeg, float zDeg) {
             this.headPose = new float[]{xDeg, yDeg, zDeg};
             return this;
         }
 
+        /** Body rotation in degrees around X, Y and Z. */
         public Builder bodyPose(float xDeg, float yDeg, float zDeg) {
             this.bodyPose = new float[]{xDeg, yDeg, zDeg};
             return this;
         }
 
+        /** Left arm rotation in degrees around X, Y and Z. */
         public Builder leftArmPose(float xDeg, float yDeg, float zDeg) {
             this.leftArmPose = new float[]{xDeg, yDeg, zDeg};
             return this;
         }
 
+        /** Right arm rotation in degrees around X, Y and Z. */
         public Builder rightArmPose(float xDeg, float yDeg, float zDeg) {
             this.rightArmPose = new float[]{xDeg, yDeg, zDeg};
             return this;
         }
 
+        /** Left leg rotation in degrees around X, Y and Z. */
         public Builder leftLegPose(float xDeg, float yDeg, float zDeg) {
             this.leftLegPose = new float[]{xDeg, yDeg, zDeg};
             return this;
         }
 
+        /** Right leg rotation in degrees around X, Y and Z. */
         public Builder rightLegPose(float xDeg, float yDeg, float zDeg) {
             this.rightLegPose = new float[]{xDeg, yDeg, zDeg};
             return this;
         }
 
+        /** Sets the item in {@code slot} (copied), or clears the slot when {@code item} is {@code null}; the slot is not null. */
         public Builder equipment(EquipmentSlot slot, @Nullable ItemStack item) {
             Objects.requireNonNull(slot, "slot cannot be null");
             if (item == null) {
@@ -267,11 +321,13 @@ public record ArmorStandState(
             return this;
         }
 
+        /** Protocol entity ids of the riders; replaces any earlier list. */
         public Builder passengers(int... passengerIds) {
             this.passengers = passengerIds == null ? new int[0] : passengerIds.clone();
             return this;
         }
 
+        /** Builds the immutable state. */
         public ArmorStandState build() {
             return new ArmorStandState(
                     small, marker, noBasePlate, arms, invisible, noGravity,
