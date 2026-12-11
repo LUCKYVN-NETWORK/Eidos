@@ -48,8 +48,8 @@
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>&#128266; Sounds, Particles &amp; HUD</h3>
-      <p>Sounds, particles, titles, action bars and boss bars are sent as packets and grouped together, so each player gets at most one bundle per tick from all systems combined. Sound spam is capped and spread out, distant sounds are the first to give way when things get busy, and critical sounds always get through.</p>
+      <h3>&#128266; Sounds &amp; Particles</h3>
+      <p>Sounds and particles are sent as packets from any thread. Particles sent together with entity updates can share one bundle per player, so a busy scene costs each connection a single send. Sound spam is capped and spread out: distant and ambient sounds are the first to give way when things get busy, and critical sounds always get through.</p>
     </td>
     <td width="50%" valign="top">
       <h3>&#128246; Gentle on Connections</h3>
@@ -63,7 +63,7 @@
     </td>
     <td width="50%" valign="top">
       <h3>&#128257; Safe With Many Plugins</h3>
-      <p>Many plugins can share one Eidos. Each gets its own scope: when a plugin is disabled or reloaded, its tasks, entities and data components are cleaned up automatically, so nothing is left behind or leaks between reloads. A reload guard stops anyone from reloading Eidos itself while other plugins still depend on it.</p>
+      <p>Many plugins can share one Eidos. Each gets its own scope: when a plugin is disabled or reloaded, its tasks, entities and registered components are cleaned up automatically, before the plugin's own shutdown code runs, so nothing is left behind between reloads. A reload guard stops anyone from reloading Eidos itself while other plugins still depend on it.</p>
     </td>
   </tr>
 </table>
@@ -95,13 +95,17 @@ EidosService eidos = Bukkit.getServicesManager().load(EidosService.class);
 EidosScope scope = eidos.scope(this);
 ```
 
-Route your Eidos work through the scope. Everything it owns is cleaned up when your plugin is disabled or reloaded, so you don't need any Eidos teardown in `onDisable`:
+Create everything through the scope. What it owns is cleaned up automatically when your plugin is disabled or reloaded, so you don't need any Eidos teardown in `onDisable`. Keep your own cleanup in `onClose` hooks: the scope closes before `onDisable` runs, and asking for it again from `onDisable` fails.
 
 ```java
-scope.register(MY_KEY);                                    // data components
 scope.executor().scheduleAtFixedRate(                      // repeating tasks
         ExecutionMode.VIRTUAL, Duration.ZERO, Duration.ofSeconds(1), this::refresh);
-scope.track(display);                                      // virtual entities
+
+VirtualDisplayEntity label = scope.entities().createTextDisplay( // virtual entities
+        EntityPosition.of(worldId, x, y, z), TextAppearance.of(Component.text("Hello")));
+label.addViewer(player.getUniqueId());                     // nobody sees it until you add viewers
+
+scope.register(MY_KEY);                                    // component definitions (not persisted by Eidos)
 scope.onClose(() -> myCache.clear());                      // anything else
 ```
 
@@ -127,20 +131,24 @@ LaneFlow<Void, Void> refresh = LaneFlow
         .supply(ExecutionMode.SYNC, () -> captureBukkitState())
         .thenApply(ExecutionMode.VIRTUAL, state -> computeExpensiveState(state))
         .thenAccept(ExecutionMode.SYNC, result -> applyToBukkitWorld(result));
-eidos.executor().start(refresh);
+scope.executor().start(refresh);
 
 // Send an entity move and a particle burst to each player in one bundle
 try (PacketFrame frame = eidos.openPacketFrame()) {
-    display.setPosition(nextPosition);
-    eidos.particles().dispenseBatch(worldId, x, y, z, particles, 32.0);
+    label.setPosition(nextPosition);
+    eidos.particles().dispense(worldId, x, y, z, ParticleRequest.of(Particle.END_ROD, 5), 24.0);
 }
 
-// Play a sound to the players within 24 blocks
+// Play a sound to the players within 24 blocks (sounds are sent on their own schedule, not in the frame)
 eidos.sounds().dispense(
         worldId, x, y, z,
-        SoundRequest.ofKey("minecraft:entity.experience_orb.pickup", SoundCategory.PLAYERS, 1.0f, 1.2f, SoundPriority.IMPORTANT),
+        SoundRequest.ofKey("minecraft:entity.experience_orb.pickup", 1.0f, 1.2f)
+                .withCategory(SoundCategory.PLAYERS),
         24.0
 );
+
+// Hand an entity to another plugin
+scope.entities().transfer(label, eidos.scope(otherPlugin));
 ```
 
 ### Reloading
@@ -160,14 +168,17 @@ The settings most servers change, from [config.yml](global/src/main/resources/co
 | `virtual-entities.render-range` | `vanilla` | How far away entities are shown. `vanilla` uses each entity type's tracking range from `spigot.yml`; a number sets a fixed distance in blocks; `0` shows them at any distance. |
 | `virtual-entities.client-view-limit` | `0` | Maximum entities shown to one player, nearest first. `0` means no limit, like vanilla. |
 | `spatial-index.snapshot-period-millis` | `100` | How often player positions are refreshed, in milliseconds. |
-| `execution.async-threads` | `0` | Size of the worker pool. `0` picks it from the number of CPU cores. |
-| `effects.sound.max-per-tick` | `500` | Maximum sounds sent per tick across the server. |
+| `execution.async-threads` | `0` | Size of the worker pool. `0` picks it from the number of CPU cores; a number is kept between 2 and 32. |
+| `execution.effect-mode` | `VIRTUAL` | Which threads build and send sounds and particles: `SYNC`, `ASYNC` or `VIRTUAL`. |
+| `effects.sound.max-per-tick` | `500` | Most sounds sent per 50 ms across the server; quieter ones are dropped first beyond it. |
 | `network.max-bytes-per-viewer-per-tick` | `24576` | Bandwidth budget per player per tick, in bytes. |
+| `network.max-cosmetic-packets-per-viewer-per-tick` | `48` | Most particle and ambient-sound packets one player receives per tick. |
+| `network.max-bundle-packets` | `128` | Largest number of packets in one bundle; bigger bursts are split and paced. |
 | `network.decimate-entity-updates` | `false` | When `true`, players with a slow connection skip some entity updates and catch up afterwards. |
 | `reload-guard.enabled` | `true` | Blocks reloading Eidos while other plugins depend on it. |
 
 > [!NOTE]
-> An existing `config.yml` is never overwritten on update. Servers set up before the current defaults should check `client-view-limit` and `snapshot-period-millis` by hand.
+> An existing `config.yml` is never overwritten on update. `execution.entity-mode` and the remaining `network` pacing keys are listed in the file; `entity-mode` has no effect. Servers set up before the current defaults should check `client-view-limit` and `snapshot-period-millis` by hand.
 
 ---
 
