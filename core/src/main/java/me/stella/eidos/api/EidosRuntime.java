@@ -360,21 +360,25 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
     }
 
     /** The frame coordinator, for hosts and tests; plugins use {@link #openPacketFrame()}. */
+    @ApiStatus.Internal
     public PacketFrameCoordinator frameCoordinator() {
         return frameCoordinator;
     }
 
     /** The per-viewer traffic shaper, for hosts and tests; engine-only. */
+    @ApiStatus.Internal
     public ConnectionTrafficShaper trafficShaper() {
         return trafficShaper;
     }
 
     /** The detected network profile, for hosts and tests; engine-only. */
+    @ApiStatus.Internal
     public SwiftNetworkProfile swiftProfile() {
         return swiftProfile;
     }
 
     /** The per-viewer congestion tracker, for hosts and tests; engine-only. */
+    @ApiStatus.Internal
     public ViewerBackpressure backpressure() {
         return trafficShaper.backpressure();
     }

@@ -282,6 +282,41 @@ class ScopeOwnershipTest {
     }
 
     @Test
+    void transferDestroysEntityWhenBothTargetAndSourceCloseMidTransfer() {
+        PluginScope giver = open("Giver");
+        PluginScope taker = open("Taker");
+        VirtualArmorStandEntity stand = giver.entities().createArmorStand(at(0), ArmorStandState.DEFAULT);
+        giver.transferHook = () -> {
+            taker.close();
+            giver.close();
+        };
+
+        assertThrows(IllegalStateException.class, () -> giver.entities().transfer(stand, taker));
+        assertTrue(stand.isDestroyed(), "entity must not survive when both scopes close mid-transfer");
+        assertEquals(0, entities.activeCount());
+    }
+
+    @Test
+    void closedScopeRegisterThrowsIllegalStateBeforeDuplicateCheckAndNullCreationThrowsNpe() {
+        PluginScope active = open("Active");
+        active.register(manaKey());
+
+        PluginScope closed = open("Closed");
+        closed.close();
+        assertThrows(IllegalStateException.class, () -> closed.register(manaKey()));
+        assertTrue(components.findById("addon:mana").isPresent(), "other scope's registration stays intact");
+
+        assertThrows(NullPointerException.class, () -> closed.entities().createArmorStand(null, ArmorStandState.DEFAULT));
+        assertThrows(NullPointerException.class, () -> closed.entities().createArmorStand(at(0), null));
+        assertThrows(NullPointerException.class, () -> closed.entities().createTextDisplay(null, TextAppearance.of(Component.text("x"))));
+        assertThrows(NullPointerException.class, () -> closed.entities().createBlockDisplay(null, Material.STONE, null));
+        assertThrows(NullPointerException.class, () -> closed.entities().createItemDisplay(null, item()));
+        assertThrows(NullPointerException.class, () -> closed.entities().createItem(null, item()));
+        assertThrows(NullPointerException.class, () -> entities.setGlobalViewerBlacklisted(null, true));
+        assertFalse(entities.isGlobalViewerBlacklisted(null));
+    }
+
+    @Test
     void secondConcurrentCloseWaitsForTheFirst() throws Exception {
         PluginScope scope = open("Addon");
         CountDownLatch inHook = new CountDownLatch(1);

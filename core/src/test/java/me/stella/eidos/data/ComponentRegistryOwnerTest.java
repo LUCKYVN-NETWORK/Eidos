@@ -187,4 +187,17 @@ class ComponentRegistryOwnerTest {
         assertEquals(1, registry.unregisterOwnedBy(stable));
         assertEquals(0, registry.size());
     }
+
+    @Test
+    void providerForChecksKeyEqualityAndNullProviderKeyThrows() {
+        ComponentRegistry registry = new ComponentRegistry();
+        ScopeId owner = ScopeId.next("t");
+        ComponentKey<CompA> realKey = key("a", CompA.class);
+        ComponentKey<CompB> mismatchKey = key("a", CompB.class);
+        registry.registerProvider(provider(realKey), owner);
+
+        assertTrue(registry.providerFor(realKey).isPresent());
+        assertTrue(registry.providerFor(mismatchKey).isEmpty(), "mismatched key type must not match");
+        assertThrows(NullPointerException.class, () -> registry.registerProvider(provider(null), owner));
+    }
 }

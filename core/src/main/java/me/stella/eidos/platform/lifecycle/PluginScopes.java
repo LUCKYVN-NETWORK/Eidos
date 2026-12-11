@@ -62,11 +62,20 @@ public final class PluginScopes implements Listener {
     public PluginScope scope(Plugin plugin) {
         Objects.requireNonNull(plugin, "plugin cannot be null");
         if (wasDisabled(plugin)) {
-            throw new IllegalStateException("Plugin '" + plugin.getName() + "' is disabled; its Eidos scope was closed. "
-                    + "Do not call scope() from onDisable: keep the scope from onEnable and release resources in "
-                    + "scope.onClose(...) hooks.");
+            throw disabledException(plugin);
         }
-        return scope(plugin.getName());
+        PluginScope scope = scope(plugin.getName());
+        if (wasDisabled(plugin)) {
+            scope.close(true);
+            throw disabledException(plugin);
+        }
+        return scope;
+    }
+
+    private static IllegalStateException disabledException(Plugin plugin) {
+        return new IllegalStateException("Plugin '" + plugin.getName() + "' is disabled; its Eidos scope was closed. "
+                + "Do not call scope() from onDisable: keep the scope from onEnable and release resources in "
+                + "scope.onClose(...) hooks.");
     }
 
     /**

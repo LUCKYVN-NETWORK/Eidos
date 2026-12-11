@@ -67,7 +67,7 @@ public final class ComponentRegistry implements ComponentLookup {
     public <T extends DataComponent> void registerProvider(ComponentProvider<T> provider, ScopeId owner) {
         Objects.requireNonNull(provider, "provider cannot be null");
         Objects.requireNonNull(owner, "owner cannot be null");
-        ComponentKey<T> key = provider.key();
+        ComponentKey<T> key = Objects.requireNonNull(provider.key(), "provider.key() cannot be null");
         synchronized (this) {
             ComponentKey<?> existing = byId.get(key.id());
             if (existing == null) {
@@ -138,7 +138,14 @@ public final class ComponentRegistry implements ComponentLookup {
     @Override
     @SuppressWarnings("unchecked")
     public <T extends DataComponent> Optional<ComponentProvider<T>> providerFor(ComponentKey<T> key) {
-        return key == null ? Optional.empty() : Optional.ofNullable((ComponentProvider<T>) providers.get(key.id()));
+        if (key == null) {
+            return Optional.empty();
+        }
+        ComponentProvider<?> provider = providers.get(key.id());
+        if (provider == null || !key.equals(provider.key())) {
+            return Optional.empty();
+        }
+        return Optional.of((ComponentProvider<T>) provider);
     }
 
     @Override

@@ -6,6 +6,7 @@ import me.stella.eidos.api.EidosService;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.ServicePriority;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.jetbrains.annotations.ApiStatus;
 
 import java.util.logging.Level;
 
@@ -30,6 +31,7 @@ public final class Eidos extends JavaPlugin {
         return runtime;
     }
 
+    @ApiStatus.Internal
     public static EidosRuntime runtime() {
         EidosRuntime runtime = sharedRuntime;
         if (runtime == null) {

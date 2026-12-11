@@ -93,7 +93,6 @@ public final class VirtualEntityManager {
     private volatile double renderRange;
     private volatile boolean vanillaRange;
     private final EntityTrackingRanges trackingRanges = new EntityTrackingRanges();
-    private volatile ExecutionMode executionMode;
     /** Set by {@link #despawnAll()}: nothing can be created afterwards. */
     private volatile boolean stopped;
 
@@ -127,7 +126,7 @@ public final class VirtualEntityManager {
         this.protocolGate = Objects.requireNonNull(protocolGate, "protocolGate cannot be null");
         this.idAllocator = new VirtualEntityIdAllocator(bridge);
         this.clientViewLimit = Math.max(0, clientViewLimit);
-        this.executionMode = Objects.requireNonNull(executionMode, "executionMode cannot be null");
+        Objects.requireNonNull(executionMode, "executionMode cannot be null");
     }
 
     @ApiStatus.Internal
@@ -239,14 +238,6 @@ public final class VirtualEntityManager {
 
     private static double normalizeRange(double range) {
         return Double.isNaN(range) || Double.isInfinite(range) || range <= 0.0d ? 0.0d : range;
-    }
-
-    public ExecutionMode executionMode() {
-        return executionMode;
-    }
-
-    public void setExecutionMode(ExecutionMode executionMode) {
-        this.executionMode = Objects.requireNonNull(executionMode, "executionMode cannot be null");
     }
 
     public int activeCount() {
@@ -397,9 +388,7 @@ public final class VirtualEntityManager {
     }
 
     public void setGlobalViewerBlacklisted(UUID playerId, boolean blacklisted) {
-        if (playerId == null) {
-            return;
-        }
+        Objects.requireNonNull(playerId, "viewer cannot be null");
         boolean changed = blacklisted ? globalViewerBlacklist.add(playerId) : globalViewerBlacklist.remove(playerId);
         if (changed) {
             markBudgetDirty(playerId);

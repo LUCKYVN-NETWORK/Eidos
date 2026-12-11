@@ -71,6 +71,8 @@ public final class PluginScope implements EidosScope {
     private final CountDownLatch closedLatch = new CountDownLatch(1);
     private final ScopeEntities scopeEntities = new Entities();
     private volatile @Nullable Thread closer;
+    /** Test seam invoked after owner transfer succeeds and before target openness is checked; always {@code null} in production. */
+    volatile @Nullable Runnable transferHook;
 
     PluginScope(String owner, EngineExecutor sharedExecutor, VirtualEntityManager entities, ComponentRegistry components,
                 Logger logger, Duration closeWait, Consumer<PluginScope> onClosed) {
@@ -105,6 +107,10 @@ public final class PluginScope implements EidosScope {
 
     @Override
     public <T extends DataComponent> ComponentKey<T> register(ComponentKey<T> key) {
+        Objects.requireNonNull(key, "key cannot be null");
+        if (!isOpen()) {
+            throw closed();
+        }
         ComponentKey<T> registered = components.register(key, id);
         if (!isOpen()) {
             components.unregisterOwnedBy(id);
@@ -115,6 +121,10 @@ public final class PluginScope implements EidosScope {
 
     @Override
     public <T extends DataComponent> void registerProvider(ComponentProvider<T> provider) {
+        Objects.requireNonNull(provider, "provider cannot be null");
+        if (!isOpen()) {
+            throw closed();
+        }
         components.registerProvider(provider, id);
         if (!isOpen()) {
             components.unregisterOwnedBy(id);
@@ -240,24 +250,29 @@ public final class PluginScope implements EidosScope {
 
         @Override
         public VirtualArmorStandEntity createArmorStand(EntityPosition position, ArmorStandState state) {
+            Objects.requireNonNull(position, "position cannot be null");
+            Objects.requireNonNull(state, "state cannot be null");
             requireOpen();
             return checked(entities.createArmorStand(id, position, state));
         }
 
         @Override
         public VirtualDisplayEntity createTextDisplay(EntityPosition position, TextAppearance text) {
+            Objects.requireNonNull(position, "position cannot be null");
             return display(position, VirtualDisplayEntity.Content.text(text));
         }
 
         @Override
         public VirtualDisplayEntity createBlockDisplay(EntityPosition position, Material block,
                                                        @Nullable String blockData) {
+            Objects.requireNonNull(position, "position cannot be null");
             return display(position, VirtualDisplayEntity.Content.block(block, blockData));
         }
 
         @Override
         public VirtualDisplayEntity createItemDisplay(EntityPosition position, ItemStack item,
                                                       ItemDisplay.ItemDisplayTransform transform) {
+            Objects.requireNonNull(position, "position cannot be null");
             return display(position, VirtualDisplayEntity.Content.item(item, transform));
         }
 
@@ -268,6 +283,7 @@ public final class PluginScope implements EidosScope {
 
         @Override
         public VirtualItemEntity createItem(EntityPosition position, ItemStack item, boolean gravity) {
+            Objects.requireNonNull(position, "position cannot be null");
             Objects.requireNonNull(item, "item cannot be null");
             requireOpen();
             return checked(entities.createItem(id, position, item, gravity));
@@ -322,6 +338,10 @@ public final class PluginScope implements EidosScope {
             if (!virtual.transferOwner(id, to.id)) {
                 throw new IllegalArgumentException("Virtual entity " + virtual.entityId()
                         + " changed owner during the transfer; it is now owned by " + virtual.owner());
+            }
+            Runnable hook = transferHook;
+            if (hook != null) {
+                hook.run();
             }
             // Same claim-then-check order as creation. If the target is still open here, its close (CAS to
             // CLOSING, then the owner scan) has not started, so that scan will see the new owner. Otherwise its

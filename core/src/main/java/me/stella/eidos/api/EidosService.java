@@ -124,15 +124,15 @@ public interface EidosService {
 
     /**
      * Stops {@code viewer} from seeing any virtual entity, whichever scope owns it, or lifts that again. The
-     * entities are despawned for the viewer at the next render pass and reappear when the flag is lifted. A
-     * {@code null} viewer is ignored.
+     * entities are despawned for the viewer at the next render pass and reappear when the flag is lifted.
      * <p>
      * Threading: any thread.
      * <p>
      * Lifecycle: not tied to a scope. The flag is forgotten when the player disconnects.
      *
-     * @param viewer      the player's UUID
+     * @param viewer      the player's UUID, not null
      * @param blacklisted {@code true} to hide all virtual entities from the player
+     * @throws NullPointerException if {@code viewer} is null
      */
     void setGlobalViewerBlacklisted(UUID viewer, boolean blacklisted);
 

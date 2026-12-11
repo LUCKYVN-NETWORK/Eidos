@@ -42,7 +42,7 @@ public record EidosConfig(
         int clientViewLimit,
         long spatialSnapshotPeriodMillis,
         int maxSoundsPerTick,
-        ExecutionMode defaultEntityExecutionMode,
+        @Deprecated ExecutionMode defaultEntityExecutionMode,
         ExecutionMode defaultEffectExecutionMode,
         TrafficShaperConfig trafficShaper,
         boolean reloadGuardEnabled,
@@ -71,7 +71,7 @@ public record EidosConfig(
                        int clientViewLimit,
                        long spatialSnapshotPeriodMillis,
                        int maxSoundsPerTick,
-                       ExecutionMode defaultEntityExecutionMode,
+                       @Deprecated ExecutionMode defaultEntityExecutionMode,
                        ExecutionMode defaultEffectExecutionMode,
                        TrafficShaperConfig trafficShaper) {
         this(asyncThreads, clientViewLimit, spatialSnapshotPeriodMillis, maxSoundsPerTick,
@@ -83,7 +83,7 @@ public record EidosConfig(
                        int clientViewLimit,
                        long spatialSnapshotPeriodMillis,
                        int maxSoundsPerTick,
-                       ExecutionMode defaultEntityExecutionMode,
+                       @Deprecated ExecutionMode defaultEntityExecutionMode,
                        ExecutionMode defaultEffectExecutionMode) {
         this(asyncThreads, clientViewLimit, spatialSnapshotPeriodMillis, maxSoundsPerTick,
                 defaultEntityExecutionMode, defaultEffectExecutionMode, TrafficShaperConfig.defaults(), true, RENDER_RANGE_VANILLA);
@@ -212,7 +212,12 @@ public record EidosConfig(
             return this;
         }
 
-        /** Kept for compatibility; has no effect on virtual entities. */
+        /**
+         * Kept for compatibility; has no effect on virtual entities.
+         *
+         * @deprecated Virtual entities always flush via the shared async drain.
+         */
+        @Deprecated
         public Builder defaultEntityExecutionMode(ExecutionMode mode) {
             this.defaultEntityExecutionMode = Objects.requireNonNull(mode, "mode");
             return this;

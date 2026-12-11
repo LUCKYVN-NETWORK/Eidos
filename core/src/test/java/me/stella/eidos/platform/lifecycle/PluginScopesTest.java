@@ -310,6 +310,55 @@ class PluginScopesTest {
         assertTrue(failed.get(), "fire(flow, input, onFailure) reports rejection when closed");
     }
 
+    @Test
+    void scopeCreationRacingPluginDisableLeavesNoOpenScope() throws Exception {
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(9);
+        try {
+            for (int iteration = 0; iteration < 50; iteration++) {
+                String name = "RacePlugin" + iteration;
+                org.bukkit.plugin.Plugin plugin = (org.bukkit.plugin.Plugin) java.lang.reflect.Proxy.newProxyInstance(
+                        org.bukkit.plugin.Plugin.class.getClassLoader(),
+                        new Class<?>[]{org.bukkit.plugin.Plugin.class},
+                        (proxy, method, args) -> switch (method.getName()) {
+                            case "getName" -> name;
+                            case "hashCode" -> name.hashCode();
+                            case "equals" -> args[0] instanceof org.bukkit.plugin.Plugin o && name.equals(o.getName());
+                            case "toString" -> name;
+                            default -> throw new UnsupportedOperationException(method.getName());
+                        });
+                CountDownLatch start = new CountDownLatch(1);
+                java.util.List<java.util.concurrent.Future<?>> work = new java.util.ArrayList<>();
+                for (int t = 0; t < 8; t++) {
+                    work.add(pool.submit(() -> {
+                        start.await();
+                        for (int i = 0; i < 200; i++) {
+                            try {
+                                scopes.scope(plugin);
+                            } catch (IllegalStateException disabled) {
+                                return null;
+                            }
+                        }
+                        return null;
+                    }));
+                }
+                work.add(pool.submit(() -> {
+                    start.await();
+                    scopes.pluginDisabled(plugin);
+                    return null;
+                }));
+                start.countDown();
+                for (java.util.concurrent.Future<?> f : work) {
+                    f.get(30, TimeUnit.SECONDS);
+                }
+                assertFalse(scopes.owners().contains(name),
+                        "iteration " + iteration + ": disabled plugin cannot leave open scope");
+                assertThrows(IllegalStateException.class, () -> scopes.scope(plugin));
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     private static void sleepQuietly(long millis) {
         long until = System.nanoTime() + millis * 1_000_000L;
         while (System.nanoTime() < until) {
