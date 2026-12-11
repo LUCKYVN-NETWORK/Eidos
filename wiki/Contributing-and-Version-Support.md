@@ -22,7 +22,7 @@ Eidos keeps plugin code independent of Minecraft's internal server changes by sp
 ### Prerequisites
 * JDK 21 or newer
 * Maven 3.9 or newer
-* Mojang-mapped server jars for `1.21.4` and `1.21.11` in `libs/nms/` (see `libs/nms/README.md` in the repository)
+* Mojang-mapped server jars for `1.21.4` and `1.21.11` in `libs/nms/` (see [libs/nms/README.md](https://github.com/LUCKYVN-NETWORK/Eidos/blob/main/libs/nms/README.md) in the repository)
 
 ### Build & Run All Tests
 ```bash
@@ -38,6 +38,6 @@ mvn -B -Dcook.skip=true clean test package
 ## Deeper Documentation in the Repository
 
 If you are working on Eidos itself or adding support for a new Minecraft version, read these repository documents next:
-* [AGENTS.md](../AGENTS.md) — engineering rules, package layout checks, commit format, and performance budgets.
-* [docs/NMS_LAYERING.md](../docs/NMS_LAYERING.md) — walkthrough for adding a new version adapter module.
-* [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) — internal design notes and concurrency details.
+* [AGENTS.md](https://github.com/LUCKYVN-NETWORK/Eidos/blob/main/AGENTS.md) — engineering rules, package layout checks, commit format, and performance budgets.
+* [docs/NMS_LAYERING.md](https://github.com/LUCKYVN-NETWORK/Eidos/blob/main/docs/NMS_LAYERING.md) — walkthrough for adding a new version adapter module.
+* [docs/ARCHITECTURE.md](https://github.com/LUCKYVN-NETWORK/Eidos/blob/main/docs/ARCHITECTURE.md) — internal design notes and concurrency details.

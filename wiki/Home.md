@@ -1,4 +1,8 @@
-# Eidos Wiki
+<div align="center">
+  <img src="https://raw.githubusercontent.com/LUCKYVN-NETWORK/Eidos/main/public/logo.png" alt="Eidos Logo" width="140" />
+  <h1>Eidos Wiki</h1>
+  <p><strong>Tutorials, guides, and configuration reference for LuckyVN's Paper and Leaf toolkit</strong></p>
+</div>
 
 **Eidos** is the shared toolkit behind LuckyVN's Paper and Leaf plugins. It gives every plugin one simple way to show fake (packet-only) entities, play sounds and particles without touching the main server thread, run tasks on the right thread, and keep player connections smooth during busy scenes.
 
