@@ -9,7 +9,7 @@
     <a href="https://adoptium.net/"><img src="https://img.shields.io/badge/Java-21%2B-6366f1?style=for-the-badge&logo=openjdk&logoColor=white" alt="Java 21+" /></a>
     <a href="https://maven.apache.org/"><img src="https://img.shields.io/badge/Maven-3.9%2B-c71a36?style=for-the-badge&logo=maven&logoColor=white" alt="Maven 3.9+" /></a>
     <a href="https://papermc.io/"><img src="https://img.shields.io/badge/Platform-Paper%20%7C%20Leaf-16a34a?style=for-the-badge" alt="Platform Paper | Leaf" /></a>
-    <img src="https://img.shields.io/badge/Status-Alpha-f97316?style=for-the-badge" alt="Status: Alpha" />
+    <img src="https://img.shields.io/badge/Status-Beta-0ea5e9?style=for-the-badge" alt="Status: Beta" />
   </p>
 
   <p>
@@ -21,8 +21,8 @@
   </p>
 </div>
 
-> [!WARNING]
-> **Eidos is in alpha and still under heavy development.** APIs, configuration keys and defaults may change between versions without notice. Test each update on a staging server before deploying it to production.
+> [!IMPORTANT]
+> **Eidos is in beta.** The public API and configuration are stabilizing, though minor adjustments may still land before a stable release. Test updates on a test server before deploying to production.
 
 ---
 
@@ -98,15 +98,16 @@ EidosScope scope = eidos.scope(this);
 Create everything through the scope. What it owns is cleaned up automatically when your plugin is disabled or reloaded, so you don't need any Eidos teardown in `onDisable`. Keep your own cleanup in `onClose` hooks: the scope closes before `onDisable` runs, and asking for it again from `onDisable` fails.
 
 ```java
-scope.executor().scheduleAtFixedRate(                      // repeating tasks
+scope.executor().scheduleAtFixedRate(                      // repeating tasks owned by this scope
         ExecutionMode.VIRTUAL, Duration.ZERO, Duration.ofSeconds(1), this::refresh);
 
+PlayerSnapshot at = eidos.players().point(player.getUniqueId());
 VirtualDisplayEntity label = scope.entities().createTextDisplay( // virtual entities
-        EntityPosition.of(worldId, x, y, z), TextAppearance.of(Component.text("Hello")));
+        at.toPosition().offset(0, 2.2, 0), Component.text("Hello"));
 label.addViewer(player.getUniqueId());                     // nobody sees it until you add viewers
 
 scope.register(MY_KEY);                                    // component definitions (not persisted by Eidos)
-scope.onClose(() -> myCache.clear());                      // anything else
+scope.onClose(() -> myCache.clear());                      // your own cleanup runs first
 ```
 
 ### Embedded in a single plugin
@@ -126,30 +127,50 @@ runtime.shutdown();
 ### Examples
 
 ```java
-// Do the heavy part off the main thread, then apply the result on it
+// 1. Hop between lanes without blocking (closed scopes reject work with RejectedExecutionException)
 LaneFlow<Void, Void> refresh = LaneFlow
         .supply(ExecutionMode.SYNC, () -> captureBukkitState())
         .thenApply(ExecutionMode.VIRTUAL, state -> computeExpensiveState(state))
         .thenAccept(ExecutionMode.SYNC, result -> applyToBukkitWorld(result));
-scope.executor().start(refresh);
+scope.executor().start(refresh);   // or scope.executor().fire(refresh) when nobody waits
 
-// Send an entity move and a particle burst to each player in one bundle
+// 2. Configure virtual displays with immutable models and type-safe setters
+EntityPosition pos = EntityPosition.of(worldId, x, y, z);
+VirtualDisplayEntity label = scope.entities().createTextDisplay(pos, Component.text("Shop"));
+label.setAppearance(DisplayAppearance.builder()
+        .billboard(DisplayAppearance.Billboard.CENTER)
+        .build());
+label.setTeleportDuration(3);                                      // clamped to 0..59 ticks
+label.setText(Component.text("Open"));                             // keeps current text styling
+label.setAppearance(label.appearance().toBuilder().glowing(true, 0x22C55E).build());
+
+// 3. Send an entity move and a particle burst to each viewer in one bundle
 try (PacketFrame frame = eidos.openPacketFrame()) {
-    label.setPosition(nextPosition);
-    eidos.particles().dispense(worldId, x, y, z, ParticleRequest.of(Particle.END_ROD, 5), 24.0);
+    label.setPosition(pos.offset(0, 1, 0));
+    eidos.particles().dispense(pos, ParticleRequest.of(Particle.END_ROD, 5), 24.0);
 }
 
-// Play a sound to the players within 24 blocks (sounds are sent on their own schedule, not in the frame)
+// 4. Particles default to vanilla visibility; opt in with forced() / alwaysShown()
+ParticleRequest beacon = ParticleRequest.of(Particle.END_ROD, 1).forced().alwaysShown();
+CompletableFuture<Integer> shown = eidos.particles().dispenseTo(playerId, beacon);
+
+// 5. Area sounds use their own 50 ms schedule (never in a frame); targeted sounds play at the player
 eidos.sounds().dispense(
-        worldId, x, y, z,
+        pos,
         SoundRequest.ofKey("minecraft:entity.experience_orb.pickup", 1.0f, 1.2f)
                 .withCategory(SoundCategory.PLAYERS),
         24.0
 );
+CompletableFuture<Integer> heard = eidos.sounds().dispenseTo(
+        playerId, SoundRequest.ofKey("minecraft:block.note_block.pling", 1.0f, 1.2f)
+                .withPriority(SoundPriority.CRITICAL));
 
-// Hand an entity to another plugin
+// 6. Transfer ownership to another plugin, or clear this scope's entities without closing it
 scope.entities().transfer(label, eidos.scope(otherPlugin));
+scope.entities().destroyAll();
 ```
+
+Null arguments throw `NullPointerException`, display-specific setters (`setText`, `setTextAppearance`, `setBlock`, `setItem`) require the matching display type (`IllegalStateException` otherwise), and `dispenseTo` futures return the number of players handed to delivery (not a delivery receipt under congestion).
 
 ### Reloading
 
