@@ -345,6 +345,11 @@ public final class PluginScope implements EidosScope {
         }
 
         @Override
+        public int destroyAll() {
+            return entities.destroyOwnedBy(id);
+        }
+
+    @Override
         public int count() {
             return entities.countOwnedBy(id);
         }

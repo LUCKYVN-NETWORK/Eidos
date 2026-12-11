@@ -244,6 +244,25 @@ class ScopeOwnershipTest {
     }
 
     @Test
+    void destroyAllClearsOnlyThisScopesEntitiesAndKeepsItOpen() {
+        PluginScope mine = open("Mine");
+        PluginScope theirs = open("Theirs");
+        VirtualArmorStandEntity a = mine.entities().createArmorStand(at(0), ArmorStandState.DEFAULT);
+        VirtualArmorStandEntity b = mine.entities().createArmorStand(at(1), ArmorStandState.DEFAULT);
+        VirtualArmorStandEntity other = theirs.entities().createArmorStand(at(2), ArmorStandState.DEFAULT);
+
+        assertEquals(2, mine.entities().destroyAll());
+
+        assertTrue(a.isDestroyed());
+        assertTrue(b.isDestroyed());
+        assertFalse(other.isDestroyed());
+        assertTrue(mine.isOpen());
+        assertEquals(0, mine.entities().count());
+        assertFalse(mine.entities().createArmorStand(at(3), ArmorStandState.DEFAULT).isDestroyed(),
+                "the scope keeps creating after destroyAll");
+    }
+
+    @Test
     void transferRejectsEntitiesTheScopeDoesNotOwnAndClosedTargets() {
         PluginScope giver = open("Giver");
         PluginScope taker = open("Taker");

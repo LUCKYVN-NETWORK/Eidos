@@ -83,6 +83,15 @@ public interface ScopeEntities {
      */
     <E extends VirtualEntity> E transfer(E entity, EidosScope target);
 
+    /**
+     * Destroys every entity this scope owns and keeps the scope open, so it can create new ones. Viewers get
+     * one batched remove packet each. Entities created concurrently with this call may survive it; they stay
+     * owned by the scope.
+     *
+     * @return the number of entities destroyed
+     */
+    int destroyAll();
+
     /** Live entities owned by this scope. */
     int count();
 }
