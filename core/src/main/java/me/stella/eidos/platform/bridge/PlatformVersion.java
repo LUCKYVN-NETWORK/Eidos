@@ -4,9 +4,23 @@ import java.util.Objects;
 
 /**
  * Parsed server version metadata from {@code Server#getBukkitVersion()}.
+ *
+ * @param major major version, the leading number of {@code 1.21.4} (1)
+ * @param minor minor version (21)
+ * @param patch patch version, 0 when the version has only two parts (4)
+ * @param key   {@code minor * 100 + patch}, for ordered comparison within one major version (2104)
  */
 public record PlatformVersion(int major, int minor, int patch, int key) {
 
+    /**
+     * Parses a Bukkit version string such as {@code 1.21.4-R0.1-SNAPSHOT}; everything after the first dash is
+     * ignored.
+     *
+     * @param bukkitVersion the version string, not null
+     * @return the parsed version
+     * @throws IllegalArgumentException if the string has fewer than two numeric parts
+     * @throws NullPointerException     if {@code bukkitVersion} is null
+     */
     public static PlatformVersion parse(String bukkitVersion) {
         Objects.requireNonNull(bukkitVersion, "bukkitVersion cannot be null");
         String trimmed = bukkitVersion.trim();
@@ -27,6 +41,11 @@ public record PlatformVersion(int major, int minor, int patch, int key) {
         }
     }
 
+    /**
+     * The version as {@code major.minor.patch}.
+     *
+     * @return for example {@code 1.21.4}
+     */
     public String versionString() {
         return major + "." + minor + "." + patch;
     }

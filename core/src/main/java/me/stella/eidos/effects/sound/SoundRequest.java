@@ -29,6 +29,9 @@ public record SoundRequest(
         SoundPriority priority
 ) {
 
+    /**
+     * @throws IllegalArgumentException if {@code sound} is null and {@code soundKey} is null or blank
+     */
     public SoundRequest {
         if (sound == null && (soundKey == null || soundKey.isBlank())) {
             throw new IllegalArgumentException("Either sound or non-blank soundKey must be provided");

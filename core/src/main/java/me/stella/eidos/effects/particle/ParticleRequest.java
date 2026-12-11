@@ -6,7 +6,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Objects;
 
 /**
- * Immutable particle emission specification.
+ * Immutable particle emission specification; build it with {@code of(...)} and the {@code with...} copies.
  *
  * <p>Requests built through {@link #of(Particle, int)} and {@link #of(Particle, int, float, float, float, float)}
  * use the flags of vanilla gameplay particles: {@code overrideLimiter} and {@code alwaysShow} are both
@@ -38,6 +38,9 @@ public record ParticleRequest(
         boolean alwaysShow
 ) {
 
+    /**
+     * @throws NullPointerException if {@code particle} is null
+     */
     public ParticleRequest {
         Objects.requireNonNull(particle, "particle cannot be null");
     }

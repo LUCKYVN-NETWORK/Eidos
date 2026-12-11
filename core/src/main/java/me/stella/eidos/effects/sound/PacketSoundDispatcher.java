@@ -12,6 +12,7 @@ import me.stella.eidos.platform.spatial.PlayerSnapshot;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
 import me.stella.eidos.platform.network.TrafficShaperConfig;
 import org.bukkit.SoundCategory;
+import org.jetbrains.annotations.ApiStatus;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -34,6 +35,8 @@ import java.util.logging.Logger;
 /**
  * Packet-based sound dispatcher with 0.5-block coordinate quantization, 50ms tick aggregation,
  * priority safety cap, soft distance culling, 50ms per-sound cooldowns, and per-player token buckets.
+ * The delivery rules are described on {@link SoundDispatcher}; plugins use that interface through
+ * {@code EidosService#sounds()}, and the public members here that are not part of it are engine-only.
  */
 public final class PacketSoundDispatcher implements SoundDispatcher {
 
@@ -279,7 +282,8 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
         return true;
     }
 
-    /** Sends everything queued so far; runs every {@link #FLUSH_PERIOD_MILLIS} ms on the flush task. */
+    /** Engine-only: sends everything queued so far; runs every {@link #FLUSH_PERIOD_MILLIS} ms on the flush task. */
+    @ApiStatus.Internal
     public void flushNow() {
         if (!running || pendingSounds.isEmpty()) {
             return;
@@ -401,7 +405,8 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
         }
     }
 
-    /** Releases the per-player cooldown and token bucket state; called when the player leaves. */
+    /** Engine-only: releases the per-player cooldown and token bucket state; called when the player leaves. */
+    @ApiStatus.Internal
     public void forgetPlayer(UUID playerId) {
         if (playerId != null) {
             budgets.remove(playerId);
@@ -409,7 +414,8 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
         }
     }
 
-    /** Stops the flush task and discards queued sounds; later calls do nothing. */
+    /** Engine-only: stops the flush task and discards queued sounds; later calls do nothing. */
+    @ApiStatus.Internal
     public void shutdown() {
         running = false;
         flushTask.cleanupAndClear(TaskHandle::cancel);
@@ -418,23 +424,32 @@ public final class PacketSoundDispatcher implements SoundDispatcher {
         lastPlayed.clear();
     }
 
-    /** @return number of merged sounds waiting for the next flush */
+    /** Engine-only diagnostics: number of merged sounds waiting for the next flush. */
+    @ApiStatus.Internal
     public int pendingCount() {
         return pendingSounds.size();
     }
 
+    /** Engine-only diagnostics: sound packets handed to the traffic shaper. */
+    @ApiStatus.Internal
     public long dispatchedPackets() {
         return dispatchedPackets.sum();
     }
 
+    /** Engine-only diagnostics: sounds dropped by the per-flush cap. */
+    @ApiStatus.Internal
     public long droppedByCap() {
         return droppedByCap.sum();
     }
 
+    /** Engine-only diagnostics: sounds dropped by the per-player cooldown. */
+    @ApiStatus.Internal
     public long droppedByCooldown() {
         return droppedByCooldown.sum();
     }
 
+    /** Engine-only diagnostics: sounds dropped by congestion or the per-player budget. */
+    @ApiStatus.Internal
     public long droppedByBudget() {
         return droppedByBudget.sum();
     }

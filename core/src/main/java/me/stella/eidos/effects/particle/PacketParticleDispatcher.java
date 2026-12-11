@@ -4,6 +4,7 @@ import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.contract.TaskHandle;
 import me.stella.eidos.execution.primitive.AtomicSlot;
+import org.jetbrains.annotations.ApiStatus;
 import me.stella.eidos.platform.bridge.PlatformBridge;
 import me.stella.eidos.platform.network.ConnectionTrafficShaper;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
@@ -28,7 +29,9 @@ import java.util.concurrent.atomic.LongAdder;
 
 /**
  * Packet-based particle dispatcher that rides inside open {@link PacketFrameCoordinator} frames
- * or coalesces unframed bursts over 50ms tick windows on the configured {@link ExecutionMode}.
+ * or coalesces unframed bursts over 50ms tick windows on the configured {@link ExecutionMode}. The delivery rules
+ * are described on {@link ParticleDispatcher}; the public members here that are not part of that interface are
+ * engine-only.
  */
 public final class PacketParticleDispatcher implements ParticleDispatcher {
 
@@ -126,6 +129,7 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
      * @return a future with the number of players the batch was handed to the traffic shaper for
      * ({@code 0} when dropped or after shutdown)
      */
+    @ApiStatus.Internal
     public CompletableFuture<Integer> deliverBatch(UUID worldId, double x, double y, double z,
                                                    Collection<ParticleRequest> batch, double range) {
         Objects.requireNonNull(worldId, "worldId cannot be null");
@@ -205,7 +209,8 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
         return total;
     }
 
-    /** Sends everything queued so far; runs every {@link #FLUSH_PERIOD_MILLIS} ms on the flush task. */
+    /** Engine-only: sends everything queued so far; runs every {@link #FLUSH_PERIOD_MILLIS} ms on the flush task. */
+    @ApiStatus.Internal
     public void flushNow() {
         if (!running || (pendingAreaBatches.isEmpty() && pendingTargetedBatches.isEmpty())) {
             return;
@@ -372,15 +377,20 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
         return packets;
     }
 
+    /** Engine-only diagnostics: batches dropped because too many were pending. */
+    @ApiStatus.Internal
     public long droppedByCap() {
         return droppedByCap.sum();
     }
 
+    /** Engine-only diagnostics: particle packets handed to the traffic shaper. */
+    @ApiStatus.Internal
     public long dispatchedPackets() {
         return dispatchedPackets.sum();
     }
 
-    /** Stops the flush task and completes pending futures with 0; later calls do nothing. */
+    /** Engine-only: stops the flush task and completes pending futures with 0; later calls do nothing. */
+    @ApiStatus.Internal
     public void shutdown() {
         running = false;
         flushTask.cleanupAndClear(TaskHandle::cancel);

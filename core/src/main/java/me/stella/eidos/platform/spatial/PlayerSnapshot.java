@@ -7,7 +7,16 @@ import java.util.UUID;
 
 /**
  * Immutable snapshot of an online player's world, position, send view distance, and opaque network connection
- * handle. {@code sendViewDistance} is the player's chunk send radius in chunks, {@code 0} when unknown.
+ * handle, as of the last refresh of the {@link PlayerLocator}.
+ *
+ * @param playerId         the player's UUID, not null
+ * @param worldId          the world the player was in, not null
+ * @param x                X in blocks
+ * @param y                Y in blocks
+ * @param z                Z in blocks
+ * @param connectionHandle opaque handle of the player's connection for the platform bridge, or {@code null} when
+ *                         none is known; plugins normally ignore it
+ * @param sendViewDistance the player's chunk send radius in chunks, {@code 0} when unknown
  */
 public record PlayerSnapshot(
         UUID playerId,
@@ -32,7 +41,12 @@ public record PlayerSnapshot(
         this(playerId, worldId, x, y, z, null, 0);
     }
 
-    /** This snapshot with another send view distance. */
+    /**
+     * This snapshot with another send view distance.
+     *
+     * @param chunks the radius in chunks; negative values become 0
+     * @return the new snapshot
+     */
     public PlayerSnapshot withSendViewDistance(int chunks) {
         return new PlayerSnapshot(playerId, worldId, x, y, z, connectionHandle, chunks);
     }

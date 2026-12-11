@@ -22,6 +22,16 @@ import java.util.UUID;
 /**
  * Version-isolated NMS and packet boundary. All NMS packet types and connection handles are kept
  * opaque ({@code Object}) so {@code eidos-core} has zero NMS compile dependencies.
+ * <p>
+ * This is engine territory: Eidos selects the implementation for the running server version (1.21.4 or 1.21.11)
+ * at startup, and its methods build and inspect packets on behalf of the entity, sound, particle and frame
+ * systems. Plugins can reach it through {@code EidosService#bridge()} but should prefer the scope, dispatcher and
+ * frame APIs; almost nothing here is meant for direct use.
+ * <p>
+ * Eidos builds packets off the main thread.
+ * Packets returned are opaque and must only be handed back to Eidos or to the connection they were built for.
+ * The bridge also builds title, action-bar and boss-bar packets ({@link HudPacketBridge}); Eidos never sends
+ * them itself.
  */
 public interface PlatformBridge extends HudPacketBridge, WorldPacketBridge, ItemNbtBridge {
 
