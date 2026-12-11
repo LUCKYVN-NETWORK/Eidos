@@ -31,8 +31,7 @@ import java.util.UUID;
  * <p>
  * Threading: every method is safe from any thread. Lifecycle: after {@link #destroy()}, or when the owning
  * scope closes, the entity is removed for its viewers and every setter becomes a silent no-op; getters keep
- * returning the last values. {@code null} arguments to the setters that document it are ignored rather than
- * thrown.
+ * returning the last values. Null arguments throw {@link NullPointerException}.
  */
 public interface VirtualEntity {
 
@@ -70,6 +69,7 @@ public interface VirtualEntity {
      * despawns it for viewers in the old world and spawns it for viewers in the new one.
      *
      * @param position the new position, not null
+     * @throws NullPointerException if {@code position} is null
      */
     void setPosition(EntityPosition position);
 
@@ -80,6 +80,7 @@ public interface VirtualEntity {
      * is sent to current viewers as usual.
      *
      * @param position the new position, not null
+     * @throws NullPointerException if {@code position} is null
      */
     void setPositionFast(EntityPosition position);
 
@@ -129,7 +130,8 @@ public interface VirtualEntity {
      * spawned for them (now or as soon as they are online, in range and have the chunk). Adding a viewer twice
      * does nothing.
      *
-     * @param playerId the player's UUID
+     * @param playerId the player's UUID, not null
+     * @throws NullPointerException if {@code playerId} is null
      */
     void addViewer(UUID playerId);
 
@@ -137,7 +139,8 @@ public interface VirtualEntity {
      * Removes {@code playerId} as a logical viewer and despawns the entity for them. Also clears the player's
      * pin and per-entity blacklist entry for this entity.
      *
-     * @param playerId the player's UUID
+     * @param playerId the player's UUID, not null
+     * @throws NullPointerException if {@code playerId} is null
      */
     void removeViewer(UUID playerId);
 
@@ -160,14 +163,16 @@ public interface VirtualEntity {
      * spawned for them wherever they are in the same world. The viewer must still be a logical viewer, not
      * blacklisted, and in the entity's world.
      *
-     * @param playerId the player's UUID
+     * @param playerId the player's UUID, not null
+     * @throws NullPointerException if {@code playerId} is null
      */
     void pinViewer(UUID playerId);
 
     /**
      * Ends {@link #pinViewer} for {@code playerId}; normal range rules apply again.
      *
-     * @param playerId the player's UUID
+     * @param playerId the player's UUID, not null
+     * @throws NullPointerException if {@code playerId} is null
      */
     void unpinViewer(UUID playerId);
 
@@ -175,8 +180,9 @@ public interface VirtualEntity {
      * Hides this entity from {@code playerId} (or lifts that) without touching other viewers or the global
      * blacklist. Cleared by {@link #removeViewer}.
      *
-     * @param playerId    the player's UUID
+     * @param playerId    the player's UUID, not null
      * @param blacklisted {@code true} to hide it from that player
+     * @throws NullPointerException if {@code playerId} is null
      */
     void setViewerBlacklisted(UUID playerId, boolean blacklisted);
 

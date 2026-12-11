@@ -6,6 +6,7 @@ import me.stella.eidos.runtime.model.EntityPosition;
 import me.stella.eidos.runtime.model.TextAppearance;
 import me.stella.eidos.runtime.model.Transform;
 import me.stella.eidos.runtime.tracking.VirtualEntityManager;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.inventory.ItemStack;
@@ -23,10 +24,16 @@ import java.util.Objects;
  * <p>
  * Every setter below sends nothing from the calling thread: viewers that already see the entity get the change
  * with the next flush, and viewers that see it later get it in the spawn. Setting a value equal to the current
- * one sends nothing, and all setters are ignored after destroy. Which setter applies depends on the type: a
- * setter for another display type changes the stored value but shows nothing.
+ * one sends nothing, and all setters are ignored after destroy. Type-specific setters ({@link #setTextAppearance},
+ * {@link #setText}, {@link #setBlock}, {@link #setItem}) require the matching display type and throw
+ * {@link IllegalStateException} otherwise.
  */
 public final class VirtualDisplayEntity extends AbstractVirtualEntity {
+
+    /** Maximum teleport interpolation duration in ticks (clamped to 0..59 by the vanilla client). */
+    public static final int MAX_TELEPORT_DURATION = 59;
+
+    private static final ItemDisplay.ItemDisplayTransform[] ITEM_TRANSFORMS = ItemDisplay.ItemDisplayTransform.values();
 
     private volatile Transform transform;
     /** Diff base of the shared dirty-metadata packet: advanced only by a flush, never by a spawn or resync. */
@@ -170,23 +177,34 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
         markMetadataDirty();
     }
 
+    private void requireType(VirtualEntityType expected, String operation) {
+        if (type() != expected) {
+            throw new IllegalStateException(
+                    operation + " requires " + expected + " (this display is " + type() + ")");
+        }
+    }
+
     @Nullable
     /**
      * The current text style of a text display.
      *
-     * @return the text appearance, or {@code null} when this is not a text display or none is set
+     * @return the text appearance, or {@code null} when this is not a text display
      */
     public TextAppearance textAppearance() {
         return textAppearance;
     }
 
     /**
-     * Sets the text and style of a {@code TEXT_DISPLAY}. A {@code null} value is stored but is not sent.
+     * Sets the text and style of a {@code TEXT_DISPLAY}.
      *
-     * @param newText the new text appearance, or {@code null}
+     * @param newText the new text appearance, not null
+     * @throws IllegalStateException if this entity is not a {@code TEXT_DISPLAY}
+     * @throws NullPointerException  if {@code newText} is null
      */
-    public void setTextAppearance(@Nullable TextAppearance newText) {
-        if (Objects.equals(this.textAppearance, newText)) {
+    public void setTextAppearance(TextAppearance newText) {
+        requireType(VirtualEntityType.TEXT_DISPLAY, "setTextAppearance");
+        Objects.requireNonNull(newText, "newText cannot be null");
+        if (newText.equals(this.textAppearance)) {
             return;
         }
         this.textAppearance = newText;
@@ -195,10 +213,48 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
     }
 
     /**
+     * Replaces the text of a {@code TEXT_DISPLAY} while keeping its current styling (line width, background,
+     * opacity and style flags).
+     *
+     * @param text the new text, not null
+     * @throws IllegalStateException if this entity is not a {@code TEXT_DISPLAY}
+     * @throws NullPointerException  if {@code text} is null
+     */
+    public void setText(Component text) {
+        requireType(VirtualEntityType.TEXT_DISPLAY, "setText");
+        Objects.requireNonNull(text, "text cannot be null");
+        TextAppearance current = this.textAppearance;
+        setTextAppearance(current != null ? current.withText(text) : TextAppearance.of(text));
+    }
+
+    /** The current block material of a block display, or {@code null}. */
+    public @Nullable Material blockMaterial() {
+        return blockMaterial;
+    }
+
+    /** The current Bukkit block-data string of a block display, or {@code null}. */
+    public @Nullable String blockData() {
+        return blockData;
+    }
+
+    /**
+     * Sets the block of a {@code BLOCK_DISPLAY} using {@code material}'s default block state (clearing any
+     * previous {@code blockData}); {@code null} shows air.
+     *
+     * @throws IllegalStateException if this entity is not a {@code BLOCK_DISPLAY}
+     */
+    public void setBlock(@Nullable Material material) {
+        setBlock(material, null);
+    }
+
+    /**
      * Sets the block of a {@code BLOCK_DISPLAY}; viewers that already see the entity get the new block with the
      * next flush. {@code blockData} wins over {@code material}; both {@code null} shows air.
+     *
+     * @throws IllegalStateException if this entity is not a {@code BLOCK_DISPLAY}
      */
     public void setBlock(@Nullable Material material, @Nullable String blockData) {
+        requireType(VirtualEntityType.BLOCK_DISPLAY, "setBlock");
         if (this.blockMaterial == material && Objects.equals(this.blockData, blockData)) {
             return;
         }
@@ -208,11 +264,40 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
         markMetadataDirty();
     }
 
+    /** A copy of the current item of an item display, or {@code null} if cleared or not an item display. */
+    public @Nullable ItemStack item() {
+        ItemStack current = this.item;
+        return current == null ? null : current.clone();
+    }
+
+    /** The current item display transform of an item display. */
+    public ItemDisplay.ItemDisplayTransform itemDisplayTransform() {
+        int id = this.itemDisplayContext;
+        return id >= 0 && id < ITEM_TRANSFORMS.length
+                ? ITEM_TRANSFORMS[id]
+                : ItemDisplay.ItemDisplayTransform.FIXED;
+    }
+
+    /**
+     * Sets the stack of an {@code ITEM_DISPLAY} while keeping its current display transform; {@code null} shows
+     * nothing.
+     *
+     * @throws IllegalStateException if this entity is not an {@code ITEM_DISPLAY}
+     */
+    public void setItem(@Nullable ItemStack item) {
+        requireType(VirtualEntityType.ITEM_DISPLAY, "setItem");
+        setItem(item, itemDisplayTransform());
+    }
+
     /**
      * Sets the stack and display transform of an {@code ITEM_DISPLAY}; viewers that already see the entity get
      * the change with the next flush. A {@code null} item shows nothing.
+     *
+     * @throws IllegalStateException if this entity is not an {@code ITEM_DISPLAY}
+     * @throws NullPointerException  if {@code transform} is null
      */
     public void setItem(@Nullable ItemStack item, ItemDisplay.ItemDisplayTransform transform) {
+        requireType(VirtualEntityType.ITEM_DISPLAY, "setItem");
         int itemDisplayContext = contextId(transform);
         if (this.itemDisplayContext == itemDisplayContext && Objects.equals(this.item, item)) {
             return;
@@ -223,13 +308,18 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
         markMetadataDirty();
     }
 
+    /** How long in ticks (0..{@value #MAX_TELEPORT_DURATION}) the client interpolates position changes. */
+    public int teleportDuration() {
+        return teleportDuration;
+    }
+
     /**
      * Sets how long the client interpolates position changes (teleports) of this display.
      *
-     * @param teleportDuration duration in ticks; negative values are treated as 0
+     * @param teleportDuration duration in ticks; clamped to {@code 0..59} (the vanilla client limit)
      */
     public void setTeleportDuration(int teleportDuration) {
-        int next = Math.max(0, teleportDuration);
+        int next = Math.max(0, Math.min(MAX_TELEPORT_DURATION, teleportDuration));
         if (next == this.teleportDuration) {
             return;
         }
@@ -272,7 +362,7 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
             appearanceDirty = false;
             packets.add(bridge.createDisplayAppearancePacket(entityId(), appearance, transform.interpolationDuration()));
         }
-        if (textDirty && textAppearance != null) {
+        if (textDirty && type() == VirtualEntityType.TEXT_DISPLAY && textAppearance != null) {
             textDirty = false;
             packets.add(bridge.createDisplayTextPacket(entityId(), textAppearance));
         }
@@ -307,7 +397,7 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
             ));
         }
         TextAppearance currentText = this.textAppearance;
-        if (currentText != null) {
+        if (type() == VirtualEntityType.TEXT_DISPLAY && currentText != null) {
             packets.add(bridge.createDisplayTextPacket(entityId(), currentText));
         }
         addContent(packets);

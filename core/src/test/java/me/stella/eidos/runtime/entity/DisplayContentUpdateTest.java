@@ -27,6 +27,10 @@ import java.util.UUID;
 import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -192,5 +196,108 @@ class DisplayContentUpdateTest {
         VirtualDisplayEntity display = display(VirtualEntityType.TEXT_DISPLAY);
 
         assertTrue(ofKind(display.buildResyncMetadataPackets(0), "CONTENT_DISPLAY").isEmpty());
+    }
+
+    @Test
+    void mismatchedTypeSettersThrowAndEmitNothing() {
+        VirtualDisplayEntity text = display(VirtualEntityType.TEXT_DISPLAY);
+        VirtualDisplayEntity block = display(VirtualEntityType.BLOCK_DISPLAY);
+        VirtualDisplayEntity item = display(VirtualEntityType.ITEM_DISPLAY);
+
+        assertThrows(IllegalStateException.class, () -> text.setBlock(Material.STONE));
+        assertThrows(IllegalStateException.class, () -> text.setItem(new StubItem()));
+        assertThrows(IllegalStateException.class, () -> block.setTextAppearance(TextAppearance.of(Component.text("x"))));
+        assertThrows(IllegalStateException.class, () -> block.setText(Component.text("x")));
+        assertThrows(IllegalStateException.class, () -> block.setItem(new StubItem(), ItemDisplay.ItemDisplayTransform.GUI));
+        assertThrows(IllegalStateException.class, () -> item.setTextAppearance(TextAppearance.of(Component.text("x"))));
+        assertThrows(IllegalStateException.class, () -> item.setBlock(Material.STONE, null));
+
+        assertTrue(text.buildDirtyMetadataPackets().isEmpty());
+        assertTrue(block.buildDirtyMetadataPackets().isEmpty());
+        assertTrue(item.buildDirtyMetadataPackets().isEmpty());
+    }
+
+    @Test
+    void nullTextAndOutOfRangeTeleportDurationAndBlockDataClearAreHandled() {
+        VirtualDisplayEntity text = display(VirtualEntityType.TEXT_DISPLAY);
+        assertThrows(NullPointerException.class, () -> text.setTextAppearance(null));
+        assertThrows(NullPointerException.class, () -> text.setText(null));
+
+        text.setTeleportDuration(-5);
+        assertEquals(0, text.teleportDuration());
+        text.setTeleportDuration(999);
+        assertEquals(VirtualDisplayEntity.MAX_TELEPORT_DURATION, text.teleportDuration());
+
+        VirtualDisplayEntity block = display(VirtualEntityType.BLOCK_DISPLAY);
+        block.setBlock(Material.STONE, "minecraft:stone");
+        assertEquals("minecraft:stone", block.blockData());
+        block.setBlock(Material.STONE);
+        assertNull(block.blockData());
+        assertEquals(Material.STONE, block.blockMaterial());
+    }
+
+    @Test
+    void convenienceSettersAndAccessorsPreserveStylingAndTransform() {
+        VirtualDisplayEntity text = display(VirtualEntityType.TEXT_DISPLAY);
+        TextAppearance styled = TextAppearance.builder(Component.text("A"))
+                .lineWidth(120)
+                .backgroundArgb(0x80112233)
+                .alpha(180)
+                .shadow(true)
+                .seeThrough(true)
+                .build();
+        text.setTextAppearance(styled);
+        text.buildDirtyMetadataPackets();
+
+        text.setText(Component.text("B"));
+        TextAppearance updated = text.textAppearance();
+        assertEquals(Component.text("B"), updated.text());
+        assertEquals(120, updated.lineWidth());
+        assertEquals(0x80112233, updated.backgroundArgb());
+        assertEquals(180, updated.alpha());
+        assertTrue(updated.hasShadow());
+        assertTrue(updated.isSeeThrough());
+        assertFalse(updated.hasDefaultBackground());
+        assertEquals(1, text.buildDirtyMetadataPackets().size());
+
+        VirtualDisplayEntity item = display(VirtualEntityType.ITEM_DISPLAY);
+        ItemStack first = new StubItem();
+        ItemStack second = new StubItem();
+        item.setItem(first, ItemDisplay.ItemDisplayTransform.GUI);
+        item.buildDirtyMetadataPackets();
+        assertEquals(first, item.item());
+        assertEquals(ItemDisplay.ItemDisplayTransform.GUI, item.itemDisplayTransform());
+
+        item.setItem(second);
+        assertEquals(ItemDisplay.ItemDisplayTransform.GUI, item.itemDisplayTransform());
+        assertEquals(1, ofKind(item.buildDirtyMetadataPackets(), "CONTENT_DISPLAY").size());
+        item.setItem(null);
+        assertNull(item.item());
+    }
+
+    @Test
+    void modelErgonomicsBuildersAndPositionHelpersWork() {
+        var snapshot = new me.stella.eidos.platform.spatial.PlayerSnapshot(UUID.randomUUID(), world, 1, 64, 2);
+        EntityPosition pos = snapshot.toPosition().offset(0, 2.5, -1);
+        assertEquals(world, pos.worldId());
+        assertEquals(1.0, pos.x());
+        assertEquals(66.5, pos.y());
+        assertEquals(1.0, pos.z());
+
+        DisplayAppearance app = DisplayAppearance.builder()
+                .billboard(DisplayAppearance.Billboard.CENTER)
+                .viewRange(2.0f)
+                .build();
+        assertEquals(app, app.toBuilder().build());
+        assertEquals(DisplayAppearance.Billboard.VERTICAL,
+                app.toBuilder().billboard(DisplayAppearance.Billboard.VERTICAL).build().billboard());
+
+        Transform tr = Transform.builder().translation(1, 2, 3).scale(2).interpolationDuration(5).build();
+        assertEquals(tr, tr.toBuilder().build());
+        assertEquals(10, tr.toBuilder().interpolationDuration(10).build().interpolationDuration());
+
+        TextAppearance ta = TextAppearance.builder(Component.text("hi")).alpha(300).shadow(true).build();
+        assertEquals(255, ta.alpha());
+        assertEquals(ta, ta.toBuilder().build());
     }
 }
