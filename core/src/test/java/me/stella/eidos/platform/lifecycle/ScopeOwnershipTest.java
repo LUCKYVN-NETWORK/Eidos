@@ -226,6 +226,42 @@ class ScopeOwnershipTest {
     }
 
     @Test
+    void transferMovesOwnershipSoOnlyTheTargetCloseDestroysTheEntity() {
+        PluginScope giver = open("Giver");
+        PluginScope taker = open("Taker");
+        VirtualArmorStandEntity stand = giver.entities().createArmorStand(at(0), ArmorStandState.DEFAULT);
+
+        assertSame(stand, giver.entities().transfer(stand, taker));
+        assertSame(taker.id(), stand.owner());
+        assertEquals(0, giver.entities().count());
+        assertEquals(1, taker.entities().count());
+
+        giver.close();
+        assertFalse(stand.isDestroyed(), "closing the previous owner leaves a transferred entity alone");
+        taker.close();
+        assertTrue(stand.isDestroyed());
+        assertEquals(0, entities.activeCount());
+    }
+
+    @Test
+    void transferRejectsEntitiesTheScopeDoesNotOwnAndClosedTargets() {
+        PluginScope giver = open("Giver");
+        PluginScope taker = open("Taker");
+        VirtualArmorStandEntity foreign = taker.entities().createArmorStand(at(0), ArmorStandState.DEFAULT);
+        assertThrows(IllegalArgumentException.class, () -> giver.entities().transfer(foreign, taker));
+
+        VirtualArmorStandEntity stand = giver.entities().createArmorStand(at(1), ArmorStandState.DEFAULT);
+        taker.close();
+        assertThrows(IllegalStateException.class, () -> giver.entities().transfer(stand, taker));
+        assertSame(giver.id(), stand.owner(), "a refused transfer leaves the entity with its owner");
+        assertFalse(stand.isDestroyed());
+
+        stand.destroy();
+        PluginScope other = open("Other");
+        assertThrows(IllegalStateException.class, () -> giver.entities().transfer(stand, other));
+    }
+
+    @Test
     void secondConcurrentCloseWaitsForTheFirst() throws Exception {
         PluginScope scope = open("Addon");
         CountDownLatch inHook = new CountDownLatch(1);

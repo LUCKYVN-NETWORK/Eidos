@@ -199,6 +199,65 @@ class ScopeRaceStressTest {
         }
     }
     @Test
+    void transferRacingBothClosesLeavesNoLiveEntity() throws Exception {
+        for (int iteration = 0; iteration < ITERATIONS; iteration++) {
+            PluginScope source = scopes.scope("Giver");
+            PluginScope target = scopes.scope("Taker");
+            AtomicBoolean bothClosed = new AtomicBoolean();
+            AtomicInteger transferred = new AtomicInteger();
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<?>> work = new ArrayList<>();
+            for (int t = 0; t < THREADS; t++) {
+                work.add(pool.submit(() -> {
+                    start.await();
+                    for (int i = 0; i < 1_000_000 && !bothClosed.get(); i++) {
+                        VirtualArmorStandEntity entity;
+                        try {
+                            entity = source.entities().createArmorStand(at(i), ArmorStandState.DEFAULT);
+                        } catch (IllegalStateException closed) {
+                            return null;
+                        }
+                        try {
+                            source.entities().transfer(entity, target);
+                            transferred.incrementAndGet();
+                        } catch (IllegalStateException refused) {
+                            // target closed or entity already destroyed by the source close
+                        }
+                    }
+                    return null;
+                }));
+            }
+            int closeAfter = ThreadLocalRandom.current().nextInt(1, 40);
+            boolean targetFirst = ThreadLocalRandom.current().nextBoolean();
+            work.add(pool.submit(() -> {
+                start.await();
+                while (transferred.get() < closeAfter) {
+                    Thread.onSpinWait();
+                }
+                (targetFirst ? target : source).close();
+                return null;
+            }));
+            work.add(pool.submit(() -> {
+                start.await();
+                while (transferred.get() < closeAfter + 20 && (targetFirst ? target : source).isOpen()) {
+                    Thread.onSpinWait();
+                }
+                (targetFirst ? source : target).close();
+                (targetFirst ? target : source).close();
+                bothClosed.set(true);
+                return null;
+            }));
+            start.countDown();
+            for (Future<?> f : work) {
+                f.get(30, TimeUnit.SECONDS);
+            }
+
+            assertEquals(0, entities.activeCount(),
+                    "iteration " + iteration + ": an entity outlived both scopes it was passed between");
+        }
+    }
+
+    @Test
     void componentRegistrationRacingCloseLeavesNothingRegistered() throws Exception {
         Class<?>[] types = {C0.class, C1.class, C2.class, C3.class, C4.class, C5.class, C6.class, C7.class};
         for (int iteration = 0; iteration < ITERATIONS; iteration++) {

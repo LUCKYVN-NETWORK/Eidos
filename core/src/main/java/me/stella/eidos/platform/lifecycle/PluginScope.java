@@ -302,6 +302,49 @@ public final class PluginScope implements EidosScope {
         }
 
         @Override
+        public <E extends VirtualEntity> E transfer(E entity, EidosScope target) {
+            Objects.requireNonNull(entity, "entity cannot be null");
+            Objects.requireNonNull(target, "target cannot be null");
+            if (!(entity instanceof AbstractVirtualEntity virtual)) {
+                throw new IllegalArgumentException("Not an Eidos virtual entity: " + entity.getClass().getName());
+            }
+            if (!(target instanceof PluginScope to)) {
+                throw new IllegalArgumentException("Not an Eidos scope: " + target.getClass().getName());
+            }
+            if (virtual.owner() != id) {
+                throw new IllegalArgumentException("Virtual entity " + virtual.entityId()
+                        + " is owned by " + virtual.owner() + ", not by " + id);
+            }
+            requireAlive(virtual);
+            if (to == PluginScope.this) {
+                return entity;
+            }
+            if (!virtual.transferOwner(id, to.id)) {
+                throw new IllegalArgumentException("Virtual entity " + virtual.entityId()
+                        + " changed owner during the transfer; it is now owned by " + virtual.owner());
+            }
+            // Same claim-then-check order as creation. If the target is still open here, its close (CAS to
+            // CLOSING, then the owner scan) has not started, so that scan will see the new owner. Otherwise its
+            // scan may already have passed: hand the entity back, and destroy it if this scope closed meanwhile,
+            // since this scope's scan may have skipped it while it was owned by the target.
+            if (!to.isOpen()) {
+                if (virtual.transferOwner(to.id, id) && !isOpen()) {
+                    virtual.destroy();
+                }
+                throw new IllegalStateException("Eidos scope '" + to.id.name() + "' is closed");
+            }
+            // This scope's close may have destroyed the entity before the owner changed.
+            requireAlive(virtual);
+            return entity;
+        }
+
+        private void requireAlive(AbstractVirtualEntity virtual) {
+            if (virtual.isDestroyed()) {
+                throw new IllegalStateException("Virtual entity " + virtual.entityId() + " is destroyed");
+            }
+        }
+
+        @Override
         public int count() {
             return entities.countOwnedBy(id);
         }

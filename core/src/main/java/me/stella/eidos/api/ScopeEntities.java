@@ -69,6 +69,20 @@ public interface ScopeEntities {
      */
     <E extends VirtualEntity> E adopt(E entity);
 
+    /**
+     * Hands an entity this scope owns to {@code target}, typically another plugin's scope. From then on closing
+     * {@code target} destroys it and closing this scope does not. Transferring to this scope itself returns the
+     * entity unchanged. Safe to call while either scope is closing: the entity ends up owned by exactly one
+     * scope, or destroyed, never by nobody.
+     *
+     * @param target the scope that takes ownership, from {@code EidosService.scope(otherPlugin)}
+     * @return {@code entity}
+     * @throws IllegalArgumentException if this scope does not own the entity, or either argument is not from Eidos
+     * @throws IllegalStateException    if the entity is destroyed, or {@code target} is closed; the entity then
+     *                                  stays with this scope (and is destroyed if this scope closed meanwhile)
+     */
+    <E extends VirtualEntity> E transfer(E entity, EidosScope target);
+
     /** Live entities owned by this scope. */
     int count();
 }
