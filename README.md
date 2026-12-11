@@ -91,7 +91,17 @@ This runs the test suite and produces the plugin at **`global/target/Eidos.jar`*
 ### As a shared plugin (recommended)
 
 1. Install `Eidos.jar` on the server and add `depend: [Eidos]` to your `plugin.yml`.
-2. Add `me.stella:eidos-core:2026.49.0` to your build with `<scope>provided</scope>`.
+2. Eidos is not yet published to a remote Maven repository. Place `Eidos.jar` in a local `libs/` folder in your plugin project and add it with `<scope>system</scope>`:
+
+```xml
+<dependency>
+    <groupId>me.stella</groupId>
+    <artifactId>eidos-core</artifactId>
+    <version>2026.12</version>
+    <scope>system</scope>
+    <systemPath>${project.basedir}/libs/Eidos.jar</systemPath>
+</dependency>
+```
 3. Get the shared service and open a scope for your plugin in `onEnable`:
 
 ```java

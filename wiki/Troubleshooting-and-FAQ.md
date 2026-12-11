@@ -18,9 +18,10 @@ Check these in order:
 ### 3. My particles don't appear far away, or players with "Minimal" particles can't see them
 * **Why:** By default, Eidos matches vanilla gameplay particles (`overrideLimiter = false`, `alwaysShow = false`).
 * **Fix:** Opt in on the `ParticleRequest`:
-  ```java
-  ParticleRequest.of(Particle.END_ROD, 1).forced().alwaysShown()
-  ```
+
+```java
+ParticleRequest.of(Particle.END_ROD, 1).forced().alwaysShown()
+```
 
 ### 4. `IllegalStateException` from `setText`, `setBlock`, or `setItem`
 * **Why:** `VirtualDisplayEntity` checks the display's type. Calling `setText(...)` on a `BLOCK_DISPLAY` or `setBlock(...)` on an `ITEM_DISPLAY` throws `IllegalStateException`.

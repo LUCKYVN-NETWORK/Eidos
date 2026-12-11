@@ -15,7 +15,7 @@ name at runtime, so a signature or enum change on a newer version is not seen by
 
 ## Layout
 
-```
+```text
 nms/common  (version-neutral)
   contract/   facets each version implements
               EntityPackets, MetadataWriter, MetaField, MetaType, BundleCodec,

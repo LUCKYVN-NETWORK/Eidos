@@ -22,17 +22,20 @@ api-version: "1.21"
 depend: [Eidos]
 ```
 
-### 3. Add `eidos-core` to `pom.xml`
-Use `<scope>provided</scope>` so you don't copy Eidos into your plugin jar:
+### 3. Add Eidos to `pom.xml`
+Eidos is not yet published to a remote Maven repository, so place `Eidos.jar` in a local `libs/` folder in your plugin project and import it with `<scope>system</scope>`:
 
 ```xml
 <dependency>
     <groupId>me.stella</groupId>
     <artifactId>eidos-core</artifactId>
-    <version>2026.49.0</version>
-    <scope>provided</scope>
+    <version>2026.12</version>
+    <scope>system</scope>
+    <systemPath>${project.basedir}/libs/Eidos.jar</systemPath>
 </dependency>
 ```
+
+`<scope>system</scope>` keeps Eidos out of your final plugin jar (just like `provided`), because `Eidos.jar` is loaded on the server at runtime.
 
 ---
 

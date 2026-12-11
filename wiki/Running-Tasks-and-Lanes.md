@@ -51,6 +51,7 @@ ticker.cancel();
 Instead, hand the result from one lane to the next without blocking:
 
 ### Option 1: One-off hop with `switchLane`
+
 Great for a quick two-part job:
 
 ```java
@@ -65,6 +66,7 @@ executor.switchLane(loaded, ExecutionMode.SYNC, greeting -> {
 ```
 
 ### Option 2: Reusable multi-hop chain with `LaneFlow`
+
 For 3+ hops or code that runs often, build a `LaneFlow` once and store it in a `static final` field so it doesn't re-allocate each time:
 
 ```java
