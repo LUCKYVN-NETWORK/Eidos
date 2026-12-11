@@ -542,7 +542,7 @@ public final class ResilientExecutionEngine implements EngineExecutor {
     private <T> TaskHandle<T> submitToExecutor(Executor executor, Callable<T> task, String taskType) {
         CompletableFuture<T> status = new CompletableFuture<>();
         if (closed || shuttingDown) {
-            status.completeExceptionally(new IllegalStateException("Eidos execution engine is closed"));
+            status.completeExceptionally(new RejectedExecutionException("Eidos execution engine is closed"));
             return TaskHandle.completed(status);
         }
         AtomicBoolean awaiting = beginAwaiting();
@@ -644,7 +644,7 @@ public final class ResilientExecutionEngine implements EngineExecutor {
     private <T> TaskHandle<T> scheduleDelayed(Duration delay, Callable<T> task, ExecutorService executor, String taskType) {
         CompletableFuture<T> status = new CompletableFuture<>();
         if (closed || shuttingDown) {
-            status.completeExceptionally(new IllegalStateException("Eidos execution engine is closed"));
+            status.completeExceptionally(new RejectedExecutionException("Eidos execution engine is closed"));
             return TaskHandle.completed(status);
         }
         long delayNanos = Math.max(0L, delay.toNanos());
@@ -717,7 +717,7 @@ public final class ResilientExecutionEngine implements EngineExecutor {
                                                ExecutorService executor, String taskType) {
         CompletableFuture<Void> status = new CompletableFuture<>();
         if (closed || shuttingDown) {
-            status.completeExceptionally(new IllegalStateException("Eidos execution engine is closed"));
+            status.completeExceptionally(new RejectedExecutionException("Eidos execution engine is closed"));
             return TaskHandle.completed(status);
         }
         AtomicBoolean looping = beginLooping();
@@ -789,7 +789,7 @@ public final class ResilientExecutionEngine implements EngineExecutor {
                                                 ExecutorService executor, String taskType) {
         CompletableFuture<Void> status = new CompletableFuture<>();
         if (closed || shuttingDown) {
-            status.completeExceptionally(new IllegalStateException("Eidos execution engine is closed"));
+            status.completeExceptionally(new RejectedExecutionException("Eidos execution engine is closed"));
             return TaskHandle.completed(status);
         }
         AtomicBoolean looping = beginLooping();
