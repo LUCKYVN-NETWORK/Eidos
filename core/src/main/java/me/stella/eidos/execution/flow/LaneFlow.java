@@ -31,11 +31,11 @@ import java.util.function.Function;
  * <ul>
  *     <li>Consecutive items on the same lane run back-to-back on the same thread; a lane change costs one
  *     dispatch. A {@code SYNC} item reached on the main thread runs in place.</li>
- *     <li>{@link #thenCompose} waits for the returned stage without blocking any thread, then dispatches the
+ *     <li>{@link #thenCompose} waits for the returned {@link CompletionStage} without blocking any thread, then dispatches the
  *     next item to its lane.</li>
  *     <li>The first failure skips the remaining items up to the next {@link #exceptionally} handler; without
  *     one, the run completes exceptionally.</li>
- *     <li>{@link TaskHandle#cancel(boolean)} stops the run before its next item and cancels a stage it is
+ *     <li>{@link TaskHandle#cancel(boolean)} stops the run before its next item and cancels a completion it is
  *     waiting on. An item already running is not interrupted.</li>
  *     <li>If a lane rejects work (engine closed or shutting down, main thread unavailable) the run completes
  *     exceptionally instead of waiting forever.</li>
@@ -165,11 +165,11 @@ public final class LaneFlow<I, O> {
     }
 
     /**
-     * Runs {@code fn} on {@code lane}; the flow continues when the returned stage completes, without blocking.
-     * A {@code null} stage continues with {@code null}.
+     * Runs {@code fn} on {@code lane}; the flow continues when the returned {@link CompletionStage} completes, without blocking.
+     * A {@code null} result continues with {@code null}.
      *
-     * @param lane lane {@code fn} runs on, not null; the continuation after the stage runs on the next item's lane
-     * @param fn   returns the stage to wait for, not null
+     * @param lane lane {@code fn} runs on, not null; the continuation after the completion runs on the next item's lane
+     * @param fn   returns the completion to wait for, not null
      * @param <R>  new value type
      * @return a new flow; this flow is unchanged
      */
@@ -228,7 +228,7 @@ public final class LaneFlow<I, O> {
      * {@link #exceptionally} handlers run.
      *
      * @param executor the engine to run on
-     * @param source   stage providing the input
+     * @param source   completion providing the input
      * @return a handle whose status completes with the last item's value
      */
     public TaskHandle<O> startAfter(EngineExecutor executor, CompletionStage<? extends I> source) {

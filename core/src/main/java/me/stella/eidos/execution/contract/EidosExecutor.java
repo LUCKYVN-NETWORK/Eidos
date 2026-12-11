@@ -165,7 +165,7 @@ public interface EidosExecutor {
      * {@link LaneFlow#exceptionally} items run.
      *
      * @param flow   a prebuilt chain
-     * @param source stage providing the input
+     * @param source completion that provides the input
      * @param <I>    input type
      * @param <O>    output type
      * @return a handle whose status completes as for {@link #start(LaneFlow, Object)}; cancelling it stops the run before its next item
@@ -182,7 +182,7 @@ public interface EidosExecutor {
      * <p>
      * Threading: does not block the caller or any lane; {@code fn} runs on {@code lane}.
      *
-     * @param source stage providing the input value
+     * @param source completion that provides the input value
      * @param lane   lane {@code fn} runs on
      * @param fn     transformation of the value
      * @param <T>    input type
