@@ -8,10 +8,11 @@ import me.stella.eidos.data.contract.DataComponent;
 import me.stella.eidos.data.contract.ThreadPolicy;
 import me.stella.eidos.data.registry.ComponentRegistry;
 import me.stella.eidos.execution.contract.EidosExecutor;
-import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.contract.TaskHandle;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
+import me.stella.eidos.execution.engine.ScopedExecutor;
+import me.stella.eidos.execution.flow.LaneFlow;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
 import me.stella.eidos.platform.spatial.PlayerSnapshot;
@@ -136,7 +137,7 @@ class PluginScopesTest {
         scope.onClose(() -> order.add("first"));
         scope.onClose(() -> {
             order.add("second");
-            executorUsableInHook.set(!((EngineExecutor) scope.executor()).isClosed());
+            executorUsableInHook.set(!((ScopedExecutor) scope.executor()).isClosed());
             throw new IllegalStateException("a failing hook must not stop the others");
         });
         scope.onClose(() -> order.add("third"));
@@ -184,7 +185,7 @@ class PluginScopesTest {
                 () -> executor.submit(ExecutionMode.ASYNC, () -> 1).status().get(1, TimeUnit.SECONDS));
         assertInstanceOf(RejectedExecutionException.class, refused.getCause());
         assertThrows(RejectedExecutionException.class, () -> executor.execute(ExecutionMode.ASYNC, () -> fail("ran")));
-        assertFalse(((EngineExecutor) executor).tryExecute(ExecutionMode.ASYNC, () -> fail("ran")));
+        assertFalse(((ScopedExecutor) executor).tryExecute(ExecutionMode.ASYNC, () -> fail("ran")));
         assertFalse(engine.isClosed(), "the shared engine keeps running");
     }
 
@@ -278,6 +279,35 @@ class PluginScopesTest {
         assertFalse(b.isOpen());
         assertThrows(IllegalStateException.class, () -> scopes.scope("C"));
         assertTrue(removedBeforeRelease.get(), "removal sent before closeAll returned, without waiting on a pipeline");
+    }
+
+    @Test
+    void scopedExecutorRunsAndRefusesLaneFlowsAcrossClose() throws Exception {
+        PluginScope scope = scopes.scope("FlowAddon");
+        EidosExecutor exec = scope.executor();
+
+        LaneFlow<String, String> multiHop = LaneFlow.<String>input()
+                .thenApply(ExecutionMode.VIRTUAL, s -> s + "-v")
+                .thenApply(ExecutionMode.SYNC, s -> s + "-" + exec.isMainThread());
+        assertEquals("hi-v-true", exec.start(multiHop, "hi").status().get(3, TimeUnit.SECONDS));
+
+        CompletableFuture<String> source = CompletableFuture.completedFuture("async");
+        assertEquals("async-v-true", exec.startAfter(multiHop, source).status().get(3, TimeUnit.SECONDS));
+
+        scope.close();
+
+        // Even an empty input() flow must be rejected when the scope is closed.
+        ExecutionException startErr = assertThrows(ExecutionException.class,
+                () -> exec.start(LaneFlow.<String>input(), "x").status().get(1, TimeUnit.SECONDS));
+        assertInstanceOf(RejectedExecutionException.class, startErr.getCause());
+
+        ExecutionException afterErr = assertThrows(ExecutionException.class,
+                () -> exec.startAfter(multiHop, CompletableFuture.completedFuture("x")).status().get(1, TimeUnit.SECONDS));
+        assertInstanceOf(RejectedExecutionException.class, afterErr.getCause());
+
+        AtomicBoolean failed = new AtomicBoolean();
+        exec.fire(multiHop, "x", err -> failed.set(err instanceof RejectedExecutionException));
+        assertTrue(failed.get(), "fire(flow, input, onFailure) reports rejection when closed");
     }
 
     private static void sleepQuietly(long millis) {

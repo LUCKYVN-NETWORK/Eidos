@@ -2,12 +2,16 @@ package me.stella.eidos.api;
 
 import me.stella.eidos.execution.contract.EidosExecutor;
 import me.stella.eidos.execution.contract.EngineExecutor;
+import me.stella.eidos.execution.engine.ResilientExecutionEngine;
+import me.stella.eidos.execution.engine.ScopedExecutor;
 import me.stella.eidos.platform.spatial.PlayerLocator;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
+import me.stella.eidos.testsupport.FakeSyncDispatcher;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Method;
 import java.util.Set;
+import java.util.logging.Logger;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -29,6 +33,12 @@ class ConsumerSurfaceTest {
             assertFalse(names.contains(engineOnly), engineOnly + " must not be on EidosExecutor");
         }
         assertFalse(AutoCloseable.class.isAssignableFrom(EidosExecutor.class));
+        try (FakeSyncDispatcher sync = new FakeSyncDispatcher();
+             ResilientExecutionEngine engine = new ResilientExecutionEngine(Logger.getLogger("ConsumerSurfaceTest"), sync, 2)) {
+            EidosExecutor scoped = new ScopedExecutor(engine, "TestPlugin");
+            assertFalse(scoped instanceof EngineExecutor, "scoped executor must not expose EngineExecutor");
+            assertFalse(scoped instanceof AutoCloseable, "scoped executor must not be AutoCloseable");
+        }
     }
 
     @Test

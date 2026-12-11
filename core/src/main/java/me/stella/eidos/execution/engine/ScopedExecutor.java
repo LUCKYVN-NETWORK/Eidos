@@ -1,10 +1,12 @@
 package me.stella.eidos.execution.engine;
 
 import me.stella.eidos.execution.contract.AbandonableTask;
+import me.stella.eidos.execution.contract.EidosExecutor;
 import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.contract.TaskHandle;
 import me.stella.eidos.execution.contract.TaskMetrics;
+import me.stella.eidos.execution.flow.LaneFlow;
 
 import org.jetbrains.annotations.ApiStatus;
 
@@ -13,9 +15,11 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * A revocable view of a shared {@link EngineExecutor}: everything submitted through it can be stopped at once
@@ -27,9 +31,10 @@ import java.util.concurrent.TimeUnit;
  * {@link #markShuttingDown()} and {@link #close()} act on this view only; the shared executor keeps running.
  */
 @ApiStatus.Internal
-public final class ScopedExecutor implements EngineExecutor {
+public final class ScopedExecutor implements EidosExecutor {
 
     private final EngineExecutor delegate;
+    private final EngineExecutor flowBridge = new FlowBridge();
     private final String name;
     private final Set<TaskHandle<?>> scheduled = ConcurrentHashMap.newKeySet();
     private final Object quiet = new Object();
@@ -80,12 +85,69 @@ public final class ScopedExecutor implements EngineExecutor {
     }
 
     @Override
+    public <I, O> TaskHandle<O> start(LaneFlow<I, O> flow, I input) {
+        Objects.requireNonNull(flow, "flow cannot be null");
+        if (closed) {
+            return refused();
+        }
+        return flow.startOn(flowBridge, input);
+    }
+
+    @Override
+    public <O> TaskHandle<O> start(LaneFlow<Void, O> flow) {
+        Objects.requireNonNull(flow, "flow cannot be null");
+        if (closed) {
+            return refused();
+        }
+        return flow.startOn(flowBridge, null);
+    }
+
+    @Override
+    public <I> void fire(LaneFlow<I, ?> flow, I input) {
+        Objects.requireNonNull(flow, "flow cannot be null");
+        if (closed) {
+            delegate.reportUnhandled("LaneFlow", closedException());
+            return;
+        }
+        flow.fireOn(flowBridge, input, null);
+    }
+
+    @Override
+    public void fire(LaneFlow<Void, ?> flow) {
+        Objects.requireNonNull(flow, "flow cannot be null");
+        if (closed) {
+            delegate.reportUnhandled("LaneFlow", closedException());
+            return;
+        }
+        flow.fireOn(flowBridge, null, null);
+    }
+
+    @Override
+    public <I> void fire(LaneFlow<I, ?> flow, I input, Consumer<? super Throwable> onFailure) {
+        Objects.requireNonNull(flow, "flow cannot be null");
+        Objects.requireNonNull(onFailure, "onFailure cannot be null");
+        if (closed) {
+            onFailure.accept(closedException());
+            return;
+        }
+        flow.fireOn(flowBridge, input, onFailure);
+    }
+
+    @Override
+    public <I, O> TaskHandle<O> startAfter(LaneFlow<I, O> flow, CompletionStage<? extends I> source) {
+        Objects.requireNonNull(flow, "flow cannot be null");
+        Objects.requireNonNull(source, "source cannot be null");
+        if (closed) {
+            return refused();
+        }
+        return flow.startAfter(flowBridge, source);
+    }
+
     public boolean tryExecute(ExecutionMode mode, Runnable task) {
         Objects.requireNonNull(task, "task cannot be null");
         return !closed && delegate.tryExecute(mode, new ScopedTask(task));
     }
 
-    @Override
     public void reportUnhandled(String source, Throwable failure) {
         delegate.reportUnhandled(source, failure);
     }
@@ -146,19 +208,16 @@ public final class ScopedExecutor implements EngineExecutor {
     }
 
     /** True once this view is closed, or when the shared executor is. */
-    @Override
     public boolean isClosed() {
         return closed || delegate.isClosed();
     }
 
     /** Refuses new work through this view; the shared executor is unaffected. */
-    @Override
     public void markShuttingDown() {
         closed = true;
     }
 
     /** Closes this view, waiting up to 2 seconds for its running tasks. The shared executor is unaffected. */
-    @Override
     public void close() {
         close(Duration.ofSeconds(2));
     }
@@ -313,6 +372,80 @@ public final class ScopedExecutor implements EngineExecutor {
             if (task instanceof AbandonableTask abandonable) {
                 abandonable.abandoned(reason);
             }
+        }
+    }
+
+    /** Internal adapter so {@link LaneFlow} can dispatch hops through this view without exposing {@link EngineExecutor}. */
+    private final class FlowBridge implements EngineExecutor {
+
+        @Override
+        public boolean isMainThread() {
+            return ScopedExecutor.this.isMainThread();
+        }
+
+        @Override
+        public TaskHandle<Void> submit(ExecutionMode mode, Runnable task) {
+            return ScopedExecutor.this.submit(mode, task);
+        }
+
+        @Override
+        public <T> TaskHandle<T> submit(ExecutionMode mode, Callable<T> task) {
+            return ScopedExecutor.this.submit(mode, task);
+        }
+
+        @Override
+        public void execute(ExecutionMode mode, Runnable task) {
+            ScopedExecutor.this.execute(mode, task);
+        }
+
+        @Override
+        public TaskHandle<Void> schedule(ExecutionMode mode, Duration delay, Runnable task) {
+            return ScopedExecutor.this.schedule(mode, delay, task);
+        }
+
+        @Override
+        public <T> TaskHandle<T> schedule(ExecutionMode mode, Duration delay, Callable<T> task) {
+            return ScopedExecutor.this.schedule(mode, delay, task);
+        }
+
+        @Override
+        public TaskHandle<Void> scheduleAtFixedRate(ExecutionMode mode, Duration initialDelay, Duration period, Runnable task) {
+            return ScopedExecutor.this.scheduleAtFixedRate(mode, initialDelay, period, task);
+        }
+
+        @Override
+        public TaskHandle<Void> scheduleWithFixedDelay(ExecutionMode mode, Duration initialDelay, Duration delay, Runnable task) {
+            return ScopedExecutor.this.scheduleWithFixedDelay(mode, initialDelay, delay, task);
+        }
+
+        @Override
+        public TaskMetrics metrics() {
+            return ScopedExecutor.this.metrics();
+        }
+
+        @Override
+        public boolean tryExecute(ExecutionMode mode, Runnable task) {
+            return ScopedExecutor.this.tryExecute(mode, task);
+        }
+
+        @Override
+        public void reportUnhandled(String source, Throwable failure) {
+            ScopedExecutor.this.reportUnhandled(source, failure);
+        }
+
+        @Override
+        public boolean isClosed() {
+            return ScopedExecutor.this.isClosed();
+        }
+
+        @Override
+        public void markShuttingDown() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void close() {
+            throw new UnsupportedOperationException();
         }
     }
 }

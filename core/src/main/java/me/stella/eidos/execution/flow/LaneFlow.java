@@ -5,6 +5,7 @@ import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.contract.TaskHandle;
 
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
@@ -218,6 +219,7 @@ public final class LaneFlow<I, O> {
      * @param input    the value given to the first item
      * @return a handle whose status completes with the last item's value
      */
+    @ApiStatus.Internal
     public TaskHandle<O> startOn(EngineExecutor executor, I input) {
         return LaneFlowRun.start(executor, nodes, input);
     }
@@ -231,6 +233,7 @@ public final class LaneFlow<I, O> {
      * @param source   completion providing the input
      * @return a handle whose status completes with the last item's value
      */
+    @ApiStatus.Internal
     public TaskHandle<O> startAfter(EngineExecutor executor, CompletionStage<? extends I> source) {
         return LaneFlowRun.startAfter(executor, nodes, source);
     }
@@ -246,6 +249,7 @@ public final class LaneFlow<I, O> {
      * @param input     the value given to the first item
      * @param onFailure receives unhandled failures, or {@code null} to log them
      */
+    @ApiStatus.Internal
     public void fireOn(EngineExecutor executor, I input, @Nullable Consumer<? super Throwable> onFailure) {
         LaneFlowRun.fire(Objects.requireNonNull(executor, "executor"), nodes, input, onFailure);
     }
