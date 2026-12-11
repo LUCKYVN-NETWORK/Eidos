@@ -45,7 +45,17 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Instance-owned Eidos runtime supporting both standalone shared-plugin mode and embedded shaded mode.
+ * The Eidos runtime: owns the execution engine, entity manager, dispatchers and player index, and implements
+ * {@link EidosService}. The Eidos plugin builds and starts one; a plugin that shades Eidos builds its own.
+ * <p>
+ * Plugins that consume Eidos only use {@link EidosService}. The members that are not part of that interface
+ * ({@link #start}, {@link #shutdown}, {@link #close}, the builder and the engine accessors) are for the plugin that
+ * hosts the runtime.
+ * <p>
+ * Lifecycle: call {@link #start()} once in {@code onEnable} and {@link #close()} (or {@link #shutdown()}) in
+ * {@code onDisable}. Bukkit cancels a plugin's tasks at disable, so queued main-thread hops and pending
+ * {@code SYNC} statuses settle with {@code RejectedExecutionException} only through that call; a status failed
+ * that way means its task never ran.
  */
 public final class EidosRuntime implements EidosService, AutoCloseable {
 
@@ -118,15 +128,37 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         this.tickEndDrainTrigger = registerBukkitLifecycle ? new TickEndDrainTrigger(entityManager) : null;
     }
 
+    /**
+     * Starts a builder for a runtime hosted by {@code plugin}: it binds the bridge for the running server version
+     * and registers Bukkit listeners on {@link #start()}.
+     *
+     * @param plugin the hosting plugin, not null
+     * @return a new builder
+     */
     public static Builder builder(Plugin plugin) {
         Objects.requireNonNull(plugin, "plugin cannot be null");
         return new Builder(plugin);
     }
 
+    /**
+     * Starts a builder for a runtime without a hosting plugin, for tests and embedding: no Bukkit listeners are
+     * registered and main-thread work goes to {@code syncDispatcher}.
+     *
+     * @param logger         where the runtime logs, not null
+     * @param syncDispatcher main-thread dispatch, not null
+     * @param bridge         the packet bridge, not null
+     * @return a new builder
+     */
     public static Builder builder(Logger logger, SyncDispatcher syncDispatcher, PlatformBridge bridge) {
         return new Builder(logger, syncDispatcher, bridge);
     }
 
+    /**
+     * Starts the runtime: begins player snapshots, loads the tracking ranges, registers the Bukkit listeners and
+     * seeds the players already online. Does nothing when already started or shut down.
+     * <p>
+     * Threading: main thread, from {@code onEnable}.
+     */
     public synchronized void start() {
         if (started || stopped) {
             return;
@@ -159,6 +191,14 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
                 + ", " + swiftProfile.describe() + ").");
     }
 
+    /**
+     * Shuts the runtime down: closes every plugin scope (their hooks and tasks still run against a live
+     * runtime), marks the executor as shutting down, stops the dispatchers, despawns every virtual entity for its
+     * viewers, and closes the engine. Idempotent. Afterwards the dispatchers do nothing and
+     * {@link #scope(Plugin)} throws.
+     * <p>
+     * Threading: main thread, from {@code onDisable}; blocks while scope tasks finish (bounded).
+     */
     public synchronized void shutdown() {
         if (stopped) {
             return;
@@ -203,6 +243,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         }
     }
 
+    /** Same as {@link #shutdown()}. */
     @Override
     public void close() {
         shutdown();
@@ -318,18 +359,22 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         return started && !stopped && !executor.isClosed();
     }
 
+    /** The frame coordinator, for hosts and tests; plugins use {@link #openPacketFrame()}. */
     public PacketFrameCoordinator frameCoordinator() {
         return frameCoordinator;
     }
 
+    /** The per-viewer traffic shaper, for hosts and tests; engine-only. */
     public ConnectionTrafficShaper trafficShaper() {
         return trafficShaper;
     }
 
+    /** The detected network profile, for hosts and tests; engine-only. */
     public SwiftNetworkProfile swiftProfile() {
         return swiftProfile;
     }
 
+    /** The per-viewer congestion tracker, for hosts and tests; engine-only. */
     public ViewerBackpressure backpressure() {
         return trafficShaper.backpressure();
     }
@@ -339,6 +384,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         return bridge;
     }
 
+    /** Builder for {@link EidosRuntime}. */
     public static final class Builder {
         private final @Nullable Plugin plugin;
         private final Logger logger;
@@ -365,26 +411,36 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
             this.registerBukkitLifecycle = false;
         }
 
+        /** Sets the configuration; the default is {@link EidosConfig#defaults()}. Not null. */
         public Builder config(EidosConfig config) {
             this.config = Objects.requireNonNull(config, "config cannot be null");
             return this;
         }
 
+        /** Uses {@code bridge} instead of binding one for the server version. Not null. */
         public Builder platformBridge(PlatformBridge bridge) {
             this.bridge = Objects.requireNonNull(bridge, "bridge cannot be null");
             return this;
         }
 
+        /** Overrides the detected server version. Not null. */
         public Builder platformVersion(PlatformVersion version) {
             this.platformVersion = Objects.requireNonNull(version, "version cannot be null");
             return this;
         }
 
+        /** Overrides the main-thread dispatcher. Not null. */
         public Builder syncDispatcher(SyncDispatcher syncDispatcher) {
             this.syncDispatcher = Objects.requireNonNull(syncDispatcher, "syncDispatcher cannot be null");
             return this;
         }
 
+        /**
+         * Builds the runtime without starting it.
+         *
+         * @return a new, not yet started runtime
+         * @throws IllegalStateException if no bridge was given and there is no hosting plugin to bind one
+         */
         public EidosRuntime build() {
             PlatformBridge resolvedBridge = this.bridge;
             if (resolvedBridge == null) {
