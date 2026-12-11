@@ -79,14 +79,14 @@ class EffectsDispatcherTest {
         spatialIndex.setSnapshot(Map.of(viewer, new PlayerSnapshot(viewer, world, 0, 64, 0, bridge.createHandle(viewer))));
 
         // Two sounds within same 0.5-block quantized cell merge into one
-        soundDispatcher.dispense(world, 0.1, 64.0, 0.1, SoundRequest.ofKey("minecraft:block.note_block.pling", SoundCategory.MASTER, 1.0f, 1.0f, SoundPriority.AMBIENT), 16.0);
-        soundDispatcher.dispense(world, 0.2, 64.0, 0.2, SoundRequest.ofKey("minecraft:block.note_block.pling", SoundCategory.MASTER, 1.0f, 1.0f, SoundPriority.CRITICAL), 32.0);
+        soundDispatcher.dispense(world, 0.1, 64.0, 0.1, SoundRequest.ofKey("minecraft:block.note_block.pling", 1.0f, 1.0f).withCategory(SoundCategory.MASTER).withPriority(SoundPriority.AMBIENT), 16.0);
+        soundDispatcher.dispense(world, 0.2, 64.0, 0.2, SoundRequest.ofKey("minecraft:block.note_block.pling", 1.0f, 1.0f).withCategory(SoundCategory.MASTER).withPriority(SoundPriority.CRITICAL), 32.0);
         assertEquals(1, soundDispatcher.pendingCount());
 
         // Add 6 more distinct sounds so total = 7 > cap(5); CRITICAL must survive
         for (int i = 1; i <= 6; i++) {
             soundDispatcher.dispense(world, i * 2.0, 64.0, 0.0,
-                    SoundRequest.ofKey("custom:ambient_" + i, SoundCategory.AMBIENT, 1.0f, 1.0f, SoundPriority.AMBIENT), 32.0);
+                    SoundRequest.ofKey("custom:ambient_" + i, 1.0f, 1.0f).withCategory(SoundCategory.AMBIENT).withPriority(SoundPriority.AMBIENT), 32.0);
         }
         assertEquals(7, soundDispatcher.pendingCount());
 
@@ -107,7 +107,7 @@ class EffectsDispatcherTest {
         for (int i = 0; i < 25; i++) {
             // Use higher cap for this sub-check via direct flush batches of 5
             soundDispatcher.dispense(world, i * 2.0, 64.0, 0.0,
-                    SoundRequest.ofKey("custom:s_" + i, SoundCategory.MASTER, 1.0f, 1.0f, SoundPriority.AMBIENT), 128.0);
+                    SoundRequest.ofKey("custom:s_" + i, 1.0f, 1.0f).withCategory(SoundCategory.MASTER).withPriority(SoundPriority.AMBIENT), 128.0);
             if ((i + 1) % 5 == 0) {
                 soundDispatcher.flushNow();
             }
@@ -118,13 +118,13 @@ class EffectsDispatcherTest {
         // Cooldown check on same sound at t=10_010 (< 50ms)
         clock.set(10_010L);
         soundDispatcher.dispense(world, 0.0, 64.0, 0.0,
-                SoundRequest.ofKey("custom:s_0", SoundCategory.MASTER, 1.0f, 1.0f, SoundPriority.AMBIENT), 128.0);
+                SoundRequest.ofKey("custom:s_0", 1.0f, 1.0f).withCategory(SoundCategory.MASTER).withPriority(SoundPriority.AMBIENT), 128.0);
         soundDispatcher.flushNow();
         assertEquals(1L, soundDispatcher.droppedByCooldown());
 
         // CRITICAL bypasses both cooldown and empty bucket
         soundDispatcher.dispense(world, 0.0, 64.0, 0.0,
-                SoundRequest.ofKey("custom:s_0", SoundCategory.MASTER, 1.0f, 1.0f, SoundPriority.CRITICAL), 128.0);
+                SoundRequest.ofKey("custom:s_0", 1.0f, 1.0f).withCategory(SoundCategory.MASTER).withPriority(SoundPriority.CRITICAL), 128.0);
         soundDispatcher.flushNow();
         assertEquals(21L, soundDispatcher.dispatchedPackets());
 
@@ -138,14 +138,14 @@ class EffectsDispatcherTest {
         UUID viewer = UUID.randomUUID();
         spatialIndex.setSnapshot(Map.of(viewer, new PlayerSnapshot(viewer, world, 0, 64, 0, bridge.createHandle(viewer))));
 
-        ParticleRequest valid = new ParticleRequest(Particle.FLAME, 0, 0, 0, 0.01f, 5);
-        ParticleRequest invalid = new ParticleRequest(Particle.DUST, null, 0, 0, 0, 0, 1);
+        ParticleRequest valid = ParticleRequest.of(Particle.FLAME, 5, 0, 0, 0, 0.01f);
+        ParticleRequest invalid = ParticleRequest.of(Particle.DUST, 1);
         assertTrue(valid.isValid());
         assertFalse(invalid.isValid());
 
         var future = (java.util.concurrent.CompletableFuture<Integer>) null;
         try (PacketFrame ignored = frameCoordinator.openFrame()) {
-            future = particleDispatcher.dispenseBatch(world, 0, 64, 0, List.of(valid, invalid), 32.0);
+            future = particleDispatcher.deliverBatch(world, 0, 64, 0, List.of(valid, invalid), 32.0);
         }
         assertEquals(1, future.get(2, TimeUnit.SECONDS));
 
@@ -197,7 +197,7 @@ class EffectsDispatcherTest {
         for (int round = 0; round < 3; round++) {
             for (int i = 0; i < 4; i++) {
                 localSounds.dispense(world, i * 2.0, 64, 0,
-                        SoundRequest.ofKey("custom:cap_" + round + "_" + i, SoundCategory.MASTER, 1.0f, 1.0f, SoundPriority.CRITICAL),
+                        SoundRequest.ofKey("custom:cap_" + round + "_" + i, 1.0f, 1.0f).withCategory(SoundCategory.MASTER).withPriority(SoundPriority.CRITICAL),
                         32.0);
             }
             localSounds.flushNow();
@@ -209,7 +209,7 @@ class EffectsDispatcherTest {
         clock.addAndGet(5_000L);
         for (int i = 0; i < 4; i++) {
             localSounds.dispense(world, i * 2.0, 64, 0,
-                    SoundRequest.ofKey("custom:cap_after_" + i, SoundCategory.MASTER, 1.0f, 1.0f, SoundPriority.CRITICAL),
+                    SoundRequest.ofKey("custom:cap_after_" + i, 1.0f, 1.0f).withCategory(SoundCategory.MASTER).withPriority(SoundPriority.CRITICAL),
                     32.0);
         }
         localSounds.flushNow();
@@ -220,10 +220,10 @@ class EffectsDispatcherTest {
         bridge.clearDeliveries();
         bridge.setPendingOutboundBytes(viewer, 600_000L);
         localSounds.dispense(world, 0, 64, 0,
-                SoundRequest.ofKey("custom:important_shed", SoundCategory.PLAYERS, 1.0f, 1.0f, SoundPriority.IMPORTANT),
+                SoundRequest.ofKey("custom:important_shed", 1.0f, 1.0f).withCategory(SoundCategory.PLAYERS).withPriority(SoundPriority.IMPORTANT),
                 32.0);
         localSounds.dispense(world, 1, 64, 0,
-                SoundRequest.ofKey("custom:critical_kept", SoundCategory.PLAYERS, 1.0f, 1.0f, SoundPriority.CRITICAL),
+                SoundRequest.ofKey("custom:critical_kept", 1.0f, 1.0f).withCategory(SoundCategory.PLAYERS).withPriority(SoundPriority.CRITICAL),
                 32.0);
         localSounds.flushNow();
 

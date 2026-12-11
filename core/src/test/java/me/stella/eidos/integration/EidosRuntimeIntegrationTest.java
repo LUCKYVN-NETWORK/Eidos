@@ -7,7 +7,6 @@ import me.stella.eidos.data.contract.ComponentKey;
 import me.stella.eidos.data.contract.ComponentProvider;
 import me.stella.eidos.data.contract.DataComponent;
 import me.stella.eidos.data.contract.ThreadPolicy;
-import me.stella.eidos.effects.contract.EffectTarget;
 import me.stella.eidos.effects.particle.ParticleRequest;
 import me.stella.eidos.effects.sound.SoundPriority;
 import me.stella.eidos.effects.sound.SoundRequest;
@@ -90,16 +89,10 @@ class EidosRuntimeIntegrationTest {
                     .createArmorStand(EntityPosition.of(world, 3, 64, 0), ArmorStandState.DEFAULT);
             try (PacketFrame frame = service.openPacketFrame()) {
                 entity.addViewer(player);
-                service.particles().dispatch(
-                        new EffectTarget.Area(world, 3, 64, 0, 16),
-                        new ParticleRequest(Particle.END_ROD, 0, 0, 0, 0.05f, 3)
-                );
-                service.sounds().dispatch(
-                        new EffectTarget.Area(world, 3, 64, 0, 16),
-                        SoundRequest.ofKey("minecraft:entity.experience_orb.pickup", SoundCategory.PLAYERS, 1.0f, 1.2f, SoundPriority.IMPORTANT)
-                );
+                service.particles().dispense(world, 3, 64, 0, ParticleRequest.of(Particle.END_ROD, 3, 0, 0, 0, 0.05f), 16);
+                service.sounds().dispense(world, 3, 64, 0,
+                        SoundRequest.ofKey("minecraft:entity.experience_orb.pickup", 1.0f, 1.2f).withCategory(SoundCategory.PLAYERS).withPriority(SoundPriority.IMPORTANT), 16);
             }
-            service.sounds().flushNow();
 
             long deadline = System.currentTimeMillis() + 2000;
             while (bridge.flattenedPacketsFor(player).size() < 4 && System.currentTimeMillis() < deadline) {

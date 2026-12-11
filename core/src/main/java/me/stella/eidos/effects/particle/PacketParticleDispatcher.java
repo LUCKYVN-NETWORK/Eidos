@@ -1,6 +1,5 @@
 package me.stella.eidos.effects.particle;
 
-import me.stella.eidos.effects.contract.EffectTarget;
 import me.stella.eidos.execution.contract.EidosExecutor;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.contract.TaskHandle;
@@ -42,7 +41,7 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
             double y,
             double z,
             List<ParticleRequest> requests,
-            double viewDistance,
+            double range,
             CompletableFuture<Integer> future
     ) {
     }
@@ -115,44 +114,32 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
     }
 
     @Override
-    public CompletableFuture<Integer> dispatch(EffectTarget target, ParticleRequest request) {
-        Objects.requireNonNull(target, "target cannot be null");
-        Objects.requireNonNull(request, "request cannot be null");
-        return switch (target) {
-            case EffectTarget.Area area -> dispense(
-                    area.worldId(), area.x(), area.y(), area.z(), request, area.radius()
-            );
-            case EffectTarget.Players players -> {
-                UUID worldId = players.worldId();
-                if (worldId == null) {
-                    for (UUID uid : players.playerIds()) {
-                        PlayerSnapshot pt = spatialIndex.point(uid);
-                        if (pt != null) {
-                            worldId = pt.worldId();
-                            yield dispenseTo(players.playerIds(), List.of(
-                                    new PositionedParticle(worldId, pt.x(), pt.y(), pt.z(), request)
-                            ));
-                        }
-                    }
-                    yield CompletableFuture.completedFuture(0);
-                }
-                yield dispenseTo(players.playerIds(), List.of(
-                        new PositionedParticle(worldId, 0.0d, 0.0d, 0.0d, request)
-                ));
-            }
-        };
+    public void dispenseBatch(UUID worldId, double x, double y, double z,
+                              Collection<ParticleRequest> batch, double range) {
+        deliverBatch(worldId, x, y, z, batch, range);
     }
 
-    @Override
-    public CompletableFuture<Integer> dispenseBatch(UUID worldId, double x, double y, double z,
-                                                    Collection<ParticleRequest> batch, double viewDistance) {
-        if (!running || worldId == null || batch == null || batch.isEmpty() || viewDistance <= 0.0d) {
+    /**
+     * Same as {@link #dispenseBatch(UUID, double, double, double, Collection, double)}, but reports delivery.
+     * Intended for measurement and tests; consumers use the fire-and-forget form.
+     *
+     * @return a future with the number of players the batch was handed to the traffic shaper for
+     * ({@code 0} when dropped or after shutdown)
+     */
+    public CompletableFuture<Integer> deliverBatch(UUID worldId, double x, double y, double z,
+                                                   Collection<ParticleRequest> batch, double range) {
+        Objects.requireNonNull(worldId, "worldId cannot be null");
+        Objects.requireNonNull(batch, "batch cannot be null");
+        if (!running || batch.isEmpty() || range <= 0.0d) {
             return CompletableFuture.completedFuture(0);
         }
-        List<ParticleRequest> requests = List.copyOf(batch);
+        List<ParticleRequest> requests = batch.stream().filter(Objects::nonNull).toList();
+        if (requests.isEmpty()) {
+            return CompletableFuture.completedFuture(0);
+        }
         if (frameCoordinator != null) {
             CompletableFuture<Integer> framed = frameCoordinator.addArea(
-                    worldId, x, y, z, viewDistance,
+                    worldId, x, y, z, range,
                     () -> running ? buildAreaPackets(requests, x, y, z) : List.of()
             );
             if (framed != null) {
@@ -165,17 +152,22 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
         }
         CompletableFuture<Integer> future = new CompletableFuture<>();
         pendingBatchCount.incrementAndGet();
-        pendingAreaBatches.add(new PendingAreaBatch(worldId, x, y, z, requests, viewDistance, future));
+        pendingAreaBatches.add(new PendingAreaBatch(worldId, x, y, z, requests, range, future));
         return future;
     }
 
     @Override
     public CompletableFuture<Integer> dispenseTo(Collection<UUID> recipients, Collection<PositionedParticle> batch) {
-        if (!running || recipients == null || recipients.isEmpty() || batch == null || batch.isEmpty()) {
+        Objects.requireNonNull(recipients, "players cannot be null");
+        Objects.requireNonNull(batch, "batch cannot be null");
+        if (!running || recipients.isEmpty() || batch.isEmpty()) {
             return CompletableFuture.completedFuture(0);
         }
-        List<UUID> targetsCopy = List.copyOf(recipients);
-        List<PositionedParticle> itemsCopy = List.copyOf(batch);
+        List<UUID> targetsCopy = recipients.stream().filter(Objects::nonNull).toList();
+        List<PositionedParticle> itemsCopy = batch.stream().filter(Objects::nonNull).toList();
+        if (targetsCopy.isEmpty() || itemsCopy.isEmpty()) {
+            return CompletableFuture.completedFuture(0);
+        }
         if (frameCoordinator != null && frameCoordinator.isFrameOpen()) {
             return dispenseToFramed(targetsCopy, itemsCopy);
         }
@@ -189,6 +181,31 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
         return future;
     }
 
+    @Override
+    public CompletableFuture<Integer> dispenseTo(Collection<UUID> players, ParticleRequest request) {
+        Objects.requireNonNull(players, "players cannot be null");
+        Objects.requireNonNull(request, "request cannot be null");
+        if (!running || players.isEmpty()) {
+            return CompletableFuture.completedFuture(0);
+        }
+        PlayerSpatialIndex.WorldSpatialSnapshot snapshot = spatialIndex.snapshot();
+        // Players standing at the same spot share one packet sequence (one coalesce at flush time).
+        Map<PositionedParticle, List<UUID>> bySpot = new LinkedHashMap<>();
+        for (UUID uid : players) {
+            PlayerSnapshot pt = uid == null ? null : snapshot.point(uid);
+            if (pt != null) {
+                bySpot.computeIfAbsent(new PositionedParticle(pt.worldId(), pt.x(), pt.y(), pt.z(), request),
+                        ignored -> new ArrayList<>()).add(uid);
+            }
+        }
+        CompletableFuture<Integer> total = CompletableFuture.completedFuture(0);
+        for (Map.Entry<PositionedParticle, List<UUID>> entry : bySpot.entrySet()) {
+            total = total.thenCombine(dispenseTo(entry.getValue(), List.of(entry.getKey())), Integer::sum);
+        }
+        return total;
+    }
+
+    /** Sends everything queued so far; runs every {@link #FLUSH_PERIOD_MILLIS} ms on the flush task. */
     public void flushNow() {
         if (!running || (pendingAreaBatches.isEmpty() && pendingTargetedBatches.isEmpty())) {
             return;
@@ -212,7 +229,7 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
 
         for (PendingAreaBatch batch : areaBatches) {
             List<UUID> viewers = snapshot.nearby(
-                    batch.worldId(), batch.x(), batch.y(), batch.z(), batch.viewDistance()
+                    batch.worldId(), batch.x(), batch.y(), batch.z(), batch.range()
             );
             if (viewers.isEmpty()) {
                 futureCompletions.add(() -> batch.future().complete(0));
@@ -359,12 +376,11 @@ public final class PacketParticleDispatcher implements ParticleDispatcher {
         return droppedByCap.sum();
     }
 
-    @Override
     public long dispatchedPackets() {
         return dispatchedPackets.sum();
     }
 
-    @Override
+    /** Stops the flush task and completes pending futures with 0; later calls do nothing. */
     public void shutdown() {
         running = false;
         flushTask.cleanupAndClear(TaskHandle::cancel);

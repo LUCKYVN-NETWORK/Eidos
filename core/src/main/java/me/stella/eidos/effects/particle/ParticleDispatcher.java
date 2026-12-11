@@ -1,51 +1,126 @@
 package me.stella.eidos.effects.particle;
 
-import me.stella.eidos.effects.contract.EffectDispatcher;
 import org.bukkit.Location;
 import org.bukkit.Particle;
+import org.bukkit.World;
 
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Public API for packet-based particle distribution.
+ * Packet-based particle distribution.
+ *
+ * <p>All methods may be called from any thread. Inside an open {@code PacketFrame} the particles are sent
+ * with that frame; otherwise they are queued and sent by a flush task every 50 ms. Particles are cosmetic and
+ * are dropped for congested connections and when too many batches are pending. Invalid requests
+ * ({@link ParticleRequest#isValid()}) are dropped. After Eidos shut down, every method does nothing and the
+ * futures complete with {@code 0}.
  */
-public interface ParticleDispatcher extends EffectDispatcher<ParticleRequest> {
+public interface ParticleDispatcher {
 
-    default CompletableFuture<Integer> dispense(Location location, Particle particle, int amount, double viewDistance) {
-        return dispense(location, new ParticleRequest(particle, 0.0f, 0.0f, 0.0f, 0.02f, amount), viewDistance);
+    /**
+     * Shows {@code count} particles at {@code location} to all players within {@code range}, with the defaults
+     * of {@link ParticleRequest#of(Particle, int)}: no spread, speed 1 (as Bukkit's
+     * {@code World.spawnParticle(particle, location, count)}), without the {@code forced} and
+     * {@code alwaysShown} flags. Particles that need data are invalid here; use
+     * {@link #dispense(Location, ParticleRequest, double)}.
+     *
+     * @param location where the particles appear, not null; a location whose world is not loaded is skipped
+     * @param particle the particle type, not null
+     * @param count    number of particles
+     * @param range    distance in blocks within which players receive it; a non-positive range reaches nobody
+     */
+    default void dispense(Location location, Particle particle, int count, double range) {
+        dispense(location, ParticleRequest.of(particle, count), range);
     }
 
-    default CompletableFuture<Integer> dispense(Location location, ParticleRequest request, double viewDistance) {
-        if (location == null || location.getWorld() == null || request == null) {
-            return CompletableFuture.completedFuture(0);
+    /**
+     * Shows {@code request} at {@code location} to all players within {@code range}. Fire-and-forget.
+     *
+     * @param location where the particles appear, not null; a location whose world is not loaded is skipped silently
+     * @param request  what to show, not null
+     * @param range    distance in blocks within which players receive it; a non-positive range reaches nobody.
+     *                 Ranges beyond the client's particle distance (32 blocks) need
+     *                 {@link ParticleRequest#forced()} to be visible.
+     * @throws NullPointerException if {@code location} or {@code request} is null
+     */
+    default void dispense(Location location, ParticleRequest request, double range) {
+        Objects.requireNonNull(request, "request cannot be null");
+        dispenseBatch(location, Collections.singletonList(request), range);
+    }
+
+    /**
+     * Same as {@link #dispense(Location, ParticleRequest, double)} for callers that hold no {@link Location}
+     * (for example off the main thread).
+     *
+     * @param worldId world the particles appear in, not null
+     * @param x       X coordinate
+     * @param y       Y coordinate
+     * @param z       Z coordinate
+     * @param request what to show, not null
+     * @param range   distance in blocks within which players receive it
+     * @throws NullPointerException if {@code worldId} or {@code request} is null
+     */
+    default void dispense(UUID worldId, double x, double y, double z, ParticleRequest request, double range) {
+        Objects.requireNonNull(request, "request cannot be null");
+        dispenseBatch(worldId, x, y, z, Collections.singletonList(request), range);
+    }
+
+    /**
+     * Shows several requests at one position as one unit (one send per viewer). Fire-and-forget.
+     *
+     * @param location where the particles appear, not null; a location whose world is not loaded is skipped silently
+     * @param batch    what to show, not null; null entries are ignored
+     * @param range    distance in blocks within which players receive it
+     * @throws NullPointerException if {@code location} or {@code batch} is null
+     */
+    default void dispenseBatch(Location location, Collection<ParticleRequest> batch, double range) {
+        Objects.requireNonNull(location, "location cannot be null");
+        Objects.requireNonNull(batch, "batch cannot be null");
+        World world = location.getWorld();
+        if (world == null) {
+            return;
         }
-        return dispense(location.getWorld().getUID(), location.getX(), location.getY(), location.getZ(),
-                request, viewDistance);
+        dispenseBatch(world.getUID(), location.getX(), location.getY(), location.getZ(), batch, range);
     }
 
-    default CompletableFuture<Integer> dispense(UUID worldId, double x, double y, double z,
-                                                ParticleRequest request, double viewDistance) {
-        if (request == null) {
-            return CompletableFuture.completedFuture(0);
-        }
-        return dispenseBatch(worldId, x, y, z, Collections.singletonList(request), viewDistance);
-    }
+    /**
+     * World-id form of {@link #dispenseBatch(Location, Collection, double)}.
+     *
+     * @param worldId world the particles appear in, not null
+     * @param x       X coordinate
+     * @param y       Y coordinate
+     * @param z       Z coordinate
+     * @param batch   what to show, not null; null entries are ignored
+     * @param range   distance in blocks within which players receive it; a non-positive range reaches nobody
+     * @throws NullPointerException if {@code worldId} or {@code batch} is null
+     */
+    void dispenseBatch(UUID worldId, double x, double y, double z, Collection<ParticleRequest> batch, double range);
 
-    default CompletableFuture<Integer> dispenseBatch(Location location, Collection<ParticleRequest> batch, double viewDistance) {
-        if (location == null || location.getWorld() == null) {
-            return CompletableFuture.completedFuture(0);
-        }
-        return dispenseBatch(location.getWorld().getUID(), location.getX(), location.getY(), location.getZ(),
-                batch, viewDistance);
-    }
+    /**
+     * Shows pinned particles to the listed players only. Each player receives the entries that are in the
+     * world the player is currently in.
+     *
+     * @param players recipients by id, not null; null entries are ignored
+     * @param batch   particles with their positions, not null; null entries are ignored
+     * @return a future with the number of players the particles were handed to the traffic shaper for
+     * ({@code 0} when dropped, after shutdown, or when no listed player is online)
+     * @throws NullPointerException if {@code players} or {@code batch} is null
+     */
+    CompletableFuture<Integer> dispenseTo(Collection<UUID> players, Collection<PositionedParticle> batch);
 
-    CompletableFuture<Integer> dispenseBatch(UUID worldId, double x, double y, double z,
-                                             Collection<ParticleRequest> batch, double viewDistance);
-
-    CompletableFuture<Integer> dispenseTo(Collection<UUID> recipients, Collection<PositionedParticle> batch);
-
-    long dispatchedPackets();
+    /**
+     * Shows {@code request} to each listed player at that player's own position (taken from the latest
+     * spatial snapshot at the time of the call). Players without a position are skipped. Players at the
+     * same position share one packet sequence.
+     *
+     * @param players recipients by id, not null; null entries are ignored
+     * @param request what to show, not null
+     * @return a future with the number of players the particles were handed to the traffic shaper for
+     * @throws NullPointerException if {@code players} or {@code request} is null
+     */
+    CompletableFuture<Integer> dispenseTo(Collection<UUID> players, ParticleRequest request);
 }

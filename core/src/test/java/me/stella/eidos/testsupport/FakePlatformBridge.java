@@ -40,6 +40,13 @@ public final class FakePlatformBridge implements PlatformBridge {
     public record PacketRecord(String kind, int entityId, Object detail) {
     }
 
+    public record SoundCall(String key, double x, double y, double z) {
+    }
+
+    public record ParticleCall(Particle particle, boolean overrideLimiter, boolean alwaysShow,
+                               double x, double y, double z) {
+    }
+
     public record CoalescedBundle(List<Object> packets) {
     }
 
@@ -52,6 +59,8 @@ public final class FakePlatformBridge implements PlatformBridge {
     private final Map<UUID, Long> pendingBytes = new ConcurrentHashMap<>();
     private final List<SentDelivery> deliveries = new CopyOnWriteArrayList<>();
     private final LongAdder coalesceCalls = new LongAdder();
+    private final List<SoundCall> soundCalls = new CopyOnWriteArrayList<>();
+    private final List<ParticleCall> particleCalls = new CopyOnWriteArrayList<>();
 
     public FakeConnection createHandle(UUID playerId) {
         connectedHandles.put(playerId, true);
@@ -101,6 +110,14 @@ public final class FakePlatformBridge implements PlatformBridge {
             }
         }
         return out;
+    }
+
+    public List<SoundCall> soundCalls() {
+        return soundCalls;
+    }
+
+    public List<ParticleCall> particleCalls() {
+        return particleCalls;
     }
 
     public long coalesceCalls() {
@@ -347,6 +364,7 @@ public final class FakePlatformBridge implements PlatformBridge {
     public Object createSoundPacketByKey(String soundKey, SoundCategory category,
                                          double x, double y, double z,
                                          float volume, float pitch, long seed) {
+        soundCalls.add(new SoundCall(soundKey, x, y, z));
         return new PacketRecord("SOUND_KEY", -1, soundKey);
     }
 
@@ -357,6 +375,7 @@ public final class FakePlatformBridge implements PlatformBridge {
                                        double x, double y, double z,
                                        float dx, float dy, float dz,
                                        float speed, int count) {
+        particleCalls.add(new ParticleCall(particle, overrideLimiter, alwaysShow, x, y, z));
         return new PacketRecord("PARTICLE", -1, particle.name());
     }
 

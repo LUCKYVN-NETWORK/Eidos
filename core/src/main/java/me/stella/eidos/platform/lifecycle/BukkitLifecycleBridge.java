@@ -1,6 +1,6 @@
 package me.stella.eidos.platform.lifecycle;
 
-import me.stella.eidos.effects.sound.SoundDispatcher;
+import me.stella.eidos.effects.sound.PacketSoundDispatcher;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
 import me.stella.eidos.platform.network.ConnectionTrafficShaper;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
@@ -30,7 +30,7 @@ import java.util.UUID;
 
 /**
  * Central Bukkit lifecycle listener maintaining {@link PlayerSpatialIndex}, {@link ClientProtocolGate},
- * {@link PacketFrameCoordinator}, {@link VirtualEntityManager}, and {@link SoundDispatcher} cleanliness.
+ * {@link PacketFrameCoordinator}, {@link VirtualEntityManager}, and {@link PacketSoundDispatcher} cleanliness.
  */
 public final class BukkitLifecycleBridge implements Listener {
 
@@ -39,13 +39,13 @@ public final class BukkitLifecycleBridge implements Listener {
     private final PacketFrameCoordinator frameCoordinator;
     private final @Nullable ConnectionTrafficShaper trafficShaper;
     private final VirtualEntityManager entityManager;
-    private final SoundDispatcher soundDispatcher;
+    private final PacketSoundDispatcher soundDispatcher;
 
     public BukkitLifecycleBridge(PlayerSpatialIndex spatialIndex,
                                  ClientProtocolGate protocolGate,
                                  PacketFrameCoordinator frameCoordinator,
                                  VirtualEntityManager entityManager,
-                                 SoundDispatcher soundDispatcher) {
+                                 PacketSoundDispatcher soundDispatcher) {
         this(spatialIndex, protocolGate, frameCoordinator, null, entityManager, soundDispatcher);
     }
 
@@ -54,7 +54,7 @@ public final class BukkitLifecycleBridge implements Listener {
                                  PacketFrameCoordinator frameCoordinator,
                                  @Nullable ConnectionTrafficShaper trafficShaper,
                                  VirtualEntityManager entityManager,
-                                 SoundDispatcher soundDispatcher) {
+                                 PacketSoundDispatcher soundDispatcher) {
         this.spatialIndex = Objects.requireNonNull(spatialIndex, "spatialIndex cannot be null");
         this.protocolGate = Objects.requireNonNull(protocolGate, "protocolGate cannot be null");
         this.frameCoordinator = Objects.requireNonNull(frameCoordinator, "frameCoordinator cannot be null");

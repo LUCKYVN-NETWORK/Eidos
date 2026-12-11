@@ -145,8 +145,7 @@ class PerformanceAndStressTest {
                 )));
             }
             for (int i = 0; i < 5; i++) {
-                futures.add(particles.dispense(world, 0, 64, 0,
-                        new ParticleRequest(Particle.FLAME, 0, 0, 0, 0.01f, 2), 32.0));
+                futures.add(particles.deliverBatch(world, 0, 64, 0, List.of(ParticleRequest.of(Particle.FLAME, 2, 0, 0, 0, 0.01f)), 32.0));
             }
         }
         for (CompletableFuture<Integer> f : futures) {
@@ -280,7 +279,7 @@ class PerformanceAndStressTest {
                         SoundPriority priority = (i % 20 == 0) ? SoundPriority.CRITICAL : SoundPriority.AMBIENT;
                         dispatcher.dispense(
                                 world, (tid * 3.0) + (i % 10), 64.0, (i % 50) * 1.5,
-                                SoundRequest.ofKey("custom:burst_" + (i % 600), SoundCategory.AMBIENT, 1.0f, 1.0f, priority),
+                                SoundRequest.ofKey("custom:burst_" + (i % 600), 1.0f, 1.0f).withCategory(SoundCategory.AMBIENT).withPriority(priority),
                                 64.0
                         );
                     }
