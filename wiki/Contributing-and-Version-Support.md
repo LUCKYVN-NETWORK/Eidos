@@ -1,0 +1,43 @@
+# Contributing & Version Support
+
+Eidos keeps plugin code independent of Minecraft's internal server changes by splitting the codebase into a clean API core and small per-version adapters.
+
+---
+
+## How the Repository Is Organized
+
+| Module | Purpose |
+|---|---|
+| `core/` | Public API (`me.stella.eidos.api`), task lanes, spatial index, packet frames, virtual entity logic, sound/particle dispatchers. Zero server-internal dependencies. |
+| `nms/common/` | Shared packet sequencing and adapter contracts (`ComposedPlatformBridge`). Compiles without any server jar. |
+| `nms/v1_21_4/` | Thin adapter for Mojang-mapped Paper/Leaf `1.21.4`. |
+| `nms/v1_21_11/` | Thin adapter for Mojang-mapped Paper/Leaf `1.21.11+`. |
+| `cook-nms/` | Helper tool that extracts Mojang-mapped server jars and test runtime libraries from Paperclip/Leaper bundles. |
+| `global/` | Packages the final shaded plugin at `global/target/Eidos.jar`. |
+
+---
+
+## Building from Source
+
+### Prerequisites
+* JDK 21 or newer
+* Maven 3.9 or newer
+* Mojang-mapped server jars for `1.21.4` and `1.21.11` in `libs/nms/` (see `libs/nms/README.md` in the repository)
+
+### Build & Run All Tests
+```bash
+mvn -B -Dcook.skip=true clean test package
+```
+
+* Output plugin jar: `global/target/Eidos.jar`
+* Drop `-Dcook.skip=true` if you want `cook-nms` to extract server jars from `libs/dist-server/` first.
+* Pass `-Deidos.nms.1_21_4=...` or `-Deidos.nms.1_21_11=...` if your server jars live outside `libs/nms/`.
+
+---
+
+## Deeper Documentation in the Repository
+
+If you are working on Eidos itself or adding support for a new Minecraft version, read these repository documents next:
+* [AGENTS.md](../AGENTS.md) — engineering rules, package layout checks, commit format, and performance budgets.
+* [docs/NMS_LAYERING.md](../docs/NMS_LAYERING.md) — walkthrough for adding a new version adapter module.
+* [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) — internal design notes and concurrency details.

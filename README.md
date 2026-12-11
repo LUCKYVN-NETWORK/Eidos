@@ -16,6 +16,7 @@
     <a href="#architecture--highlights">Highlights</a> &nbsp;&bull;&nbsp;
     <a href="#building">Build</a> &nbsp;&bull;&nbsp;
     <a href="#using-eidos-in-a-plugin">Usage</a> &nbsp;&bull;&nbsp;
+    <a href="wiki/Home.md">Wiki</a> &nbsp;&bull;&nbsp;
     <a href="#configuration">Configuration</a> &nbsp;&bull;&nbsp;
     <a href="#contributing">Contributing</a>
   </p>
@@ -83,6 +84,9 @@ This runs the test suite and produces the plugin at **`global/target/Eidos.jar`*
 ---
 
 ## Using Eidos in a Plugin
+
+> [!TIP]
+> New to Eidos? Read the [Eidos Wiki](wiki/Home.md) for beginner-friendly tutorials covering scopes, virtual entities, sounds, particles, task lanes, and server setup.
 
 ### As a shared plugin (recommended)
 
