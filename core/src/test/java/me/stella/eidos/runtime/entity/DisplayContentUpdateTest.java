@@ -16,6 +16,7 @@ import me.stella.eidos.testsupport.FakePlatformBridge.PacketRecord;
 import me.stella.eidos.testsupport.FakeSyncDispatcher;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
+import org.bukkit.entity.ItemDisplay;
 import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -86,7 +87,7 @@ class DisplayContentUpdateTest {
         VirtualDisplayEntity.Content content = switch (type) {
             case TEXT_DISPLAY -> VirtualDisplayEntity.Content.text(TextAppearance.of(Component.text("")));
             case BLOCK_DISPLAY -> VirtualDisplayEntity.Content.block(Material.DIRT, null);
-            case ITEM_DISPLAY -> VirtualDisplayEntity.Content.item(new StubItem(), 8);
+            case ITEM_DISPLAY -> VirtualDisplayEntity.Content.item(new StubItem(), ItemDisplay.ItemDisplayTransform.FIXED);
             default -> throw new IllegalArgumentException("not a display type: " + type);
         };
         return new VirtualDisplayEntity(manager, ScopeId.RUNTIME, 777_002, content,
@@ -129,26 +130,26 @@ class DisplayContentUpdateTest {
         display.buildSpawnPackets(display.position());
         ItemStack item = new StubItem();
 
-        display.setItem(item, 5);
+        display.setItem(item, ItemDisplay.ItemDisplayTransform.HEAD);
         List<Object> flush = display.buildDirtyMetadataPackets();
 
         assertEquals(1, flush.size());
         assertEquals(item, ofKind(flush, "CONTENT_DISPLAY").get(0).detail());
 
-        display.setItem(item, 5);
+        display.setItem(item, ItemDisplay.ItemDisplayTransform.HEAD);
         assertTrue(display.buildDirtyMetadataPackets().isEmpty());
 
-        display.setItem(item, 6);
+        display.setItem(item, ItemDisplay.ItemDisplayTransform.GUI);
         assertEquals(1, display.buildDirtyMetadataPackets().size(), "a new display context is a change");
     }
 
     @Test
     void clearingTheItemIsSentAsAChange() {
         VirtualDisplayEntity display = display(VirtualEntityType.ITEM_DISPLAY);
-        display.setItem(new StubItem(), 8);
+        display.setItem(new StubItem(), ItemDisplay.ItemDisplayTransform.FIXED);
         display.buildDirtyMetadataPackets();
 
-        display.setItem(null, 8);
+        display.setItem(null, ItemDisplay.ItemDisplayTransform.FIXED);
 
         List<Object> flush = display.buildDirtyMetadataPackets();
         assertEquals(1, ofKind(flush, "CONTENT_DISPLAY").size());

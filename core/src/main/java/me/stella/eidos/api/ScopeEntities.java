@@ -8,6 +8,7 @@ import me.stella.eidos.runtime.model.ArmorStandState;
 import me.stella.eidos.runtime.model.EntityPosition;
 import me.stella.eidos.runtime.model.TextAppearance;
 import org.bukkit.Material;
+import org.bukkit.entity.ItemDisplay;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
@@ -21,9 +22,6 @@ import org.jetbrains.annotations.Nullable;
  */
 public interface ScopeEntities {
 
-    /** Item display context used when none is given ({@code FIXED}). */
-    int DEFAULT_ITEM_DISPLAY_CONTEXT = 8;
-
     /** @throws IllegalStateException if the scope is closed or Eidos is shutting down */
     VirtualArmorStandEntity createArmorStand(EntityPosition position, ArmorStandState state);
 
@@ -36,16 +34,16 @@ public interface ScopeEntities {
      */
     VirtualDisplayEntity createBlockDisplay(EntityPosition position, Material block, @Nullable String blockData);
 
-    /** Like {@link #createItemDisplay(EntityPosition, ItemStack, int)} with {@link #DEFAULT_ITEM_DISPLAY_CONTEXT}. */
+    /** Like {@link #createItemDisplay(EntityPosition, ItemStack, ItemDisplay.ItemDisplayTransform)} with {@code FIXED}, the vanilla default. */
     default VirtualDisplayEntity createItemDisplay(EntityPosition position, ItemStack item) {
-        return createItemDisplay(position, item, DEFAULT_ITEM_DISPLAY_CONTEXT);
+        return createItemDisplay(position, item, ItemDisplay.ItemDisplayTransform.FIXED);
     }
 
     /**
-     * @param itemDisplayContext ordinal of the client's item display transform (0 none, 8 fixed)
+     * @param transform how the client renders the item, as for a vanilla item display
      * @throws IllegalStateException if the scope is closed or Eidos is shutting down
      */
-    VirtualDisplayEntity createItemDisplay(EntityPosition position, ItemStack item, int itemDisplayContext);
+    VirtualDisplayEntity createItemDisplay(EntityPosition position, ItemStack item, ItemDisplay.ItemDisplayTransform transform);
 
     /**
      * Creates a dropped-item entity without gravity.

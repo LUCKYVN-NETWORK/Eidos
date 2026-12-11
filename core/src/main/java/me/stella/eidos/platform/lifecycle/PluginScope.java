@@ -22,6 +22,7 @@ import me.stella.eidos.runtime.model.TextAppearance;
 import me.stella.eidos.runtime.model.Transform;
 import me.stella.eidos.runtime.tracking.VirtualEntityManager;
 import org.bukkit.Material;
+import org.bukkit.entity.ItemDisplay;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
@@ -255,8 +256,9 @@ public final class PluginScope implements EidosScope {
         }
 
         @Override
-        public VirtualDisplayEntity createItemDisplay(EntityPosition position, ItemStack item, int itemDisplayContext) {
-            return display(position, VirtualDisplayEntity.Content.item(item, itemDisplayContext));
+        public VirtualDisplayEntity createItemDisplay(EntityPosition position, ItemStack item,
+                                                      ItemDisplay.ItemDisplayTransform transform) {
+            return display(position, VirtualDisplayEntity.Content.item(item, transform));
         }
 
         private VirtualDisplayEntity display(EntityPosition position, VirtualDisplayEntity.Content content) {

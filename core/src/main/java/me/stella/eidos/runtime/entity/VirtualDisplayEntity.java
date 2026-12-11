@@ -7,6 +7,7 @@ import me.stella.eidos.runtime.model.TextAppearance;
 import me.stella.eidos.runtime.model.Transform;
 import me.stella.eidos.runtime.tracking.VirtualEntityManager;
 import org.bukkit.Material;
+import org.bukkit.entity.ItemDisplay;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
@@ -70,10 +71,18 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
                     Objects.requireNonNull(block, "block cannot be null"), blockData, null, 8);
         }
 
-        public static Content item(ItemStack item, int itemDisplayContext) {
+        public static Content item(ItemStack item, ItemDisplay.ItemDisplayTransform transform) {
             return new Content(VirtualEntityType.ITEM_DISPLAY, null, null, null,
-                    Objects.requireNonNull(item, "item cannot be null").clone(), itemDisplayContext);
+                    Objects.requireNonNull(item, "item cannot be null").clone(), contextId(transform));
         }
+    }
+
+    /**
+     * The vanilla item display context id for {@code transform}. Bukkit declares the constants in the order of
+     * the client's ids (NONE = 0 ... FIXED = 8), so the ordinal is the id.
+     */
+    private static int contextId(ItemDisplay.ItemDisplayTransform transform) {
+        return Objects.requireNonNull(transform, "transform cannot be null").ordinal();
     }
 
     public VirtualDisplayEntity(VirtualEntityManager manager,
@@ -157,10 +166,11 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
     }
 
     /**
-     * Sets the stack and display context of an {@code ITEM_DISPLAY}; viewers that already see the entity get the
-     * change with the next flush. A {@code null} item shows nothing.
+     * Sets the stack and display transform of an {@code ITEM_DISPLAY}; viewers that already see the entity get
+     * the change with the next flush. A {@code null} item shows nothing.
      */
-    public void setItem(@Nullable ItemStack item, int itemDisplayContext) {
+    public void setItem(@Nullable ItemStack item, ItemDisplay.ItemDisplayTransform transform) {
+        int itemDisplayContext = contextId(transform);
         if (this.itemDisplayContext == itemDisplayContext && Objects.equals(this.item, item)) {
             return;
         }
