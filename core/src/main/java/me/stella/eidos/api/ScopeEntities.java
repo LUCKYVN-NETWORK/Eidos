@@ -22,46 +22,109 @@ import org.jetbrains.annotations.Nullable;
  */
 public interface ScopeEntities {
 
-    /** @throws IllegalStateException if the scope is closed or Eidos is shutting down */
+    /**
+     * Creates an armor stand. Nobody sees it until a viewer is added with
+     * {@link VirtualEntity#addViewer(java.util.UUID)}; then the viewers that pass the visibility rules (see
+     * {@link VirtualEntity}) receive its spawn.
+     * <p>
+     * Threading: any thread; nothing is sent from the calling thread.
+     * <p>
+     * Lifecycle: owned by this scope; destroyed for every viewer when the scope closes, or earlier with
+     * {@link VirtualEntity#destroy()}.
+     *
+     * @param position where it spawns, not null
+     * @param state    initial armor stand state, not null
+     * @return the new entity
+     * @throws IllegalStateException if the scope is closed or Eidos is shutting down (nothing is left behind)
+     * @throws NullPointerException  if an argument is null
+     */
     VirtualArmorStandEntity createArmorStand(EntityPosition position, ArmorStandState state);
 
-    /** @throws IllegalStateException if the scope is closed or Eidos is shutting down */
+    /**
+     * Creates a text display. Visibility, threading and lifecycle as for {@link #createArmorStand}. Viewers need
+     * a 1.19.4 or newer client.
+     *
+     * @param position where it spawns, not null
+     * @param text     initial text and style, not null
+     * @return the new entity
+     * @throws IllegalStateException if the scope is closed or Eidos is shutting down
+     * @throws NullPointerException  if an argument is null
+     */
     VirtualDisplayEntity createTextDisplay(EntityPosition position, TextAppearance text);
 
     /**
-     * @param blockData block state string such as {@code lever[face=floor]}, or {@code null} for the default state
+     * Creates a block display. Visibility, threading and lifecycle as for {@link #createTextDisplay}.
+     *
+     * @param position  where it spawns, not null
+     * @param block     the block to show, not null
+     * @param blockData block state string in the Bukkit block data format, for example
+     *                  {@code lever[face=floor]} or {@code minecraft:oak_stairs[half=top]}, or {@code null} for
+     *                  {@code block}'s default state. When given it wins over {@code block}. It is not validated when
+     *                  the entity is created; it is parsed when the entity is built for a viewer, so a malformed
+     *                  string can leave the entity invisible instead of throwing here.
+     * @return the new entity
      * @throws IllegalStateException if the scope is closed or Eidos is shutting down
+     * @throws NullPointerException  if {@code position} or {@code block} is null
      */
     VirtualDisplayEntity createBlockDisplay(EntityPosition position, Material block, @Nullable String blockData);
 
-    /** Like {@link #createItemDisplay(EntityPosition, ItemStack, ItemDisplay.ItemDisplayTransform)} with {@code FIXED}, the vanilla default. */
+    /**
+     * Like {@link #createItemDisplay(EntityPosition, ItemStack, ItemDisplay.ItemDisplayTransform)} with
+     * {@code FIXED}, the vanilla default.
+     *
+     * @param position where it spawns, not null
+     * @param item     the item to show, not null; it is copied
+     * @return the new entity
+     * @throws IllegalStateException if the scope is closed or Eidos is shutting down
+     */
     default VirtualDisplayEntity createItemDisplay(EntityPosition position, ItemStack item) {
         return createItemDisplay(position, item, ItemDisplay.ItemDisplayTransform.FIXED);
     }
 
     /**
-     * @param transform how the client renders the item, as for a vanilla item display
+     * Creates an item display. Visibility, threading and lifecycle as for {@link #createTextDisplay}.
+     *
+     * @param position  where it spawns, not null
+     * @param item      the item to show, not null; it is copied
+     * @param transform how the client renders the item, as for a vanilla item display, not null
+     * @return the new entity
      * @throws IllegalStateException if the scope is closed or Eidos is shutting down
+     * @throws NullPointerException  if an argument is null
      */
     VirtualDisplayEntity createItemDisplay(EntityPosition position, ItemStack item, ItemDisplay.ItemDisplayTransform transform);
 
     /**
-     * Creates a dropped-item entity without gravity.
+     * Creates a dropped-item entity without gravity. See {@link #createItem(EntityPosition, ItemStack, boolean)}.
      *
+     * @param position where it spawns, not null
+     * @param item     the item, not null; it is copied
+     * @return the new entity
      * @throws IllegalStateException if the scope is closed or Eidos is shutting down
      */
     default VirtualItemEntity createItem(EntityPosition position, ItemStack item) {
         return createItem(position, item, false);
     }
 
-    /** @throws IllegalStateException if the scope is closed or Eidos is shutting down */
+    /**
+     * Creates a dropped-item entity. Visibility, threading and lifecycle as for {@link #createArmorStand}.
+     *
+     * @param position where it spawns, not null
+     * @param item     the item, not null; it is copied
+     * @param gravity  whether the client lets it fall
+     * @return the new entity
+     * @throws IllegalStateException if the scope is closed or Eidos is shutting down
+     * @throws NullPointerException  if {@code item} is null
+     */
     VirtualItemEntity createItem(EntityPosition position, ItemStack item, boolean gravity);
 
     /**
      * Transfers an entity that Eidos itself created (owned by {@link ScopeId#RUNTIME}) to this scope, so closing
      * the scope destroys it. This is the only way to give a scope an entity it did not create. Adopting an
      * entity this scope already owns returns it unchanged.
+     * <p>
+     * Threading: any thread. Lifecycle: from now on this scope owns the entity.
      *
+     * @param entity an entity created by Eidos, not null
      * @return {@code entity}
      * @throws IllegalArgumentException if another scope owns it or it is not an Eidos entity
      * @throws IllegalStateException    if it is destroyed or this scope is closed; a failed adoption leaves the
@@ -74,8 +137,11 @@ public interface ScopeEntities {
      * {@code target} destroys it and closing this scope does not. Transferring to this scope itself returns the
      * entity unchanged. Safe to call while either scope is closing: the entity ends up owned by exactly one
      * scope, or destroyed, never by nobody.
+     * <p>
+     * Threading: any thread. Lifecycle: the entity keeps its viewers and state; only the owner changes.
      *
-     * @param target the scope that takes ownership, from {@code EidosService.scope(otherPlugin)}
+     * @param entity the entity to hand over, owned by this scope, not null
+     * @param target the scope that takes ownership, from {@code EidosService.scope(otherPlugin)}, not null
      * @return {@code entity}
      * @throws IllegalArgumentException if this scope does not own the entity, or either argument is not from Eidos
      * @throws IllegalStateException    if the entity is destroyed, or {@code target} is closed; the entity then
@@ -87,11 +153,18 @@ public interface ScopeEntities {
      * Destroys every entity this scope owns and keeps the scope open, so it can create new ones. Viewers get
      * one batched remove packet each. Entities created concurrently with this call may survive it; they stay
      * owned by the scope.
+     * <p>
+     * Threading: any thread. Lifecycle: the scope stays open; closing it later still destroys whatever it owns
+     * then.
      *
      * @return the number of entities destroyed
      */
     int destroyAll();
 
-    /** Live entities owned by this scope. */
+    /**
+     * Number of live entities owned by this scope.
+     *
+     * @return the live entity count of this scope
+     */
     int count();
 }

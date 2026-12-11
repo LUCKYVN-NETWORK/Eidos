@@ -23,6 +23,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * with {@link #unregisterOwnedBy(ScopeId)}. Consumers register through {@link me.stella.eidos.api.EidosScope}
  * and see this registry only as a {@link ComponentLookup}. Owner bookkeeping is dropped together with the
  * registrations.</p>
+ *
+ * <p>The registry stores definitions and providers only. It does not load, save or instantiate components,
+ * and it does not call {@link me.stella.eidos.data.contract.DataComponent#onAttach} or enforce a
+ * {@link me.stella.eidos.data.contract.ThreadPolicy}.</p>
  */
 public final class ComponentRegistry implements ComponentLookup {
 

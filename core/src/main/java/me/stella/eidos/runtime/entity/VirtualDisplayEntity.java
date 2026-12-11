@@ -9,6 +9,7 @@ import me.stella.eidos.runtime.tracking.VirtualEntityManager;
 import org.bukkit.Material;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.inventory.ItemStack;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -16,7 +17,14 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Packet-backed virtual Display entity ({@code BLOCK_DISPLAY}, {@code ITEM_DISPLAY}, or {@code TEXT_DISPLAY}).
+ * Packet-backed virtual display entity ({@code BLOCK_DISPLAY}, {@code ITEM_DISPLAY} or {@code TEXT_DISPLAY}).
+ * Created with {@code EidosScope#entities()}; see {@link VirtualEntity} for visibility, sending and lifecycle
+ * rules. Viewers need a 1.19.4 or newer client.
+ * <p>
+ * Every setter below sends nothing from the calling thread: viewers that already see the entity get the change
+ * with the next flush, and viewers that see it later get it in the spawn. Setting a value equal to the current
+ * one sends nothing, and all setters are ignored after destroy. Which setter applies depends on the type: a
+ * setter for another display type changes the stored value but shows nothing.
  */
 public final class VirtualDisplayEntity extends AbstractVirtualEntity {
 
@@ -85,6 +93,8 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
         return Objects.requireNonNull(transform, "transform cannot be null").ordinal();
     }
 
+    /** Engine-only; plugins create entities through their scope. */
+    @ApiStatus.Internal
     public VirtualDisplayEntity(VirtualEntityManager manager,
                          ScopeId owner,
                          int entityId,
@@ -109,10 +119,22 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
         return true;
     }
 
+    /**
+     * The current transform.
+     *
+     * @return an immutable transform
+     */
     public Transform transform() {
         return transform;
     }
 
+    /**
+     * Sets translation, scale, rotation and interpolation. With a positive interpolation duration the client
+     * animates from the previous transform to this one over that many ticks.
+     *
+     * @param newTransform the new transform, not null
+     * @throws NullPointerException if {@code newTransform} is null
+     */
     public void setTransform(Transform newTransform) {
         Objects.requireNonNull(newTransform, "newTransform cannot be null");
         if (newTransform.equals(this.transform)) {
@@ -123,10 +145,21 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
         markMetadataDirty();
     }
 
+    /**
+     * The current appearance.
+     *
+     * @return an immutable appearance
+     */
     public DisplayAppearance appearance() {
         return appearance;
     }
 
+    /**
+     * Sets billboard, brightness, glow, shadow, view range and culling bounds.
+     *
+     * @param newAppearance the new appearance, not null
+     * @throws NullPointerException if {@code newAppearance} is null
+     */
     public void setAppearance(DisplayAppearance newAppearance) {
         Objects.requireNonNull(newAppearance, "newAppearance cannot be null");
         if (newAppearance.equals(this.appearance)) {
@@ -138,10 +171,20 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
     }
 
     @Nullable
+    /**
+     * The current text style of a text display.
+     *
+     * @return the text appearance, or {@code null} when this is not a text display or none is set
+     */
     public TextAppearance textAppearance() {
         return textAppearance;
     }
 
+    /**
+     * Sets the text and style of a {@code TEXT_DISPLAY}. A {@code null} value is stored but is not sent.
+     *
+     * @param newText the new text appearance, or {@code null}
+     */
     public void setTextAppearance(@Nullable TextAppearance newText) {
         if (Objects.equals(this.textAppearance, newText)) {
             return;
@@ -180,7 +223,11 @@ public final class VirtualDisplayEntity extends AbstractVirtualEntity {
         markMetadataDirty();
     }
 
-    /** Ticks the client interpolates position changes over; sent to viewers that already see the entity. */
+    /**
+     * Sets how long the client interpolates position changes (teleports) of this display.
+     *
+     * @param teleportDuration duration in ticks; negative values are treated as 0
+     */
     public void setTeleportDuration(int teleportDuration) {
         int next = Math.max(0, teleportDuration);
         if (next == this.teleportDuration) {

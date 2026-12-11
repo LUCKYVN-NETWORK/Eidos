@@ -20,6 +20,22 @@ import java.util.Objects;
  * {@link #RENDER_RANGE_VANILLA} (NaN) uses the vanilla tracking range of the entity's type (from
  * {@code spigot.yml}), limited by the viewer's send view distance; a number is used as given for every entity;
  * a value of {@code 0} or below means unlimited.
+ * <p>
+ * Out-of-range values are clamped, not rejected: {@code asyncThreads} to 2..32, {@code clientViewLimit} to at
+ * least 0 (0 means no cap), {@code spatialSnapshotPeriodMillis} to at least 50, {@code maxSoundsPerTick} to at
+ * least 1; a {@code null} {@code trafficShaper} becomes the defaults.
+ *
+ * @param asyncThreads                  size of the {@code ASYNC} thread pool
+ * @param clientViewLimit               most non-pinned virtual entities one viewer sees at once, nearest first;
+ *                                      0 for no cap (vanilla behaviour)
+ * @param spatialSnapshotPeriodMillis   how often player positions are snapshotted, in milliseconds
+ * @param maxSoundsPerTick              most aggregated sounds sent per 50 ms flush; lower-priority ones are
+ *                                      dropped first
+ * @param defaultEntityExecutionMode    kept for configuration compatibility; no effect, see above
+ * @param defaultEffectExecutionMode    lane on which sound and particle dispatch is built and sent
+ * @param trafficShaper                 per-viewer packet budgets
+ * @param reloadGuardEnabled            whether Eidos blocks plugin-manager reloads while plugins depend on it
+ * @param renderRange                   entity render range in blocks, see above
  */
 public record EidosConfig(
         int asyncThreads,
@@ -50,6 +66,7 @@ public record EidosConfig(
         renderRange = Double.isNaN(renderRange) ? renderRange : Math.max(0.0d, renderRange);
     }
 
+    /** Like the canonical constructor with the reload guard enabled and the vanilla render range. */
     public EidosConfig(int asyncThreads,
                        int clientViewLimit,
                        long spatialSnapshotPeriodMillis,
@@ -61,6 +78,7 @@ public record EidosConfig(
                 defaultEntityExecutionMode, defaultEffectExecutionMode, trafficShaper, true, RENDER_RANGE_VANILLA);
     }
 
+    /** Like the canonical constructor with default traffic limits, the reload guard enabled and the vanilla render range. */
     public EidosConfig(int asyncThreads,
                        int clientViewLimit,
                        long spatialSnapshotPeriodMillis,
@@ -71,6 +89,11 @@ public record EidosConfig(
                 defaultEntityExecutionMode, defaultEffectExecutionMode, TrafficShaperConfig.defaults(), true, RENDER_RANGE_VANILLA);
     }
 
+    /**
+     * The default configuration: virtual-thread lanes, vanilla render range, no view limit.
+     *
+     * @return a new configuration with default values
+     */
     public static EidosConfig defaults() {
         return new EidosConfig(
                 ResilientExecutionEngine.defaultAsyncThreadCount(),
@@ -85,6 +108,13 @@ public record EidosConfig(
         );
     }
 
+    /**
+     * Reads the configuration from the plugin's {@code config.yml}; missing or unreadable keys use their
+     * defaults and out-of-range values are clamped.
+     *
+     * @param yaml the loaded configuration, or {@code null} for the defaults
+     * @return the configuration
+     */
     public static EidosConfig fromYaml(FileConfiguration yaml) {
         if (yaml == null) {
             return defaults();
@@ -137,10 +167,16 @@ public record EidosConfig(
         }
     }
 
+    /**
+     * Starts a builder holding the default values.
+     *
+     * @return a new builder
+     */
     public static Builder builder() {
         return new Builder();
     }
 
+    /** Mutable builder for {@link EidosConfig}; every setter is optional and returns this builder. */
     public static final class Builder {
         private int asyncThreads = ResilientExecutionEngine.defaultAsyncThreadCount();
         private int clientViewLimit = 0;
@@ -152,41 +188,49 @@ public record EidosConfig(
         private boolean reloadGuardEnabled = true;
         private double renderRange = RENDER_RANGE_VANILLA;
 
+        /** Size of the {@code ASYNC} pool; clamped to 2..32 on build. */
         public Builder asyncThreads(int asyncThreads) {
             this.asyncThreads = asyncThreads;
             return this;
         }
 
+        /** Most non-pinned entities one viewer sees at once; 0 for no cap. */
         public Builder clientViewLimit(int clientViewLimit) {
             this.clientViewLimit = clientViewLimit;
             return this;
         }
 
+        /** Player position snapshot period in milliseconds; at least 50. */
         public Builder spatialSnapshotPeriodMillis(long millis) {
             this.spatialSnapshotPeriodMillis = millis;
             return this;
         }
 
+        /** Most aggregated sounds per 50 ms flush; at least 1. */
         public Builder maxSoundsPerTick(int maxSoundsPerTick) {
             this.maxSoundsPerTick = maxSoundsPerTick;
             return this;
         }
 
+        /** Kept for compatibility; has no effect on virtual entities. */
         public Builder defaultEntityExecutionMode(ExecutionMode mode) {
             this.defaultEntityExecutionMode = Objects.requireNonNull(mode, "mode");
             return this;
         }
 
+        /** Lane for sound and particle dispatch; not null. */
         public Builder defaultEffectExecutionMode(ExecutionMode mode) {
             this.defaultEffectExecutionMode = Objects.requireNonNull(mode, "mode");
             return this;
         }
 
+        /** Per-viewer packet budgets; not null. */
         public Builder trafficShaper(TrafficShaperConfig trafficShaper) {
             this.trafficShaper = Objects.requireNonNull(trafficShaper, "trafficShaper");
             return this;
         }
 
+        /** Whether Eidos blocks plugin-manager reloads while plugins depend on it. */
         public Builder reloadGuardEnabled(boolean reloadGuardEnabled) {
             this.reloadGuardEnabled = reloadGuardEnabled;
             return this;
@@ -215,6 +259,7 @@ public record EidosConfig(
             return renderRangeVanilla();
         }
 
+        /** Builds the immutable configuration, clamping out-of-range values. */
         public EidosConfig build() {
             return new EidosConfig(
                     asyncThreads, clientViewLimit, spatialSnapshotPeriodMillis, maxSoundsPerTick,

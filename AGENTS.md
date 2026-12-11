@@ -54,16 +54,16 @@ Every change must use atomic Conventional Commits: one logical change per commit
 Do **not** place `.java` files directly inside flat parent packages (`me.stella.eidos.execution`, `me.stella.eidos.platform`, `me.stella.eidos.runtime`, `me.stella.eidos.effects`, `me.stella.eidos.data`, or `me.stella.eidos.nms.common`). Organize every class under its domain sub-package:
 
 - `me.stella.Eidos` — plugin bootstrap (`global/` only)
-- `me.stella.eidos.api` — public service entrypoints (`EidosService`, `EidosRuntime`, `EidosConfig`)
+- `me.stella.eidos.api` — public service entrypoints (`EidosService`, `EidosScope`, `ScopeEntities`, `ScopeId`, `EidosRuntime`, `EidosConfig`)
 - `me.stella.eidos.execution.{contract,engine,flow,primitive}` — execution modes, 3-lane engine, `LaneFlow` lane chains, `AtomicSlot`, `SerialPipeline`
 - `me.stella.eidos.platform.{bridge,network,spatial,lifecycle}` — version bridges, traffic shaper & packet frames, spatial index, Bukkit lifecycle
 - `me.stella.eidos.runtime.{entity,model,tracking}` — virtual entity types, immutable state/transform models, entity manager & move tracking
-- `me.stella.eidos.effects.{contract,sound,particle,hud}` — effect contracts, sound/particle dispatchers, HUD patch DTOs
+- `me.stella.eidos.effects.{sound,particle,hud}` — sound/particle dispatchers and requests, HUD patch DTOs
 - `me.stella.eidos.data.{contract,registry}` — component keys, providers, thread policies, registry
 - `me.stella.eidos.nms.common.{contract,compose,bridge}` — version-neutral packet facets, packet sequencing, and `ComposedPlatformBridge` (no server internals; see [docs/NMS_LAYERING.md](docs/NMS_LAYERING.md))
 - `me.stella.eidos.nms.{v1_21_4,v1_21_11}` — thin per-version adapters
 
-`PackageStructureRuleTest` enforces this rule in CI.
+`PackageStructureRuleTest` enforces this rule in CI. Consumer packages (`api`, `execution.contract`, `effects.sound`, `effects.particle`, `runtime.entity`, `runtime.model`, `platform.spatial`, `platform.network`, `data.contract`) each carry a `package-info.java`.
 
 ---
 
@@ -73,7 +73,7 @@ Do **not** place `.java` files directly inside flat parent packages (`me.stella.
    - Never construct NMS packets, run spatial distance filtering, or perform disk/network I/O on the Bukkit main thread.
    - Use `EidosExecutor` (`ExecutionMode.SYNC`, `ASYNC`, `VIRTUAL`) with explicit hops: `switchLane(...)` for a single hop, a prebuilt `LaneFlow` started via `executor.start(...)` (or `executor.fire(...)` when nobody waits on the result) for multi-lane chains. Never wait on one lane for another; use `thenCompose` instead.
    - Never call `.join()` or `.get()` on a `SYNC` future from an `ASYNC` pool thread (pool starvation / shutdown deadlock risk), and never block on `ParticleDispatcher` futures inside an open `PacketFrame`.
-   - Call `EidosRuntime.close()` (or `shutdown()`: it marks the executor shutting down, then closes the engine) in `onDisable`: Bukkit cancels a plugin's tasks at disable, so queued main-thread hops and pending `SYNC` statuses settle with `RejectedExecutionException` only through it. A status failed that way means the task never ran.
+   - The plugin that hosts the runtime (the standalone Eidos plugin, or a plugin that shades one) calls `EidosRuntime.close()` (or `shutdown()`: it closes every plugin scope, marks the executor shutting down, then closes the engine) in `onDisable`: Bukkit cancels a plugin's tasks at disable, so queued main-thread hops and pending `SYNC` statuses settle with `RejectedExecutionException` only through it. A status failed that way means the task never ran.
 2. **Strict `core` ↔ `nms` Boundary:**
    - `core` (`eidos-core`) must have zero compile-time NMS or ProtocolLib dependencies; all NMS packets and connection handles remain opaque `Object`s behind `PlatformBridge`.
    - `nms/common` names no `net.minecraft`, `com.mojang`, CraftBukkit or Netty types and compiles without a server jar. Packet order and diffing live in its `compose` layer; each version module (`v1_21_4`, `v1_21_11`) implements the `contract` facets against its own server jar and extends `ComposedPlatformBridge`.
@@ -82,14 +82,47 @@ Do **not** place `.java` files directly inside flat parent packages (`me.stella.
    - Track viewers strictly by `UUID` (never store `Player` references in long-lived sets/maps).
    - Every viewer-indexed state (`VirtualEntityManager`, `PacketSoundDispatcher`, `PacketFrameCoordinator`, `ClientProtocolGate`, `PlayerSpatialIndex`) must clean up on `PlayerQuitEvent` via `BukkitLifecycleBridge`.
    - Release manually allocated Netty buffers in `try/finally { buf.release(); }` and bound all NMS static caches.
-   - Consumer-owned Eidos resources (tasks, virtual entities, components) go through `EidosService.scope(plugin)`, and other Eidos teardown is released in `scope.onClose(...)` hooks, not in `onDisable`: the scope closes before `onDisable` while the plugin's classes still load.
+   - Consumer-owned Eidos resources (tasks, virtual entities, components) go through `EidosService.scope(plugin)`, and other Eidos teardown is released in `scope.onClose(...)` hooks, not in `onDisable`: the scope closes before `onDisable` while the plugin's classes still load. Calling `scope(this)` again from `onDisable` throws `IllegalStateException` for that plugin instance, so keep the scope from `onEnable`.
    - Reload plugins built on Eidos only with `/plugman reload <Plugin>`; never `disable`/`enable` or `restart` them (Paper cannot re-enable a plugin from its closed jar), and never reload Eidos while dependents are enabled (`reload-guard.enabled`).
 4. **Offline Unit Test Caveats (Paper 1.21+):**
    - Calling `org.bukkit.Sound` constants or `new ItemStack(Material.*)` without a booted Paper server throws `IllegalStateException: No RegistryAccess implementation found`. Use `SoundRequest.ofKey(...)` and test-stubbed `ItemStack`s in offline JVM tests.
 
 ---
 
-## 5. Base Performance Standards
+## 5. API Design Rules
+
+Mandatory conventions for everything a plugin can call. They describe what the code does and the tests enforce today.
+
+### Ownership
+- Consumer access goes through `EidosService.scope(plugin)`. Every resource a plugin owns (tasks, virtual entities, component registrations, close hooks) is created through the scope (`scope.executor()`, `scope.entities()`, `scope.register`, `scope.onClose`) and owned by it automatically.
+- `ScopeEntities.adopt` (from `ScopeId.RUNTIME`) and `ScopeEntities.transfer` (to another scope) are the only ways ownership moves. There are no `Object` owner keys and no scope-by-name lookup for consumers (`EidosRuntime.scope(String)` is `@ApiStatus.Internal`).
+
+### Shape of the consumer API
+- Consumer interfaces expose no engine lifecycle (`close`, `shutdown`, `flush`, `forget`, counters). Engine-only public members carry `@ApiStatus.Internal` (engine lifecycle on `EngineExecutor`, the dispatcher and entity classes' flush/shutdown/forget/diagnostic methods).
+- What `ConsumerApiShapeTest` and `ConsumerSurfaceTest` enforce, exactly: no public method of `EidosService`, `EidosScope`, `ScopeEntities` or `ComponentLookup` takes or returns a plain `Object`; `EidosService` has no `entities` method and its only `scope` method takes a `Plugin`; `EidosScope.id()` returns `ScopeId`, `EidosScope` has no `track(Object)`, and `entities()` returns `ScopeEntities`; `EidosService.components()` returns a `ComponentLookup` with no register/unregister; `EidosExecutor` has none of `close`, `markShuttingDown`, `isClosed`, `reportUnhandled`, `tryExecute` and is not `AutoCloseable` (while `EngineExecutor` has them); `EidosService` has none of `executor`, `spatialIndex`, `hudBridge`, `worldBridge`, `itemNbtBridge`, and `players()` returns a `PlayerLocator` that only has `point`, `size` and `nearby`. The tests do not check `@ApiStatus.Internal` annotations, Javadoc, or the signature conventions below; reviewers do.
+
+### Creation and registration are race-safe
+- Creating an owned resource or registering a component claims it for the scope first, then checks the scope state, and undoes the claim (destroys the entity, unregisters the component) and throws `IllegalStateException` if the scope was closing. `close()` moves the scope to `CLOSING` before it scans for owned resources, so anything claimed after the scan necessarily sees `CLOSING` in its own check; checking first and claiming after would leave a window in which a resource is created after the scan and never released.
+- Every new owned resource kind needs a race test in `me.stella.eidos.performance` (see `ScopeRaceStressTest`: creation, adoption, transfer and component registration against concurrent close) that fails when the check is removed.
+
+### Signatures
+- Order is target, then request, then range: `dispense(location, request, range)`, `dispense(worldId, x, y, z, request, range)`, `dispenseTo(players, request)`. The distance parameter is named `range` (blocks, a 3D sphere for sounds and particles; entity render range is horizontal).
+- Area effects are fire-and-forget (`void`); player-targeted ones (`dispenseTo`) return `CompletableFuture<Integer>` with the number of players reached.
+- Programmer errors (null arguments) throw `NullPointerException` via `Objects.requireNonNull`; state errors (closed scope, shutdown) throw `IllegalStateException`; an unloaded world or an offline recipient is skipped silently, never an exception. Where a method documents that a `null` is ignored, it is ignored consistently.
+- Prefer enums to magic ints (`ItemDisplay.ItemDisplayTransform`, `DisplayAppearance.Billboard`, `SoundPriority`, `ExecutionMode`); `TextAppearance.styleFlags` is the one remaining flag byte and has named constants.
+- Requests and models are immutable records with `of(...)` factories and `withX` withers or builders (`SoundRequest.of(...).withPriority(...)`, `ParticleRequest.of(...).forced()`, `Transform.builder()`).
+
+### Documentation
+- Every consumer-facing public type and method has Javadoc following the template: a first sentence stating purpose and result; behaviour and side effects (what is sent to clients, what is retained); a `Threading:` line (any thread or main only, what blocks, where callbacks complete); a `Lifecycle:` line (who owns the result, what happens after scope close or Eidos shutdown: throws, failed future, silent drop); failure behaviour via `@throws` and prose for silent drops and `null` meaning; `@param` with units and null rules; `@return` saying what a future's value means and when it completes. Say "at most" or "best effort" where the code is lossy and never promise what the code does not enforce. Getters need one line. Members marked `@ApiStatus.Internal` get one line saying they are engine-only.
+- Usage examples live in the `package-info.java` of the package and are mirrored in `core/src/test/java/me/stella/eidos/api/ApiExamplesTest.java`, which compiles them against the current API and runs what can run offline. Change both together.
+- The data layer only registers definitions and providers; never document `ComponentProvider.load/save`, `DataComponent.onAttach/onDetach` or `ThreadPolicy` as behaviour Eidos performs.
+
+### Vanilla parity defaults
+- Defaults reproduce vanilla: particles are not forced and not always shown (`ParticleRequest.of(...)`; opt in with `forced()` / `alwaysShown()`, whereas Paper's `World.spawnParticle` forces by default), item displays use `ItemDisplayTransform.FIXED`, entity visibility follows chunk and tracking range, and `client-view-limit` and `decimate-entity-updates` stay off. A new default that departs from vanilla needs an explicit opt-in.
+
+---
+
+## 6. Base Performance Standards
 
 All contributors must maintain these baseline budgets and verify them before merging:
 
@@ -114,7 +147,7 @@ All contributors must maintain these baseline budgets and verify them before mer
 
 ---
 
-## 6. Verification & Bottleneck Resolution Workflow
+## 7. Verification & Bottleneck Resolution Workflow
 
 Every PR touching hot paths, concurrency, packets, or lifecycle must include:
 1. **Unit & Lifecycle Tests** covering expected behavior, disconnect/world-change cleanup, and shutdown.

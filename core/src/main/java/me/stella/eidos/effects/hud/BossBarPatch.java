@@ -9,7 +9,17 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Immutable BossBar packet mutation descriptor.
+ * Immutable boss bar change, the input of the bridge's boss bar packet builder ({@code HudPacketBridge}). Eidos
+ * builds the packet but never sends it; sending is up to the caller. Out-of-range progress is clamped to 0..1,
+ * and a missing name, colour or overlay (except for {@link Operation#REMOVE}) takes the vanilla default.
+ *
+ * @param id        identifies the boss bar across changes
+ * @param operation what to change
+ * @param name      title, or {@code null} for none
+ * @param progress  fill from 0.0 to 1.0
+ * @param color     bar colour, or {@code null} for white
+ * @param overlay   bar style, or {@code null} for a plain progress bar
+ * @param flags     darken-sky, play-boss-music and create-world-fog flags; never null
  */
 public record BossBarPatch(
         UUID id,
