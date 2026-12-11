@@ -17,15 +17,14 @@
  *
  * PlayerSnapshot at = eidos.players().point(playerId);
  * VirtualDisplayEntity label = scope.entities().createTextDisplay(
- *         EntityPosition.of(at.worldId(), at.x(), at.y() + 2.2, at.z()),
- *         TextAppearance.of(Component.text("Hello")));
+ *         at.toPosition().offset(0, 2.2, 0), Component.text("Hello"));
  * label.addViewer(playerId);                                    // now it can be seen
  *
  * TaskHandle<Void> follow = scope.executor().scheduleAtFixedRate(
  *         ExecutionMode.VIRTUAL, Duration.ofMillis(50), Duration.ofMillis(50), () -> {
  *             PlayerSnapshot now = eidos.players().point(playerId);
  *             if (now != null) {
- *                 label.setPosition(EntityPosition.of(now.worldId(), now.x(), now.y() + 2.2, now.z()));
+ *                 label.setPosition(now.toPosition().offset(0, 2.2, 0));
  *             }
  *         });
  *
@@ -39,7 +38,7 @@
  * EidosScope theirs = eidos.scope(pluginB);
  *
  * VirtualDisplayEntity banner = mine.entities().createTextDisplay(
- *         EntityPosition.of(world, 0, 70, 0), TextAppearance.of(Component.text("Event")));
+ *         EntityPosition.of(world, 0, 70, 0), Component.text("Event"));
  *
  * mine.entities().transfer(banner, theirs);   // now B owns it: closing A leaves it, closing B destroys it
  * }</pre>

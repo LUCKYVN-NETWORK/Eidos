@@ -112,15 +112,14 @@ class ApiExamplesTest {
 
         PlayerSnapshot at = eidos.players().point(playerId);
         VirtualDisplayEntity label = scope.entities().createTextDisplay(
-                EntityPosition.of(at.worldId(), at.x(), at.y() + 2.2, at.z()),
-                TextAppearance.of(Component.text("Hello")));
+                at.toPosition().offset(0, 2.2, 0), Component.text("Hello"));
         label.addViewer(playerId);                                    // now it can be seen
 
         TaskHandle<Void> follow = scope.executor().scheduleAtFixedRate(
                 ExecutionMode.VIRTUAL, Duration.ofMillis(50), Duration.ofMillis(50), () -> {
                     PlayerSnapshot now = eidos.players().point(playerId);
                     if (now != null) {
-                        label.setPosition(EntityPosition.of(now.worldId(), now.x(), now.y() + 2.2, now.z()));
+                        label.setPosition(now.toPosition().offset(0, 2.2, 0));
                     }
                 });
 
@@ -263,14 +262,14 @@ class ApiExamplesTest {
     static VirtualDisplayEntity hologram(EidosScope scope, UUID world, UUID playerId, double x, double y, double z) {
         EntityPosition pos = EntityPosition.of(world, x, y, z);
         VirtualDisplayEntity hologram =
-                scope.entities().createTextDisplay(pos, TextAppearance.of(Component.text("Shop")));
+                scope.entities().createTextDisplay(pos, Component.text("Shop"));
         hologram.setAppearance(DisplayAppearance.builder()
                 .billboard(DisplayAppearance.Billboard.CENTER)    // always faces the viewer
                 .build());
         hologram.setTeleportDuration(3);                           // the client glides over 3 ticks (150 ms)
         hologram.addViewer(playerId);                              // seen only by viewers you add
 
-        hologram.setPosition(pos.withPosition(x, y + 1, z));       // sent with the next flush, not right here
+        hologram.setPosition(pos.offset(0, 1, 0));                 // sent with the next flush, not right here
         return hologram;
     }
 
@@ -293,7 +292,7 @@ class ApiExamplesTest {
         eidos.sounds().dispense(world, 10, 64, 10, pling.withPriority(SoundPriority.AMBIENT), 24);
 
         // Chosen players only, at each player's own position; the future counts the players it was handed to.
-        return eidos.sounds().dispenseTo(List.of(playerId), pling.withPriority(SoundPriority.CRITICAL));
+        return eidos.sounds().dispenseTo(playerId, pling.withPriority(SoundPriority.CRITICAL));
     }
 
     @Test
@@ -308,7 +307,7 @@ class ApiExamplesTest {
 
         // Visible from far away and with minimal particles: opt in explicitly.
         ParticleRequest beacon = ParticleRequest.of(Particle.END_ROD, 1).forced().alwaysShown();
-        return eidos.particles().dispenseTo(List.of(playerId), beacon);
+        return eidos.particles().dispenseTo(playerId, beacon);
     }
 
     @Test
@@ -324,7 +323,7 @@ class ApiExamplesTest {
         EidosScope theirs = eidos.scope(pluginB);
 
         VirtualDisplayEntity banner = mine.entities().createTextDisplay(
-                EntityPosition.of(world, 0, 70, 0), TextAppearance.of(Component.text("Event")));
+                EntityPosition.of(world, 0, 70, 0), Component.text("Event"));
 
         mine.entities().transfer(banner, theirs);   // now B owns it: closing A leaves it, closing B destroys it
         return banner;

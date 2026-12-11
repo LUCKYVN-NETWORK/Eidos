@@ -12,14 +12,14 @@
  * <pre>{@code
  * EntityPosition pos = EntityPosition.of(world, x, y, z);
  * VirtualDisplayEntity hologram =
- *         scope.entities().createTextDisplay(pos, TextAppearance.of(Component.text("Shop")));
+ *         scope.entities().createTextDisplay(pos, Component.text("Shop"));
  * hologram.setAppearance(DisplayAppearance.builder()
  *         .billboard(DisplayAppearance.Billboard.CENTER)    // always faces the viewer
  *         .build());
  * hologram.setTeleportDuration(3);                           // the client glides over 3 ticks (150 ms)
  * hologram.addViewer(playerId);                              // seen only by viewers you add
  *
- * hologram.setPosition(pos.withPosition(x, y + 1, z));       // sent with the next flush, not right here
+ * hologram.setPosition(pos.offset(0, 1, 0));                 // sent with the next flush, not right here
  * }</pre>
  */
 package me.stella.eidos.runtime.entity;

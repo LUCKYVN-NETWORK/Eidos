@@ -19,7 +19,7 @@
  *
  * // Chosen players only, at each player's own position; the future counts the players it was handed to.
  * CompletableFuture<Integer> heard =
- *         eidos.sounds().dispenseTo(List.of(playerId), pling.withPriority(SoundPriority.CRITICAL));
+ *         eidos.sounds().dispenseTo(playerId, pling.withPriority(SoundPriority.CRITICAL));
  * }</pre>
  */
 package me.stella.eidos.effects.sound;

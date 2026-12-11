@@ -18,7 +18,7 @@
  *
  * // Visible from far away and with minimal particles: opt in explicitly.
  * ParticleRequest beacon = ParticleRequest.of(Particle.END_ROD, 1).forced().alwaysShown();
- * CompletableFuture<Integer> shown = eidos.particles().dispenseTo(List.of(playerId), beacon);
+ * CompletableFuture<Integer> shown = eidos.particles().dispenseTo(playerId, beacon);
  * }</pre>
  */
 package me.stella.eidos.effects.particle;
