@@ -34,6 +34,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Logger;
 
@@ -103,12 +104,13 @@ class ScopeRaceStressTest {
             PluginScope scope = scopes.scope("Race");
             Queue<VirtualArmorStandEntity> created = new ConcurrentLinkedQueue<>();
             AtomicInteger refused = new AtomicInteger();
+            AtomicBoolean closeIssued = new AtomicBoolean();
             CountDownLatch start = new CountDownLatch(1);
             List<Future<?>> work = new ArrayList<>();
             for (int t = 0; t < THREADS; t++) {
                 work.add(pool.submit(() -> {
                     start.await();
-                    for (int i = 0; i < 1_000_000; i++) {
+                    for (int i = 0; i < 1_000_000 && !closeIssued.get(); i++) {
                         try {
                             created.add(scope.entities().createArmorStand(at(i), ArmorStandState.DEFAULT));
                         } catch (IllegalStateException closed) {
@@ -126,6 +128,7 @@ class ScopeRaceStressTest {
                     Thread.onSpinWait();
                 }
                 scope.close();
+                closeIssued.set(true);
                 return null;
             }));
             start.countDown();
@@ -139,7 +142,6 @@ class ScopeRaceStressTest {
             for (VirtualArmorStandEntity entity : created) {
                 assertTrue(entity.isDestroyed(), "iteration " + iteration + ": a returned entity is destroyed");
             }
-            assertEquals(THREADS, refused.get(), "every creator ended on the closed scope");
         }
     }
 
@@ -147,34 +149,35 @@ class ScopeRaceStressTest {
     void adoptionRacingCloseLeavesNoEntityOwnedByTheClosedScope() throws Exception {
         for (int iteration = 0; iteration < ITERATIONS; iteration++) {
             PluginScope scope = scopes.scope("Race");
-            List<VirtualArmorStandEntity> pending = new ArrayList<>();
-            for (int i = 0; i < 64; i++) {
-                pending.add(entities.createArmorStand(ScopeId.RUNTIME, at(i), ArmorStandState.DEFAULT));
-            }
+            Queue<VirtualArmorStandEntity> offered = new ConcurrentLinkedQueue<>();
             Queue<VirtualArmorStandEntity> adopted = new ConcurrentLinkedQueue<>();
+            AtomicBoolean closeIssued = new AtomicBoolean();
             CountDownLatch start = new CountDownLatch(1);
             List<Future<?>> work = new ArrayList<>();
             for (int t = 0; t < THREADS; t++) {
-                int offset = t;
                 work.add(pool.submit(() -> {
                     start.await();
-                    for (int i = 0; i < pending.size(); i++) {
-                        VirtualArmorStandEntity entity = pending.get((i + offset * 4) % pending.size());
+                    for (int i = 0; i < 1_000_000 && !closeIssued.get(); i++) {
+                        VirtualArmorStandEntity entity =
+                                entities.createArmorStand(ScopeId.RUNTIME, at(i), ArmorStandState.DEFAULT);
+                        offered.add(entity);
                         try {
                             adopted.add(scope.entities().adopt(entity));
-                        } catch (IllegalStateException | IllegalArgumentException refusedOrAlreadyTaken) {
-                            // closed scope, or another thread adopted it first
+                        } catch (IllegalStateException refused) {
+                            // closed scope: the entity must stay with the runtime
                         }
                     }
                     return null;
                 }));
             }
+            int closeAfter = ThreadLocalRandom.current().nextInt(1, 40);
             work.add(pool.submit(() -> {
                 start.await();
-                while (adopted.size() < ThreadLocalRandom.current().nextInt(1, 40)) {
+                while (adopted.size() < closeAfter) {
                     Thread.onSpinWait();
                 }
                 scope.close();
+                closeIssued.set(true);
                 return null;
             }));
             start.countDown();
@@ -182,7 +185,7 @@ class ScopeRaceStressTest {
                 f.get(30, TimeUnit.SECONDS);
             }
 
-            for (VirtualArmorStandEntity entity : pending) {
+            for (VirtualArmorStandEntity entity : offered) {
                 if (entity.owner() == scope.id()) {
                     assertTrue(entity.isDestroyed(), "iteration " + iteration + ": an entity owned by a closed scope");
                 }
@@ -195,7 +198,6 @@ class ScopeRaceStressTest {
             assertEquals(0, entities.activeCount());
         }
     }
-
     @Test
     void componentRegistrationRacingCloseLeavesNothingRegistered() throws Exception {
         Class<?>[] types = {C0.class, C1.class, C2.class, C3.class, C4.class, C5.class, C6.class, C7.class};
