@@ -9,8 +9,9 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
-import java.util.jar.JarEntry;
+import java.util.jar.Attributes;
 import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -120,22 +121,12 @@ public final class Cook {
                 names.add(name);
             }
         }
-        StringBuilder manifest = new StringBuilder("Manifest-Version: 1.0\r\n");
-        StringBuilder line = new StringBuilder("Class-Path:");
-        for (String name : names) {
-            if (line.length() + 1 + name.length() > 70) {
-                manifest.append(line).append("\r\n");
-                line = new StringBuilder(" ").append(name);
-            } else {
-                line.append(' ').append(name);
-            }
-        }
-        manifest.append(line).append("\r\n\r\n");
+        Manifest manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        manifest.getMainAttributes().put(Attributes.Name.CLASS_PATH, String.join(" ", names));
         Path classpathJar = destDir.resolve("_classpath.jar");
-        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(classpathJar))) {
-            out.putNextEntry(new JarEntry("META-INF/MANIFEST.MF"));
-            out.write(manifest.toString().getBytes(StandardCharsets.UTF_8));
-            out.closeEntry();
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(classpathJar), manifest)) {
+            // Manifest written by JarOutputStream constructor.
         }
         System.out.println("[cook-nms] assembled " + names.size() + " test libs -> " + classpathJar);
     }
