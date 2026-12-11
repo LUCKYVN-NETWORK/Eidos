@@ -91,4 +91,19 @@ class DisplayContentPacketTest {
 
         assertEquals(3, value(packet, accessorId(Display.class, "DATA_POS_ROT_INTERPOLATION_DURATION_ID")).value());
     }
+
+    @Test
+    void malformedBlockDataAndNonBlockMaterialFallBackSafely() throws Exception {
+        PaperBridge2104 bridge = new PaperBridge2104();
+
+        ClientboundSetEntityDataPacket withFallback = (ClientboundSetEntityDataPacket) bridge.createDisplayContentPacket(
+                9, VirtualEntityType.BLOCK_DISPLAY, Material.STONE, "not:valid[block=data", null, 8);
+        assertEquals(Blocks.STONE.defaultBlockState(),
+                value(withFallback, accessorId(Display.BlockDisplay.class, "DATA_BLOCK_STATE_ID")).value());
+
+        ClientboundSetEntityDataPacket nonBlock = (ClientboundSetEntityDataPacket) bridge.createDisplayContentPacket(
+                9, VirtualEntityType.BLOCK_DISPLAY, Material.DIAMOND_SWORD, null, null, 8);
+        assertEquals(Blocks.AIR.defaultBlockState(),
+                value(nonBlock, accessorId(Display.BlockDisplay.class, "DATA_BLOCK_STATE_ID")).value());
+    }
 }

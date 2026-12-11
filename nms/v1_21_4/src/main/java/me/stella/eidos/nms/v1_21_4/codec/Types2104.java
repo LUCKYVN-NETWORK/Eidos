@@ -4,6 +4,8 @@ import me.stella.eidos.runtime.entity.VirtualEntityType;
 import net.minecraft.core.Rotations;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -75,18 +77,36 @@ public final class Types2104 {
     @Nullable
     public static BlockState blockState(@Nullable Material material, @Nullable String blockData) {
         if (blockData != null && !blockData.isBlank()) {
-            if (BLOCK_DATA_CACHE.size() >= MAX_CACHE_ENTRIES) {
-                BLOCK_DATA_CACHE.clear();
+            BlockState cached = BLOCK_DATA_CACHE.get(blockData);
+            if (cached != null) {
+                return cached;
             }
-            return BLOCK_DATA_CACHE.computeIfAbsent(blockData,
-                    raw -> ((CraftBlockData) Bukkit.createBlockData(raw)).getState());
+            if (Bukkit.getServer() != null) {
+                try {
+                    BlockState parsed = ((CraftBlockData) Bukkit.createBlockData(blockData)).getState();
+                    if (BLOCK_DATA_CACHE.size() >= MAX_CACHE_ENTRIES) {
+                        BLOCK_DATA_CACHE.clear();
+                    }
+                    BLOCK_DATA_CACHE.putIfAbsent(blockData, parsed);
+                    return parsed;
+                } catch (IllegalArgumentException ignored) {
+                    // Malformed block-data string: fall through to material or air instead of failing the packet build.
+                }
+            }
         }
         if (material == null) {
             return null;
         }
+        BlockState cached = BLOCK_STATE_CACHE.get(material);
+        if (cached != null) {
+            return cached;
+        }
+        Block block = CraftMagicNumbers.getBlock(material);
+        BlockState state = block != null ? block.defaultBlockState() : Blocks.AIR.defaultBlockState();
         if (BLOCK_STATE_CACHE.size() >= MAX_CACHE_ENTRIES) {
             BLOCK_STATE_CACHE.clear();
         }
-        return BLOCK_STATE_CACHE.computeIfAbsent(material, m -> CraftMagicNumbers.getBlock(m).defaultBlockState());
+        BLOCK_STATE_CACHE.putIfAbsent(material, state);
+        return state;
     }
 }
