@@ -82,6 +82,15 @@ public record DisplayAppearance(
     }
 
     /**
+     * Starts a builder initialised with this appearance.
+     *
+     * @return a new builder
+     */
+    public Builder toBuilder() {
+        return new Builder(this);
+    }
+
+    /**
      * Starts a builder holding {@link #DEFAULT}.
      *
      * @return a new builder
@@ -102,6 +111,22 @@ public record DisplayAppearance(
         private float viewRange = 1.0f;
         private float width;
         private float height;
+
+        private Builder() {
+        }
+
+        private Builder(DisplayAppearance current) {
+            this.billboard = current.billboard;
+            this.blockLight = current.blockLight;
+            this.skyLight = current.skyLight;
+            this.glowing = current.glowing;
+            this.glowColorRgb = current.glowColorRgb;
+            this.shadowRadius = current.shadowRadius;
+            this.shadowStrength = current.shadowStrength;
+            this.viewRange = current.viewRange;
+            this.width = current.width;
+            this.height = current.height;
+        }
 
         /** Sets how the display turns towards the viewer; not null. */
         public Builder billboard(Billboard billboard) {

@@ -7,6 +7,7 @@ import me.stella.eidos.runtime.entity.VirtualItemEntity;
 import me.stella.eidos.runtime.model.ArmorStandState;
 import me.stella.eidos.runtime.model.EntityPosition;
 import me.stella.eidos.runtime.model.TextAppearance;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.inventory.ItemStack;
@@ -21,6 +22,19 @@ import org.jetbrains.annotations.Nullable;
  * close will destroy, or throws {@link IllegalStateException} and leaves nothing behind.
  */
 public interface ScopeEntities {
+
+    /**
+     * Creates an armor stand with {@link ArmorStandState#DEFAULT} (invisible marker stand, no base plate, no
+     * gravity). See {@link #createArmorStand(EntityPosition, ArmorStandState)}.
+     *
+     * @param position where it spawns, not null
+     * @return the new entity
+     * @throws IllegalStateException if the scope is closed or Eidos is shutting down
+     * @throws NullPointerException  if {@code position} is null
+     */
+    default VirtualArmorStandEntity createArmorStand(EntityPosition position) {
+        return createArmorStand(position, ArmorStandState.DEFAULT);
+    }
 
     /**
      * Creates an armor stand. Nobody sees it until a viewer is added with
@@ -41,6 +55,20 @@ public interface ScopeEntities {
     VirtualArmorStandEntity createArmorStand(EntityPosition position, ArmorStandState state);
 
     /**
+     * Creates a text display with the defaults of {@link TextAppearance#of(Component)}. See
+     * {@link #createTextDisplay(EntityPosition, TextAppearance)}.
+     *
+     * @param position where it spawns, not null
+     * @param text     the text to show, not null
+     * @return the new entity
+     * @throws IllegalStateException if the scope is closed or Eidos is shutting down
+     * @throws NullPointerException  if an argument is null
+     */
+    default VirtualDisplayEntity createTextDisplay(EntityPosition position, Component text) {
+        return createTextDisplay(position, TextAppearance.of(text));
+    }
+
+    /**
      * Creates a text display. Visibility, threading and lifecycle as for {@link #createArmorStand}. Viewers need
      * a 1.19.4 or newer client.
      *
@@ -51,6 +79,20 @@ public interface ScopeEntities {
      * @throws NullPointerException  if an argument is null
      */
     VirtualDisplayEntity createTextDisplay(EntityPosition position, TextAppearance text);
+
+    /**
+     * Creates a block display using {@code block}'s default block state. See
+     * {@link #createBlockDisplay(EntityPosition, Material, String)}.
+     *
+     * @param position where it spawns, not null
+     * @param block    the block to show, not null
+     * @return the new entity
+     * @throws IllegalStateException if the scope is closed or Eidos is shutting down
+     * @throws NullPointerException  if an argument is null
+     */
+    default VirtualDisplayEntity createBlockDisplay(EntityPosition position, Material block) {
+        return createBlockDisplay(position, block, null);
+    }
 
     /**
      * Creates a block display. Visibility, threading and lifecycle as for {@link #createTextDisplay}.

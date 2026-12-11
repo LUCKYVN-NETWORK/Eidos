@@ -87,6 +87,18 @@ public record EntityPosition(UUID worldId, double x, double y, double z, float y
     }
 
     /**
+     * A copy translated by {@code (dx, dy, dz)}, keeping world and rotation.
+     *
+     * @param dx X offset in blocks
+     * @param dy Y offset in blocks
+     * @param dz Z offset in blocks
+     * @return the offset position
+     */
+    public EntityPosition offset(double dx, double dy, double dz) {
+        return new EntityPosition(worldId, x + dx, y + dy, z + dz, yaw, pitch);
+    }
+
+    /**
      * A copy with another rotation, keeping world and coordinates.
      *
      * @param nyaw   yaw in degrees

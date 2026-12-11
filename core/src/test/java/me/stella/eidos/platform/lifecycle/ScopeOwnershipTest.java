@@ -124,9 +124,9 @@ class ScopeOwnershipTest {
         PluginScope scope = open("Addon");
         ScopeEntities create = scope.entities();
 
-        VirtualArmorStandEntity stand = create.createArmorStand(at(0), ArmorStandState.DEFAULT);
-        VirtualDisplayEntity text = create.createTextDisplay(at(1), TextAppearance.of(Component.text("hi")));
-        VirtualDisplayEntity block = create.createBlockDisplay(at(2), Material.STONE, null);
+        VirtualArmorStandEntity stand = create.createArmorStand(at(0));
+        VirtualDisplayEntity text = create.createTextDisplay(at(1), Component.text("hi"));
+        VirtualDisplayEntity block = create.createBlockDisplay(at(2), Material.STONE);
         VirtualDisplayEntity itemDisplay = create.createItemDisplay(at(3), item());
         VirtualItemEntity dropped = create.createItem(at(4), item());
 
@@ -155,7 +155,8 @@ class ScopeOwnershipTest {
     void creationRejectsNullContentInsteadOfSubstitutingDefaults() {
         ScopeEntities create = open("Addon").entities();
         assertThrows(NullPointerException.class, () -> create.createArmorStand(at(0), null));
-        assertThrows(NullPointerException.class, () -> create.createTextDisplay(at(0), null));
+        assertThrows(NullPointerException.class, () -> create.createTextDisplay(at(0), (TextAppearance) null));
+        assertThrows(NullPointerException.class, () -> create.createTextDisplay(at(0), (Component) null));
         assertThrows(NullPointerException.class, () -> create.createBlockDisplay(at(0), null, null));
         assertThrows(NullPointerException.class, () -> create.createItemDisplay(at(0), null));
         assertThrows(NullPointerException.class, () -> create.createItem(at(0), null));

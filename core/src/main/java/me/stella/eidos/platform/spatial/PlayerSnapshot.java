@@ -1,5 +1,6 @@
 package me.stella.eidos.platform.spatial;
 
+import me.stella.eidos.runtime.model.EntityPosition;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
@@ -49,5 +50,14 @@ public record PlayerSnapshot(
      */
     public PlayerSnapshot withSendViewDistance(int chunks) {
         return new PlayerSnapshot(playerId, worldId, x, y, z, connectionHandle, chunks);
+    }
+
+    /**
+     * Copies this snapshot's world and coordinates into an {@link EntityPosition} with zero yaw and pitch.
+     *
+     * @return the position
+     */
+    public EntityPosition toPosition() {
+        return EntityPosition.of(worldId, x, y, z);
     }
 }

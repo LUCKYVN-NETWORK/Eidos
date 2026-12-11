@@ -93,6 +93,15 @@ public record Transform(
     }
 
     /**
+     * Starts a builder initialised with this transform.
+     *
+     * @return a new builder
+     */
+    public Builder toBuilder() {
+        return new Builder(this);
+    }
+
+    /**
      * Starts a builder holding the identity transform.
      *
      * @return a new builder
@@ -108,6 +117,27 @@ public record Transform(
         private float lrx, lry, lrz, lrw = 1.0f;
         private float rrx, rry, rrz, rrw = 1.0f;
         private int interpolationDuration;
+
+        private Builder() {
+        }
+
+        private Builder(Transform current) {
+            this.tx = current.tx;
+            this.ty = current.ty;
+            this.tz = current.tz;
+            this.sx = current.sx;
+            this.sy = current.sy;
+            this.sz = current.sz;
+            this.lrx = current.lrx;
+            this.lry = current.lry;
+            this.lrz = current.lrz;
+            this.lrw = current.lrw;
+            this.rrx = current.rrx;
+            this.rry = current.rry;
+            this.rrz = current.rrz;
+            this.rrw = current.rrw;
+            this.interpolationDuration = current.interpolationDuration;
+        }
 
         /** Translation in blocks relative to the entity position. */
         public Builder translation(float x, float y, float z) {
