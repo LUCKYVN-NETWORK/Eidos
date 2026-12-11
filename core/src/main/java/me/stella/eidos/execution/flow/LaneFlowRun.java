@@ -20,7 +20,7 @@ import java.util.function.Consumer;
  * One run of a {@link LaneFlow}.
  * <p>
  * Exactly one thread advances a run at a time: the starting thread, a lane thread after a dispatch, or the
- * thread completing an awaited stage. Ownership moves only through {@link EngineExecutor#tryExecute} or a
+ * thread completing an awaited future. Ownership moves only through {@link EngineExecutor#tryExecute} or a
  * future completion, both of which publish the plain fields below. After handing ownership off, the
  * advancing thread returns without touching the run again.
  * <p>
@@ -160,12 +160,12 @@ final class LaneFlowRun<O> implements TaskHandle<O>, AbandonableTask {
                 } else if (out == null) {
                     value = null;
                 } else {
-                    CompletableFuture<?> stage = ((CompletionStage<?>) out).toCompletableFuture();
-                    if (!stage.isDone()) {
-                        await(stage);
+                    CompletableFuture<?> pending = ((CompletionStage<?>) out).toCompletableFuture();
+                    if (!pending.isDone()) {
+                        await(pending);
                         return;
                     }
-                    take(stage);
+                    take(pending);
                 }
             }
         } catch (Throwable unexpected) {
@@ -194,15 +194,15 @@ final class LaneFlowRun<O> implements TaskHandle<O>, AbandonableTask {
         }
     }
 
-    private void await(CompletableFuture<?> stage) {
+    private void await(CompletableFuture<?> pending) {
         currentLane = null;
-        awaiting = stage;
+        awaiting = pending;
         if (isDone()) {
-            stage.cancel(false);
+            pending.cancel(false);
         }
-        stage.whenComplete((ignoredValue, ignoredError) -> {
+        pending.whenComplete((ignoredValue, ignoredError) -> {
             awaiting = null;
-            take(stage);
+            take(pending);
             advance();
         });
     }
