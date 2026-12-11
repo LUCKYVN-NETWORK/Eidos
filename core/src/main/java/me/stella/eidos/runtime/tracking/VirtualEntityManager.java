@@ -1,5 +1,6 @@
 package me.stella.eidos.runtime.tracking;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.EngineExecutor;
 import org.jetbrains.annotations.ApiStatus;
 import me.stella.eidos.execution.contract.ExecutionMode;
@@ -21,6 +22,7 @@ import me.stella.eidos.runtime.model.DisplayAppearance;
 import me.stella.eidos.runtime.model.EntityPosition;
 import me.stella.eidos.runtime.model.Transform;
 import org.bukkit.inventory.ItemStack;
+import org.jetbrains.annotations.ApiStatus;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -92,6 +94,8 @@ public final class VirtualEntityManager {
     private volatile boolean vanillaRange;
     private final EntityTrackingRanges trackingRanges = new EntityTrackingRanges();
     private volatile ExecutionMode executionMode;
+    /** Set by {@link #despawnAll()}: nothing can be created afterwards. */
+    private volatile boolean stopped;
 
     public VirtualEntityManager(PlatformBridge bridge,
                                 EngineExecutor executor,
@@ -126,6 +130,7 @@ public final class VirtualEntityManager {
         this.executionMode = Objects.requireNonNull(executionMode, "executionMode cannot be null");
     }
 
+    @ApiStatus.Internal
     public PlatformBridge bridge() {
         return bridge;
     }
@@ -135,10 +140,12 @@ public final class VirtualEntityManager {
         return executor;
     }
 
+    @ApiStatus.Internal
     public PlayerSpatialIndex spatialIndex() {
         return spatialIndex;
     }
 
+    @ApiStatus.Internal
     public PacketFrameCoordinator frameCoordinator() {
         return frameCoordinator;
     }
@@ -246,64 +253,103 @@ public final class VirtualEntityManager {
         return activeEntities.size();
     }
 
-    public VirtualArmorStandEntity createArmorStand(EntityPosition position, ArmorStandState state) {
-        VirtualArmorStandEntity entity = new VirtualArmorStandEntity(
-                this, idAllocator.nextId(), position, state == null ? ArmorStandState.DEFAULT : state
-        );
-        activeEntities.put(entity.entityId(), entity);
-        return entity;
+    /**
+     * Creates an armor stand owned by {@code owner}. The owner is set before the entity is registered, so it is
+     * never visible unowned.
+     *
+     * @throws IllegalStateException after {@link #despawnAll()}; nothing is registered
+     */
+    @ApiStatus.Internal
+    public VirtualArmorStandEntity createArmorStand(ScopeId owner, EntityPosition position, ArmorStandState state) {
+        Objects.requireNonNull(owner, "owner cannot be null");
+        Objects.requireNonNull(state, "state cannot be null");
+        requireRunning();
+        return register(new VirtualArmorStandEntity(this, owner, idAllocator.nextId(), position, state));
     }
 
-    public VirtualDisplayEntity createDisplay(VirtualEntityType type,
+    /**
+     * Creates a display owned by {@code owner} that shows {@code content} from its first spawn.
+     *
+     * @throws IllegalStateException after {@link #despawnAll()}; nothing is registered
+     */
+    @ApiStatus.Internal
+    public VirtualDisplayEntity createDisplay(ScopeId owner,
                                               EntityPosition position,
+                                              VirtualDisplayEntity.Content content,
                                               Transform transform,
                                               DisplayAppearance appearance) {
-        VirtualDisplayEntity entity = new VirtualDisplayEntity(
-                this,
-                idAllocator.nextId(),
-                type,
-                position,
-                transform == null ? Transform.IDENTITY : transform,
-                appearance == null ? DisplayAppearance.DEFAULT : appearance
-        );
-        activeEntities.put(entity.entityId(), entity);
-        return entity;
-    }
-
-    public VirtualItemEntity createItem(EntityPosition position, ItemStack item, boolean gravity) {
-        VirtualItemEntity entity = new VirtualItemEntity(this, idAllocator.nextId(), position, item, gravity);
-        activeEntities.put(entity.entityId(), entity);
-        return entity;
+        Objects.requireNonNull(owner, "owner cannot be null");
+        Objects.requireNonNull(content, "content cannot be null");
+        requireRunning();
+        return register(new VirtualDisplayEntity(
+                this, owner, idAllocator.nextId(), content, position, transform, appearance
+        ));
     }
 
     /**
-     * Tags {@code entity} as belonging to {@code owner} (opaque, compared by identity).
+     * Creates a dropped-item entity owned by {@code owner}.
      *
-     * @throws IllegalStateException when the entity already belongs to a different owner
+     * @throws IllegalStateException after {@link #despawnAll()}; nothing is registered
      */
-    public <E extends AbstractVirtualEntity> E claim(E entity, Object owner) {
-        Objects.requireNonNull(entity, "entity cannot be null");
-        entity.claimOwner(owner);
-        return entity;
+    @ApiStatus.Internal
+    public VirtualItemEntity createItem(ScopeId owner, EntityPosition position, ItemStack item, boolean gravity) {
+        Objects.requireNonNull(owner, "owner cannot be null");
+        requireRunning();
+        return register(new VirtualItemEntity(this, owner, idAllocator.nextId(), position, item, gravity));
+    }
+
+    private void requireRunning() {
+        if (stopped) {
+            throw new IllegalStateException("Virtual entity manager is stopped; no new entities");
+        }
     }
 
     /**
-     * Destroys every active entity claimed by {@code owner}, with the same end state as
+     * Makes {@code entity} visible to the manager. A manager that stopped while this ran has already swept (or
+     * will sweep) the map, so the flag is read again after the put: despawnAll sets it before it sweeps, hence an
+     * entity put after the sweep always observes it here and is destroyed instead of left behind.
+     */
+    private <E extends AbstractVirtualEntity> E register(E entity) {
+        activeEntities.put(entity.entityId(), entity);
+        if (stopped) {
+            entity.destroy();
+            throw new IllegalStateException("Virtual entity manager is stopped; no new entities");
+        }
+        return entity;
+    }
+
+    /** Live entities owned by {@code owner}. */
+    @ApiStatus.Internal
+    public int countOwnedBy(ScopeId owner) {
+        Objects.requireNonNull(owner, "owner cannot be null");
+        int count = 0;
+        for (AbstractVirtualEntity entity : activeEntities.values()) {
+            if (entity.owner() == owner && !entity.isDestroyed()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Destroys every active entity owned by {@code owner}, with the same end state as
      * {@link AbstractVirtualEntity#destroy()} per entity, but sends one batched remove packet per
-     * affected viewer. Entities of other owners and unowned entities are untouched.
+     * affected viewer. Entities of other owners are untouched.
      *
      * @return number of entities destroyed
      */
-    public int destroyOwnedBy(Object owner) {
+    @ApiStatus.Internal
+    public int destroyOwnedBy(ScopeId owner) {
         return destroyOwnedBy(owner, false);
     }
 
     /**
-     * Like {@link #destroyOwnedBy(Object)}. With {@code immediate}, the remove packets are sent on the calling
+     * Like {@link #destroyOwnedBy(ScopeId)}. With {@code immediate}, the remove packets are sent on the calling
      * thread instead of each viewer's pipeline, as {@link #despawnAll()} does: use it when the runtime is
      * about to stop and queued pipeline work may never run.
      */
-    public int destroyOwnedBy(Object owner, boolean immediate) {
+    @ApiStatus.Internal
+    public int destroyOwnedBy(ScopeId owner, boolean immediate) {
         Objects.requireNonNull(owner, "owner cannot be null");
         Map<UUID, List<Integer>> idsByViewer = new HashMap<>();
         if (immediate) {
@@ -361,6 +407,7 @@ public final class VirtualEntityManager {
     }
 
     /** Whether {@code playerId} is a logical viewer of at least one entity. */
+    @ApiStatus.Internal
     public boolean hasLogicalViews(UUID playerId) {
         if (playerId == null) {
             return false;
@@ -373,6 +420,7 @@ public final class VirtualEntityManager {
         return playerId != null && globalViewerBlacklist.contains(playerId);
     }
 
+    @ApiStatus.Internal
     public void registerLogicalViewer(UUID playerId, AbstractVirtualEntity entity) {
         // Atomic per key: a concurrent unregister cannot drop the set between its lookup and this add.
         playerLogicalViews.compute(playerId, (ignored, set) -> {
@@ -382,6 +430,7 @@ public final class VirtualEntityManager {
         });
     }
 
+    @ApiStatus.Internal
     public void unregisterLogicalViewer(UUID playerId, AbstractVirtualEntity entity) {
         playerLogicalViews.computeIfPresent(playerId, (ignored, set) -> {
             set.remove(entity);
@@ -389,6 +438,7 @@ public final class VirtualEntityManager {
         });
     }
 
+    @ApiStatus.Internal
     public void unregisterEntity(AbstractVirtualEntity entity, Collection<UUID> logicalViewers) {
         activeEntities.remove(entity.entityId(), entity);
         for (UUID viewerId : logicalViewers) {
@@ -396,6 +446,7 @@ public final class VirtualEntityManager {
         }
     }
 
+    @ApiStatus.Internal
     public void recalculateForViewers(Collection<UUID> viewerIds) {
         markBudgetsDirty(viewerIds);
     }
@@ -404,6 +455,7 @@ public final class VirtualEntityManager {
      * Queues a render-budget recalculation for {@code viewerId} on the async lane. Requests arriving while a
      * drain is pending coalesce, and drains start at most once per 50 ms.
      */
+    @ApiStatus.Internal
     public void markBudgetDirty(UUID viewerId) {
         if (viewerId == null) {
             return;
@@ -413,6 +465,7 @@ public final class VirtualEntityManager {
     }
 
     /** Number of viewers with a recorded ranking position; zero once every viewer has quit. */
+    @ApiStatus.Internal
     public int rankedViewerCount() {
         return lastRankedAt.size();
     }
@@ -422,6 +475,7 @@ public final class VirtualEntityManager {
      * {@link AbstractVirtualEntity#RERANK_DISTANCE} blocks horizontally from where it was last ranked, in
      * {@code snapshot}. Called after each spatial refresh, off the main thread; costs O(viewers).
      */
+    @ApiStatus.Internal
     public void onSnapshotPublished(PlayerSpatialIndex.WorldSpatialSnapshot snapshot) {
         List<UUID> moved = null;
         for (UUID viewerId : playerLogicalViews.keySet()) {
@@ -447,6 +501,7 @@ public final class VirtualEntityManager {
         }
     }
 
+    @ApiStatus.Internal
     public void markBudgetsDirty(Collection<UUID> viewerIds) {
         if (viewerIds == null || viewerIds.isEmpty()) {
             return;
@@ -464,11 +519,13 @@ public final class VirtualEntityManager {
      * main thread makes within one tick is drained together. Call only once something invokes {@code onTickEnd()}
      * at the end of each server tick. Requests from other threads are not affected.
      */
+    @ApiStatus.Internal
     public void enableTickAlignedDrains() {
         tickAligned = true;
     }
 
     /** Returns to starting drains as soon as they are requested, and starts one for any request still waiting. */
+    @ApiStatus.Internal
     public void disableTickAlignedDrains() {
         tickAligned = false;
         if (drainAtTickEnd.compareAndSet(true, false)) {
@@ -477,6 +534,7 @@ public final class VirtualEntityManager {
     }
 
     /** Starts the drain for changes the main thread requested during the tick that just ended. */
+    @ApiStatus.Internal
     public void onTickEnd() {
         if (drainAtTickEnd.compareAndSet(true, false)) {
             startDrain();
@@ -561,6 +619,7 @@ public final class VirtualEntityManager {
      * Owes {@code entityId}'s remove packet to every viewer in {@code viewerIds}; the next drain sends one packet
      * per viewer naming all ids owed to it.
      */
+    @ApiStatus.Internal
     public void queueRemoves(Collection<UUID> viewerIds, int entityId) {
         for (UUID viewerId : viewerIds) {
             // Atomic per key: an add can never land in a queue the drain has already taken.
@@ -574,12 +633,14 @@ public final class VirtualEntityManager {
     }
 
     /** Queues {@code entity} so the next drain flushes its pending position and metadata changes. */
+    @ApiStatus.Internal
     public void markEntityDirty(AbstractVirtualEntity entity) {
         dirtyEntities.add(entity);
         requestDrain();
     }
 
     /** Queues {@code entity} for a despawn check against {@code viewerId} in the next drain. */
+    @ApiStatus.Internal
     public void queueDespawn(UUID viewerId, AbstractVirtualEntity entity) {
         pendingDespawns.compute(viewerId, (ignored, set) -> {
             Set<AbstractVirtualEntity> target = set != null ? set : ConcurrentHashMap.newKeySet();
@@ -674,6 +735,7 @@ public final class VirtualEntityManager {
         }
     }
 
+    @ApiStatus.Internal
     public void recalculateRenderBudget(UUID viewerId) {
         if (viewerId == null) {
             return;
@@ -759,6 +821,7 @@ public final class VirtualEntityManager {
         }
     }
 
+    @ApiStatus.Internal
     public void handlePlayerQuit(UUID viewerId) {
         if (viewerId == null) {
             return;
@@ -777,6 +840,7 @@ public final class VirtualEntityManager {
         }
     }
 
+    @ApiStatus.Internal
     public void handlePlayerWorldOrRespawn(UUID viewerId) {
         if (viewerId == null) {
             return;
@@ -795,7 +859,10 @@ public final class VirtualEntityManager {
      * Targeted cleanup sending one remove packet per affected viewer instead of broadcasting
      * across all online players.
      */
+    @ApiStatus.Internal
     public void despawnAll() {
+        // Before the sweep: creation reads the flag again after registering, so a late entity cannot slip past.
+        stopped = true;
         Map<UUID, List<Integer>> idsByViewer = new HashMap<>();
         takePendingRemoves(idsByViewer);
         pendingDespawns.clear();

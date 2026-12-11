@@ -1,5 +1,6 @@
 package me.stella.eidos.runtime.entity;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -7,11 +8,13 @@ import me.stella.eidos.platform.network.PacketFrameCoordinator;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
 import me.stella.eidos.runtime.model.DisplayAppearance;
 import me.stella.eidos.runtime.model.EntityPosition;
+import me.stella.eidos.runtime.model.TextAppearance;
 import me.stella.eidos.runtime.model.Transform;
 import me.stella.eidos.runtime.tracking.VirtualEntityManager;
 import me.stella.eidos.testsupport.FakePlatformBridge;
 import me.stella.eidos.testsupport.FakePlatformBridge.PacketRecord;
 import me.stella.eidos.testsupport.FakeSyncDispatcher;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.AfterEach;
@@ -78,9 +81,16 @@ class DisplayContentUpdateTest {
         sync.close();
     }
 
+    /** A display created with placeholder content; each test then changes it after spawn. */
     private VirtualDisplayEntity display(VirtualEntityType type) {
-        return new VirtualDisplayEntity(manager, 777_002, type, EntityPosition.of(world, 0, 64, 0),
-                Transform.builder().build(), DisplayAppearance.DEFAULT);
+        VirtualDisplayEntity.Content content = switch (type) {
+            case TEXT_DISPLAY -> VirtualDisplayEntity.Content.text(TextAppearance.of(Component.text("")));
+            case BLOCK_DISPLAY -> VirtualDisplayEntity.Content.block(Material.DIRT, null);
+            case ITEM_DISPLAY -> VirtualDisplayEntity.Content.item(new StubItem(), 8);
+            default -> throw new IllegalArgumentException("not a display type: " + type);
+        };
+        return new VirtualDisplayEntity(manager, ScopeId.RUNTIME, 777_002, content,
+                EntityPosition.of(world, 0, 64, 0), Transform.builder().build(), DisplayAppearance.DEFAULT);
     }
 
     private static List<PacketRecord> ofKind(List<Object> packets, String kind) {

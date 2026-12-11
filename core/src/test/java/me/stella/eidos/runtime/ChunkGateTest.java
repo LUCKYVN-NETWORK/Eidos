@@ -1,5 +1,6 @@
 package me.stella.eidos.runtime;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -70,7 +71,7 @@ class ChunkGateTest {
     }
 
     private VirtualArmorStandEntity stand(double x, double z) {
-        return manager.createArmorStand(EntityPosition.of(world, x, 64, z), ArmorStandState.DEFAULT);
+        return manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, x, 64, z), ArmorStandState.DEFAULT);
     }
 
     private static void sleep(long ms) {

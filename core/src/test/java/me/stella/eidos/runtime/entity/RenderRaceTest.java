@@ -1,5 +1,6 @@
 package me.stella.eidos.runtime.entity;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -77,7 +78,7 @@ class RenderRaceTest {
     }
 
     private VirtualArmorStandEntity renderedStand(UUID viewer) throws InterruptedException {
-        VirtualArmorStandEntity e = manager.createArmorStand(EntityPosition.of(world, 3, 64, 0), ArmorStandState.DEFAULT);
+        VirtualArmorStandEntity e = manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, 3, 64, 0), ArmorStandState.DEFAULT);
         e.addViewer(viewer);
         await("initial spawn", () -> e.isRenderedFor(viewer));
         Thread.sleep(150); // let the budget drain that rendered it finish
@@ -251,7 +252,7 @@ class RenderRaceTest {
     @Test
     void logicalRegistrationRetriesWhenRemoveInterleaves() throws Exception {
         UUID v = viewer();
-        VirtualArmorStandEntity e = manager.createArmorStand(EntityPosition.of(world, 3, 64, 0), ArmorStandState.DEFAULT);
+        VirtualArmorStandEntity e = manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, 3, 64, 0), ArmorStandState.DEFAULT);
         AtomicBoolean interleaved = new AtomicBoolean();
         e.handshakeHook = point -> {
             if (point.equals("sync") && interleaved.compareAndSet(false, true)) {
@@ -278,7 +279,7 @@ class RenderRaceTest {
     @Test
     void quitDuringSpawnBuildLeavesNoViewerState() throws Exception {
         UUID v = viewer();
-        VirtualArmorStandEntity e = manager.createArmorStand(EntityPosition.of(world, 3, 64, 0), ArmorStandState.DEFAULT);
+        VirtualArmorStandEntity e = manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, 3, 64, 0), ArmorStandState.DEFAULT);
         AtomicBoolean quit = new AtomicBoolean();
         e.handshakeHook = point -> {
             if (point.equals("anchoring") && quit.compareAndSet(false, true)) {

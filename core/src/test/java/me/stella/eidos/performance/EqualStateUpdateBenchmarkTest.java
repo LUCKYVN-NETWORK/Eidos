@@ -1,5 +1,6 @@
 package me.stella.eidos.performance;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -70,7 +71,7 @@ class EqualStateUpdateBenchmarkTest {
         spatialIndex.setSnapshot(snapshot);
         for (int i = 0; i < ENTITIES; i++) {
             double angle = i * 0.37;
-            stands.add(manager.createArmorStand(
+            stands.add(manager.createArmorStand(ScopeId.RUNTIME, 
                     EntityPosition.of(world, Math.cos(angle) * (4 + i % 9), 64, Math.sin(angle) * (4 + i % 9)),
                     ArmorStandState.builder().headPose(1, 2, 3).passengers(7, 8).build()));
         }

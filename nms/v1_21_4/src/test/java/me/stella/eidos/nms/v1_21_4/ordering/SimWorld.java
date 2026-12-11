@@ -1,5 +1,6 @@
 package me.stella.eidos.nms.v1_21_4.ordering;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.nms.v1_21_4.PaperBridge2104;
@@ -116,7 +117,7 @@ final class SimWorld implements AutoCloseable {
 
     /** Creates an entity wanted by {@code viewers} and waits until each client shows it. */
     VirtualArmorStandEntity entity(double x, double y, double z, ArmorStandState state, UUID... viewers) {
-        VirtualArmorStandEntity e = manager.createArmorStand(at(x, y, z), state);
+        VirtualArmorStandEntity e = manager.createArmorStand(ScopeId.RUNTIME, at(x, y, z), state);
         for (UUID v : viewers) {
             e.addViewer(v);
         }

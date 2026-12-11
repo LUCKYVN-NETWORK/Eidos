@@ -1,5 +1,6 @@
 package me.stella.eidos.performance;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.effects.particle.PacketParticleDispatcher;
 import me.stella.eidos.effects.sound.PacketSoundDispatcher;
 import me.stella.eidos.effects.particle.ParticleRequest;
@@ -131,7 +132,7 @@ class PacketConnectionStressBenchmarkTest {
         // Spawn 50 stands for 200 viewers first
         List<VirtualArmorStandEntity> stands = new ArrayList<>(50);
         for (int i = 0; i < 50; i++) {
-            VirtualArmorStandEntity stand = entities.createArmorStand(
+            VirtualArmorStandEntity stand = entities.createArmorStand(ScopeId.RUNTIME, 
                     EntityPosition.of(world, i * 0.5, 64, 0), ArmorStandState.DEFAULT
             );
             for (UUID viewer : viewers) {
@@ -451,9 +452,9 @@ class PacketConnectionStressBenchmarkTest {
                 bridge, engine, spatialIndex, frames, new ClientProtocolGate(), 50, ExecutionMode.VIRTUAL
         );
 
-        VirtualDisplayEntity display = entities.createDisplay(
-                VirtualEntityType.BLOCK_DISPLAY,
+        VirtualDisplayEntity display = entities.createDisplay(ScopeId.RUNTIME,
                 EntityPosition.of(world, 0, 64, 0),
+                VirtualDisplayEntity.Content.block(org.bukkit.Material.STONE, null),
                 Transform.IDENTITY,
                 DisplayAppearance.DEFAULT
         );
@@ -513,9 +514,9 @@ class PacketConnectionStressBenchmarkTest {
                 bridge, engine, spatialIndex, frames, new ClientProtocolGate(), 50, ExecutionMode.VIRTUAL
         );
 
-        VirtualDisplayEntity display = entities.createDisplay(
-                VirtualEntityType.BLOCK_DISPLAY,
+        VirtualDisplayEntity display = entities.createDisplay(ScopeId.RUNTIME,
                 EntityPosition.of(world, 0, 64, 0),
+                VirtualDisplayEntity.Content.block(org.bukkit.Material.STONE, null),
                 Transform.IDENTITY,
                 DisplayAppearance.DEFAULT
         );

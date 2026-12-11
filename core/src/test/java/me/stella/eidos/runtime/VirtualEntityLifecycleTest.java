@@ -1,5 +1,6 @@
 package me.stella.eidos.runtime;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -70,11 +71,11 @@ class VirtualEntityLifecycleTest {
         UUID world = UUID.randomUUID();
         EntityPosition pos = EntityPosition.of(world, 0, 64, 0);
 
-        VirtualArmorStandEntity stand = manager.createArmorStand(pos, ArmorStandState.DEFAULT);
-        VirtualDisplayEntity display = manager.createDisplay(
-                VirtualEntityType.TEXT_DISPLAY, pos, Transform.IDENTITY, DisplayAppearance.DEFAULT
+        VirtualArmorStandEntity stand = manager.createArmorStand(ScopeId.RUNTIME, pos, ArmorStandState.DEFAULT);
+        VirtualDisplayEntity display = manager.createDisplay(ScopeId.RUNTIME,
+                pos, VirtualDisplayEntity.Content.text(TextAppearance.of(Component.text("t"))), Transform.IDENTITY, DisplayAppearance.DEFAULT
         );
-        VirtualItemEntity item = manager.createItem(pos, new org.bukkit.inventory.ItemStack() {
+        VirtualItemEntity item = manager.createItem(ScopeId.RUNTIME, pos, new org.bukkit.inventory.ItemStack() {
             @Override
             public org.bukkit.inventory.ItemStack clone() {
                 return this;
@@ -92,9 +93,9 @@ class VirtualEntityLifecycleTest {
         UUID viewer = UUID.randomUUID();
         spatialIndex.setSnapshot(Map.of(viewer, new PlayerSnapshot(viewer, world, 0, 64, 0, bridge.createHandle(viewer))));
 
-        VirtualArmorStandEntity near = manager.createArmorStand(EntityPosition.of(world, 5, 64, 0), ArmorStandState.DEFAULT);
-        VirtualArmorStandEntity mid = manager.createArmorStand(EntityPosition.of(world, 10, 64, 0), ArmorStandState.DEFAULT);
-        VirtualArmorStandEntity far = manager.createArmorStand(EntityPosition.of(world, 50, 64, 0), ArmorStandState.DEFAULT);
+        VirtualArmorStandEntity near = manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, 5, 64, 0), ArmorStandState.DEFAULT);
+        VirtualArmorStandEntity mid = manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, 10, 64, 0), ArmorStandState.DEFAULT);
+        VirtualArmorStandEntity far = manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, 50, 64, 0), ArmorStandState.DEFAULT);
 
         near.addViewer(viewer);
         mid.addViewer(viewer);
@@ -142,13 +143,12 @@ class VirtualEntityLifecycleTest {
         UUID viewer = UUID.randomUUID();
         spatialIndex.setSnapshot(Map.of(viewer, new PlayerSnapshot(viewer, worldA, 0, 64, 0, bridge.createHandle(viewer))));
 
-        VirtualDisplayEntity display = manager.createDisplay(
-                VirtualEntityType.TEXT_DISPLAY,
+        VirtualDisplayEntity display = manager.createDisplay(ScopeId.RUNTIME,
                 EntityPosition.of(worldA, 2, 64, 0),
+                VirtualDisplayEntity.Content.text(TextAppearance.of(Component.text("Hello Eidos"))),
                 Transform.IDENTITY,
                 DisplayAppearance.DEFAULT
         );
-        display.setTextAppearance(TextAppearance.of(Component.text("Hello Eidos")));
         display.addViewer(viewer);
         awaitCondition(() -> display.isRenderedFor(viewer), 2000);
 
@@ -177,7 +177,7 @@ class VirtualEntityLifecycleTest {
 
         Set<Integer> ids = new HashSet<>();
         for (int i = 0; i < 4; i++) {
-            VirtualArmorStandEntity stand = manager.createArmorStand(EntityPosition.of(world, i, 64, 0), ArmorStandState.DEFAULT);
+            VirtualArmorStandEntity stand = manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, i, 64, 0), ArmorStandState.DEFAULT);
             stand.addViewer(viewer);
             ids.add(stand.entityId());
         }

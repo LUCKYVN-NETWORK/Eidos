@@ -1,5 +1,6 @@
 package me.stella.eidos.performance;
 
+import me.stella.eidos.api.ScopeId;
 import io.papermc.paper.event.packet.PlayerChunkLoadEvent;
 import me.stella.eidos.effects.sound.PacketSoundDispatcher;
 import me.stella.eidos.execution.contract.ExecutionMode;
@@ -69,7 +70,7 @@ class ViewerTrackingCostBenchmarkTest {
                 UUID id = UUID.randomUUID();
                 viewers.add(id);
                 snapshot.put(id, new PlayerSnapshot(id, worldId, i * 40.0, 64, 0, bridge.createHandle(id), 10));
-                VirtualArmorStandEntity stand = manager.createArmorStand(
+                VirtualArmorStandEntity stand = manager.createArmorStand(ScopeId.RUNTIME, 
                         EntityPosition.of(worldId, i * 40.0 + 5, 64, 0), ArmorStandState.DEFAULT);
                 stand.addViewer(id);
                 stands.add(stand);

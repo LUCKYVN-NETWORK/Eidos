@@ -4,7 +4,6 @@ import me.stella.eidos.data.contract.ComponentKey;
 import me.stella.eidos.data.contract.ComponentProvider;
 import me.stella.eidos.data.contract.DataComponent;
 import me.stella.eidos.execution.contract.EidosExecutor;
-import me.stella.eidos.runtime.entity.AbstractVirtualEntity;
 
 /**
  * Everything one plugin owns inside a shared Eidos runtime, so it can be torn down together when that plugin
@@ -15,20 +14,21 @@ import me.stella.eidos.runtime.entity.AbstractVirtualEntity;
  * <ul>
  *     <li>{@link #executor()} tasks: delayed and periodic tasks are cancelled at close, queued tasks are
  *     skipped, and close waits (up to a limit) for running ones;</li>
- *     <li>entities passed to {@link #track}: despawned for every viewer at close;</li>
+ *     <li>entities from {@link #entities()}, created there or adopted: despawned for every viewer at close;</li>
  *     <li>components from {@link #register} / {@link #registerProvider}: unregistered at close, so the
  *     reloaded plugin can register the same ids again;</li>
  *     <li>{@link #onClose} hooks: run first at close, last registered first.</li>
  * </ul>
  * The scope closes by itself as soon as its plugin starts disabling (before the plugin's {@code onDisable}
  * runs, while its classes can still load), and when Eidos itself shuts down. Put Eidos-related teardown in
- * {@link #onClose} hooks; by the time {@code onDisable} runs, the scope refuses new work. Closing is
- * idempotent.
+ * {@link #onClose} hooks; by the time {@code onDisable} runs, the scope refuses new work, and asking Eidos
+ * for the plugin's scope again then fails. Closing is idempotent: a concurrent {@link #close()} waits for the
+ * first one (for a bounded time), and a call from inside a close hook returns at once.
  */
 public interface EidosScope extends AutoCloseable {
 
-    /** Name of the owning plugin. */
-    String owner();
+    /** Identity Eidos assigned to this scope; its {@link ScopeId#name()} is the owning plugin's name. */
+    ScopeId id();
 
     /** False once closing has started. */
     boolean isOpen();
@@ -36,13 +36,8 @@ public interface EidosScope extends AutoCloseable {
     /** Executor whose work belongs to this scope. It stops with the scope; it has no close of its own. */
     EidosExecutor executor();
 
-    /**
-     * Makes {@code entity} belong to this scope.
-     *
-     * @throws IllegalStateException if the scope is closed (the entity is destroyed first) or the entity
-     *                               belongs to another scope
-     */
-    <E extends AbstractVirtualEntity> E track(E entity);
+    /** Creates virtual entities owned by this scope, and adopts ones Eidos created; see {@link ScopeEntities}. */
+    ScopeEntities entities();
 
     /**
      * Registers a component key owned by this scope.

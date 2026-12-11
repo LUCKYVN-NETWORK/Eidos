@@ -1,5 +1,6 @@
 package me.stella.eidos.integration;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.api.EidosConfig;
 import me.stella.eidos.api.EidosRuntime;
 import me.stella.eidos.api.EidosService;
@@ -58,7 +59,7 @@ class EidosRuntimeIntegrationTest {
 
             // Plugin A registers a component & provider
             ComponentKey<ManaComponent> manaKey = ComponentKey.of("sulfur:mana", ManaComponent.class, ThreadPolicy.CONCURRENT);
-            service.components().registerProvider(new ComponentProvider<ManaComponent>() {
+            runtime.scope("PluginA").registerProvider(new ComponentProvider<ManaComponent>() {
                 @Override
                 public ComponentKey<ManaComponent> key() {
                     return manaKey;
@@ -74,7 +75,7 @@ class EidosRuntimeIntegrationTest {
                     return CompletableFuture.completedFuture(null);
                 }
             });
-            assertThrows(IllegalArgumentException.class, () -> service.components().register(manaKey));
+            assertThrows(IllegalArgumentException.class, () -> runtime.scope("PluginB").register(manaKey));
             assertEquals(100, service.components().providerFor(manaKey).orElseThrow()
                     .load(UUID.randomUUID()).get(1, TimeUnit.SECONDS).mana());
 
@@ -86,7 +87,7 @@ class EidosRuntimeIntegrationTest {
             ));
 
             // Plugin B spawns a virtual entity and emits particles + sounds inside one PacketFrame
-            VirtualArmorStandEntity entity = service.entities()
+            VirtualArmorStandEntity entity = runtime.scope("PluginB").entities()
                     .createArmorStand(EntityPosition.of(world, 3, 64, 0), ArmorStandState.DEFAULT);
             try (PacketFrame frame = service.openPacketFrame()) {
                 entity.addViewer(player);
@@ -104,7 +105,7 @@ class EidosRuntimeIntegrationTest {
             runtime.shutdown();
             assertFalse(runtime.isRunning());
             assertTrue(runtime.engine().isClosed());
-            assertEquals(0, service.entities().activeCount());
+            assertEquals(0, service.activeEntityCount());
         }
     }
 }

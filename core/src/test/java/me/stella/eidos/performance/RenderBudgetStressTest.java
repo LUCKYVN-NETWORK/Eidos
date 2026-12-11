@@ -1,5 +1,6 @@
 package me.stella.eidos.performance;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -184,7 +185,7 @@ class RenderBudgetStressTest {
     }
 
     private VirtualArmorStandEntity create(Random random) {
-        VirtualArmorStandEntity e = manager.createArmorStand(randomPosition(random), ArmorStandState.DEFAULT);
+        VirtualArmorStandEntity e = manager.createArmorStand(ScopeId.RUNTIME, randomPosition(random), ArmorStandState.DEFAULT);
         everCreated.add(e);
         return e;
     }

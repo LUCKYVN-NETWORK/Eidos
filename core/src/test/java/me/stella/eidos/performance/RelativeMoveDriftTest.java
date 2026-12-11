@@ -1,5 +1,6 @@
 package me.stella.eidos.performance;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
@@ -74,7 +75,7 @@ class RelativeMoveDriftTest {
         }
         spatialIndex.setSnapshot(snapshot);
         for (int i = 0; i < ENTITIES; i++) {
-            VirtualArmorStandEntity e = manager.createArmorStand(orbit(i, 0), ArmorStandState.DEFAULT);
+            VirtualArmorStandEntity e = manager.createArmorStand(ScopeId.RUNTIME, orbit(i, 0), ArmorStandState.DEFAULT);
             entities.add(e);
             for (UUID v : viewers) {
                 e.addViewer(v);

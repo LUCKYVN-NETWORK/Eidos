@@ -1,5 +1,6 @@
 package me.stella.eidos.platform.spatial;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.api.EidosConfig;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
@@ -121,8 +122,8 @@ class RerankCadenceTest {
         await("viewer indexed", () -> index.point(viewer) != null);
 
         // Incumbent A is 10 blocks away; B is 11.4 away, and would win once the viewer is 1.4 blocks nearer.
-        VirtualArmorStandEntity a = manager.createArmorStand(EntityPosition.of(world, 18, 64, 0), ArmorStandState.DEFAULT);
-        VirtualArmorStandEntity b = manager.createArmorStand(EntityPosition.of(world, -3.4, 64, 0), ArmorStandState.DEFAULT);
+        VirtualArmorStandEntity a = manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, 18, 64, 0), ArmorStandState.DEFAULT);
+        VirtualArmorStandEntity b = manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, -3.4, 64, 0), ArmorStandState.DEFAULT);
         a.addViewer(viewer);
         b.addViewer(viewer);
         await("nearest entity rendered", () -> a.isRenderedFor(viewer));
@@ -144,8 +145,8 @@ class RerankCadenceTest {
         viewerAt(viewer, 8.0);
         index.start();
         await("viewer indexed", () -> index.point(viewer) != null);
-        VirtualArmorStandEntity a = manager.createArmorStand(EntityPosition.of(world, 18, 64, 0), ArmorStandState.DEFAULT);
-        VirtualArmorStandEntity b = manager.createArmorStand(EntityPosition.of(world, -3.4, 64, 0), ArmorStandState.DEFAULT);
+        VirtualArmorStandEntity a = manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, 18, 64, 0), ArmorStandState.DEFAULT);
+        VirtualArmorStandEntity b = manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, -3.4, 64, 0), ArmorStandState.DEFAULT);
         a.addViewer(viewer);
         b.addViewer(viewer);
         await("nearest entity rendered", () -> a.isRenderedFor(viewer));
@@ -165,7 +166,7 @@ class RerankCadenceTest {
         viewerAt(viewer, 8.0);
         index.start();
         await("viewer indexed", () -> index.point(viewer) != null);
-        VirtualArmorStandEntity a = manager.createArmorStand(EntityPosition.of(world, 18, 64, 0), ArmorStandState.DEFAULT);
+        VirtualArmorStandEntity a = manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, 18, 64, 0), ArmorStandState.DEFAULT);
         a.addViewer(viewer);
         await("rendered", () -> a.isRenderedFor(viewer));
         assertEquals(1, manager.rankedViewerCount());
@@ -181,7 +182,7 @@ class RerankCadenceTest {
         viewerAt(viewer, 0.0);
         index.start();
         await("viewer indexed", () -> index.point(viewer) != null);
-        VirtualArmorStandEntity e = manager.createArmorStand(EntityPosition.of(world, 99.4, 64, 0), ArmorStandState.DEFAULT);
+        VirtualArmorStandEntity e = manager.createArmorStand(ScopeId.RUNTIME, EntityPosition.of(world, 99.4, 64, 0), ArmorStandState.DEFAULT);
         e.addViewer(viewer);
         await("rendered inside the range", () -> e.isRenderedFor(viewer));
         sleep(150);

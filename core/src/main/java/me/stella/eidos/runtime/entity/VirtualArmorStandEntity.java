@@ -1,5 +1,6 @@
 package me.stella.eidos.runtime.entity;
 
+import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.runtime.model.ArmorStandState;
 import me.stella.eidos.runtime.model.EntityPosition;
 import me.stella.eidos.runtime.tracking.VirtualEntityManager;
@@ -15,10 +16,11 @@ public final class VirtualArmorStandEntity extends AbstractVirtualEntity {
     private volatile ArmorStandState state;
 
     public VirtualArmorStandEntity(VirtualEntityManager manager,
+                            ScopeId owner,
                             int entityId,
                             EntityPosition initialPosition,
                             ArmorStandState initialState) {
-        super(manager, entityId, VirtualEntityType.ARMOR_STAND, initialPosition);
+        super(manager, owner, entityId, VirtualEntityType.ARMOR_STAND, initialPosition);
         this.state = Objects.requireNonNull(initialState, "initialState cannot be null");
     }
 
