@@ -231,8 +231,9 @@ public interface EidosExecutor {
 
     /**
      * Runs {@code task} repeatedly, waiting {@code delay} between the end of one run and the start of the next,
-     * until cancelled or the scope closes. On {@link ExecutionMode#SYNC} Eidos currently schedules this at a
-     * fixed rate instead.
+     * until cancelled or the scope closes. On {@link ExecutionMode#SYNC} this is the same as a fixed rate: the
+     * server counts the period in ticks and a main-thread run happens inside a tick, so a slow run delays the
+     * tick itself and the next run still comes the same number of ticks later.
      *
      * @param mode         lane to run on
      * @param initialDelay wait before the first run

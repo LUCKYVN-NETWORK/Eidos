@@ -94,7 +94,7 @@ Do **not** place `.java` files directly inside flat parent packages (`me.stella.
 Mandatory conventions for everything a plugin can call. They describe what the code does and the tests enforce today.
 
 ### Ownership
-- Consumer access goes through `EidosService.scope(plugin)`. Every resource a plugin owns (tasks, virtual entities, component registrations, close hooks) is created through the scope (`scope.executor()`, `scope.entities()`, `scope.register`, `scope.onClose`) and owned by it automatically.
+- Consumer access goes through `EidosService.scope(plugin)`. Every resource a plugin owns (tasks, virtual entities, component registrations, close hooks) is created through the scope (`scope.executor()`, `scope.entities()`, `scope.register`, `scope.onClose`) and owned by it automatically. `scope.entities().destroyAll()` clears a scope's entities without closing it.
 - `ScopeEntities.adopt` (from `ScopeId.RUNTIME`) and `ScopeEntities.transfer` (to another scope) are the only ways ownership moves. There are no `Object` owner keys and no scope-by-name lookup for consumers (`EidosRuntime.scope(String)` is `@ApiStatus.Internal`).
 
 ### Shape of the consumer API
@@ -107,8 +107,8 @@ Mandatory conventions for everything a plugin can call. They describe what the c
 
 ### Signatures
 - Order is target, then request, then range: `dispense(location, request, range)`, `dispense(worldId, x, y, z, request, range)`, `dispenseTo(players, request)`. The distance parameter is named `range` (blocks, a 3D sphere for sounds and particles; entity render range is horizontal).
-- Area effects are fire-and-forget (`void`); player-targeted ones (`dispenseTo`) return `CompletableFuture<Integer>` with the number of players reached.
-- Programmer errors (null arguments) throw `NullPointerException` via `Objects.requireNonNull`; state errors (closed scope, shutdown) throw `IllegalStateException`; an unloaded world or an offline recipient is skipped silently, never an exception. Where a method documents that a `null` is ignored, it is ignored consistently.
+- Area effects are fire-and-forget (`void`); player-targeted ones (`dispenseTo`) return `CompletableFuture<Integer>` with the number of players the effect was handed to for sending (not a delivery receipt: a congested connection can still shed cosmetic packets).
+- Programmer errors (null arguments) throw `NullPointerException` via `Objects.requireNonNull`; state errors (closed scope, shutdown) throw `IllegalStateException`, except task submission: a closed scope's executor rejects with `RejectedExecutionException` (a failed handle from `submit`/`schedule*`, thrown by `execute`); an unloaded world or an offline recipient is skipped silently, never an exception.
 - Prefer enums to magic ints (`ItemDisplay.ItemDisplayTransform`, `DisplayAppearance.Billboard`, `SoundPriority`, `ExecutionMode`); `TextAppearance.styleFlags` is the one remaining flag byte and has named constants.
 - Requests and models are immutable records with `of(...)` factories and `withX` withers or builders (`SoundRequest.of(...).withPriority(...)`, `ParticleRequest.of(...).forced()`, `Transform.builder()`).
 

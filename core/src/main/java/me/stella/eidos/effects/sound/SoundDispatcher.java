@@ -14,7 +14,7 @@ import java.util.concurrent.CompletableFuture;
  * <p>
  * Two shapes, one per kind of target. Area sounds ({@code dispense}) play to everyone within a range of a point
  * and are fire-and-forget: they return nothing, because the recipients are only known at flush time. Player
- * sounds ({@code dispenseTo}) play to chosen players and return a future with the number of players reached.
+ * sounds ({@code dispenseTo}) play to chosen players and return a future with the number of players the effect was handed to for sending (not a delivery receipt: a congested connection can still shed cosmetic packets).
  * Ranges are 3D spheres in blocks.
  * <p>
  * <b>Delivery.</b> Area sounds are queued and sent by a flush task every 50 ms, never inside a

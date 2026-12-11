@@ -6,7 +6,7 @@
  * Parameters and return values are non-null unless annotated {@code @Nullable}.
  * <p>
  * Area particles ({@code dispense}, {@code dispenseBatch}) are fire-and-forget; player particles
- * ({@code dispenseTo}) return a {@code CompletableFuture<Integer>} with the number of players reached.
+ * ({@code dispenseTo}) return a {@code CompletableFuture<Integer>} with the number of players the effect was handed to for sending (not a delivery receipt: a congested connection can still shed cosmetic packets).
  * Requests default to vanilla gameplay particles (not forced, not always shown), unlike Paper's
  * {@code World.spawnParticle}, which forces them; opt in with {@code forced()} and {@code alwaysShown()}.
  * Particles are cosmetic and best effort, and join the {@code PacketFrame} open on the calling thread.

@@ -16,7 +16,7 @@ import java.util.concurrent.CompletableFuture;
  * <p>Two shapes, one per kind of target. Area particles ({@code dispense}, {@code dispenseBatch}) show to
  * everyone within a range of a point and are fire-and-forget: they return nothing, because the recipients are
  * only known at flush time. Player particles ({@code dispenseTo}) show to chosen players and return a future with
- * the number of players reached. Ranges are 3D spheres in blocks.
+ * the number of players the effect was handed to for sending. Ranges are 3D spheres in blocks.
  *
  * <p><b>Delivery.</b> Inside an open {@code PacketFrame} on the calling thread, particles join that frame and are
  * sent when it closes, in the same bundle as the frame's entity updates. Otherwise they are queued and sent by a

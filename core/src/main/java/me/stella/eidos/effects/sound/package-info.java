@@ -6,7 +6,7 @@
  * Parameters and return values are non-null unless annotated {@code @Nullable}.
  * <p>
  * Area sounds ({@code dispense}) are fire-and-forget and lossy by design; player sounds ({@code dispenseTo})
- * return a {@code CompletableFuture<Integer>} with the number of players reached. The drop rules are described
+ * return a {@code CompletableFuture<Integer>} with the number of players the effect was handed to for sending (not a delivery receipt: a congested connection can still shed cosmetic packets). The drop rules are described
  * on {@link me.stella.eidos.effects.sound.SoundDispatcher} and {@link me.stella.eidos.effects.sound.SoundPriority}.
  * Sounds never join a {@code PacketFrame}.
  *
@@ -17,7 +17,7 @@
  * // Everyone within 24 blocks of the point; returns nothing, may be merged or dropped under load.
  * eidos.sounds().dispense(world, 10, 64, 10, pling.withPriority(SoundPriority.AMBIENT), 24);
  *
- * // Chosen players only, at each player's own position; the future says how many were reached.
+ * // Chosen players only, at each player's own position; the future counts the players it was handed to.
  * CompletableFuture<Integer> heard =
  *         eidos.sounds().dispenseTo(List.of(playerId), pling.withPriority(SoundPriority.CRITICAL));
  * }</pre>
