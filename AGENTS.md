@@ -160,6 +160,12 @@ Every PR touching hot paths, concurrency, packets, or lifecycle must include:
 3. **Fix root cause:** Eliminate off-thread Bukkit calls, redundant allocations, uncoalesced sends, or `O(N)` scans.
 4. **Lock in regression gate:** Keep the benchmark/stress assertion in the test suite so future commits cannot regress it.
 
+### Patching, Edge-Case Probing & Adaptive Sequencing
+- **Order by importance and dependency:** Map structural work from foundational contracts upward so every change builds on verified invariants. Implement and verify sequentially rather than batching speculative edits.
+- **Adapt on test feedback:** Never follow an initial plan rigidly when tests uncover surprises or boundary tensions. Note unexpected findings immediately and reshape subsequent changes to match verified runtime behavior.
+- **Assume breakage and probe edge cases:** Treat every change as likely to trigger unintended interactions; actively try to break it with adversarial inputs (nulls, empty/duplicate collections, NaN/boundary numbers, wrong-type calls, concurrent close/shutdown races).
+- **Prefer simple, high-leverage patches:** Aim for the cleanest, least clunky implementation — simple designs that naturally cover broad edge-case surface through clear invariants rather than sprawling special-case branches.
+
 ### Standard Build & Verification Commands
 ```powershell
 # Run full reactor build, all unit/integration/performance tests, and shaded JAR packaging
