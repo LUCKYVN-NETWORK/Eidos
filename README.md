@@ -16,7 +16,7 @@
     <a href="#architecture--highlights">Highlights</a> &nbsp;&bull;&nbsp;
     <a href="#building">Build</a> &nbsp;&bull;&nbsp;
     <a href="#using-eidos-in-a-plugin">Usage</a> &nbsp;&bull;&nbsp;
-    <a href="wiki/Home.md">Wiki</a> &nbsp;&bull;&nbsp;
+    <a href="https://github.com/LUCKYVN-NETWORK/Eidos/wiki">Wiki</a> &nbsp;&bull;&nbsp;
     <a href="#configuration">Configuration</a> &nbsp;&bull;&nbsp;
     <a href="#contributing">Contributing</a>
   </p>
@@ -79,14 +79,18 @@ You need JDK 21+, Maven 3.9+, and the Mojang-mapped Paper/Leaf server jars for 1
 mvn -B -Dcook.skip=true clean test package
 ```
 
-This runs the test suite and produces the plugin at **`global/target/Eidos.jar`**. Drop `-Dcook.skip=true` to extract the server jars first, and pass `-Deidos.nms.1_21_4=...` or `-Deidos.nms.1_21_11=...` to use jars stored elsewhere.
+This runs the 445-test offline suite across `core`, `nms/common`, `nms/v1_21_4`, and `nms/v1_21_11`, and produces the plugin at **`global/target/Eidos.jar`**. Drop `-Dcook.skip=true` to extract the server jars first (or add `-Dcook.testlibs=true` to unpack per-version server test libraries from `libs/dist-server/`), and pass `-Deidos.nms.1_21_4=...` or `-Deidos.nms.1_21_11=...` to use jars stored elsewhere.
+
+### Verified Compatibility
+
+Both **Paper `1.21.4`** and **Leaf `1.21.11`** are verified by the automated test suite (`445` tests across core, common, and both version adapters) and live multi-bot server runs (all 5 virtual entity types, `PacketFrame` + particles + sounds, PlugMan reload & guard, and 20-bot / 200-entity movement, teleport, and metadata churn — with zero kicks, zero errors, and zero leaked viewer state on disconnect).
 
 ---
 
 ## Using Eidos in a Plugin
 
 > [!TIP]
-> New to Eidos? Read the [Eidos Wiki](wiki/Home.md) for beginner-friendly tutorials covering scopes, virtual entities, sounds, particles, task lanes, and server setup.
+> New to Eidos? Read the [Eidos Wiki](https://github.com/LUCKYVN-NETWORK/Eidos/wiki) for beginner-friendly tutorials covering scopes, virtual entities, sounds, particles, task lanes, and server setup.
 
 ### As a shared plugin (recommended)
 
@@ -184,7 +188,7 @@ scope.entities().transfer(label, eidos.scope(otherPlugin));
 scope.entities().destroyAll();
 ```
 
-Null arguments throw `NullPointerException`, display-specific setters (`setText`, `setTextAppearance`, `setBlock`, `setItem`) require the matching display type (`IllegalStateException` otherwise), and `dispenseTo` futures return the number of players handed to delivery (not a delivery receipt under congestion).
+Null arguments throw `NullPointerException`, display-specific setters (`setText`, `setTextAppearance`, `setBlock`, `setItem`) require the matching display type (`IllegalStateException` otherwise), `setTeleportDuration` clamps to `0..59` ticks, malformed `blockData` falls back safely without crashing packet construction, unloaded worlds, offline players, null collection entries, or non-positive/`NaN` ranges are skipped silently, and `dispenseTo` futures return the number of players handed to delivery (not a delivery receipt under congestion).
 
 ### Reloading
 

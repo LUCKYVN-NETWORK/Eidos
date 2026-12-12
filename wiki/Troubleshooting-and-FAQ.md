@@ -42,6 +42,10 @@ ParticleRequest.of(Particle.END_ROD, 1).forced().alwaysShown()
 * **Why:** In Paper 1.21+, touching `org.bukkit.Sound` constants or constructing `new ItemStack(Material.*)` without a booted Paper server throws this error.
 * **Fix:** In offline JVM tests, use `SoundRequest.ofKey("minecraft:...", 1.0f, 1.0f)` instead of `Sound.*`, and stub `ItemStack` instances where needed.
 
+### 9. Invalid `blockData`, unloaded worlds, or empty/null targets
+* **Block displays:** Passing a malformed `blockData` string falls back safely during packet construction rather than throwing or crashing client connections.
+* **Sounds & particles:** Unloaded worlds, offline players, `null` entries inside a `Collection`, and non-positive or `NaN` ranges are skipped silently (completing `dispenseTo` futures with `0` after shutdown).
+
 ---
 
 ## Frequently Asked Questions

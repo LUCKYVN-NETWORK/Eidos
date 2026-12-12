@@ -14,7 +14,7 @@
 | Requirement | Supported | Notes |
 |---|---|---|
 | **Java** | Java 21 or newer | Required for virtual threads |
-| **Server** | Paper or Leaf `1.21.4` and `1.21.11+` | Folia is **not** supported |
+| **Server** | Paper or Leaf `1.21.4` and `1.21.11+` | Verified offline and on live servers (Paper `1.21.4` & Leaf `1.21.11`); Folia is **not** supported |
 | **ProtocolLib** | Optional | Used only to check whether a player's client is `1.19.4+` so they can see display entities |
 
 ---
