@@ -3,6 +3,7 @@ package me.stella;
 import me.stella.eidos.api.EidosConfig;
 import me.stella.eidos.api.EidosRuntime;
 import me.stella.eidos.api.EidosService;
+import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.ServicePriority;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -52,11 +53,23 @@ public final class Eidos extends JavaPlugin {
             runtime.start();
             sharedRuntime = runtime;
             Bukkit.getServicesManager().register(EidosService.class, runtime, this, ServicePriority.Normal);
+            logBanner();
             getLogger().info("Eidos " + getPluginMeta().getVersion() + " enabled.");
         } catch (Throwable failure) {
             getLogger().log(Level.SEVERE, "Failed to initialize Eidos; disabling plugin.", failure);
             sharedRuntime = null;
             Bukkit.getPluginManager().disablePlugin(this);
+        }
+    }
+
+    private void logBanner() {
+        String gradient = "<gradient:#5eead4:#60a5fa:#c084fc>";
+        for (String row : new String[] {
+                "█▀▀▀ ▀█▀ █▀▀▄ █▀▀█ █▀▀▀",
+                "█▀▀   █  █  █ █  █ ▀▀▀█",
+                "█▄▄▄ ▄█▄ █▄▄▀ █▄▄█ ▄▄▄█"
+        }) {
+            getComponentLogger().info(MiniMessage.miniMessage().deserialize(gradient + row + "</gradient>"));
         }
     }
 
