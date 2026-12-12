@@ -110,6 +110,30 @@ class EntityPacketComposerTest {
     }
 
     @Test
+    void displaySpawnWritesInterpolationDurationOnlyWhenPositive() {
+        Transform active = Transform.builder().translation(1f, 0f, 0f).interpolationDuration(3).build();
+        List<Object> activeSpawn = composer.displaySpawn(9, ENTITY, VirtualEntityType.BLOCK_DISPLAY, ORIGIN,
+                active, DisplayAppearance.DEFAULT, null, null, null, null, 0, 0);
+
+        Meta activeMeta = (Meta) activeSpawn.get(1);
+        assertEquals(3, activeMeta.value(MetaField.DISPLAY_INTERPOLATION_DURATION));
+        assertFalse(activeMeta.fields().contains(MetaField.DISPLAY_INTERPOLATION_START));
+
+        Meta delta = assertInstanceOf(Meta.class, composer.displayTransform(
+                9, active, active.toBuilder().translation(2f, 0f, 0f).build(), true));
+        assertEquals(List.of(MetaField.DISPLAY_INTERPOLATION_START, MetaField.DISPLAY_TRANSLATION), delta.fields());
+
+        Transform zero = Transform.builder().translation(1f, 0f, 0f).interpolationDuration(0).build();
+        List<Object> zeroSpawn = composer.displaySpawn(9, ENTITY, VirtualEntityType.BLOCK_DISPLAY, ORIGIN,
+                zero, DisplayAppearance.DEFAULT, null, null, null, null, 0, 0);
+        assertFalse(((Meta) zeroSpawn.get(1)).fields().contains(MetaField.DISPLAY_INTERPOLATION_DURATION));
+
+        List<Object> identitySpawn = composer.displaySpawn(9, ENTITY, VirtualEntityType.BLOCK_DISPLAY, ORIGIN,
+                Transform.IDENTITY, DisplayAppearance.DEFAULT, null, null, null, null, 0, 0);
+        assertFalse(((Meta) identitySpawn.get(1)).fields().contains(MetaField.DISPLAY_INTERPOLATION_DURATION));
+    }
+
+    @Test
     void unchangedTransformProducesNoPacket() {
         Transform t = Transform.builder().translation(1f, 2f, 3f).interpolationDuration(5).build();
 

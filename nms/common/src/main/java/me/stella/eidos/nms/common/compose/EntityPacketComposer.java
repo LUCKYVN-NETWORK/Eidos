@@ -96,7 +96,7 @@ public final class EntityPacketComposer {
             out.add(packets.positionSync(entityId, pos.x(), pos.y(), pos.z(), pos.yaw(), pos.pitch()));
         }
 
-        MetadataWriter data = packets.metadata(entityId, 12);
+        MetadataWriter data = packets.metadata(entityId, 13);
         if (appearance.width() > 0.0f) {
             data.putFloat(MetaField.DISPLAY_WIDTH, appearance.width());
         }
@@ -105,6 +105,9 @@ public final class EntityPacketComposer {
         }
         if (teleportDuration > 0) {
             data.putInt(MetaField.DISPLAY_POS_ROT_DURATION, teleportDuration);
+        }
+        if (transform.interpolationDuration() > 0) {
+            data.putInt(MetaField.DISPLAY_INTERPOLATION_DURATION, transform.interpolationDuration());
         }
         if (transform.hasNonDefaultTranslation()) {
             data.putVector3(MetaField.DISPLAY_TRANSLATION, transform.tx(), transform.ty(), transform.tz());
