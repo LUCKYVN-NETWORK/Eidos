@@ -180,7 +180,7 @@ public final class VersionCookPipeline {
                     ClientDecodedWave decoded;
                     try {
                         decoded = OggVorbisDecoderSupport.decodeClientNative(ogg, () -> false);
-                    } catch (Throwable decodeFailure) {
+                    } catch (Exception decodeFailure) {
                         report.skippedDecodeError++;
                         continue;
                     }

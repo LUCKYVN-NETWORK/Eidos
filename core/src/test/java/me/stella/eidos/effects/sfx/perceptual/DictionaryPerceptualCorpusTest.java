@@ -187,7 +187,7 @@ class DictionaryPerceptualCorpusTest {
         }
     }
 
-    private static Map<String, PcmAudio> buildCorpusFixtures() {
+    static Map<String, PcmAudio> buildCorpusFixtures() {
         Map<String, PcmAudio> map = new LinkedHashMap<>();
         int halfSec = SR / 2;
 

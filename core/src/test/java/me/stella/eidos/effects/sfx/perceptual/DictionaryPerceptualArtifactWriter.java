@@ -90,6 +90,13 @@ public final class DictionaryPerceptualArtifactWriter {
     }
 
     public static float[] renderViaMirror(CompiledSfx compiled, EsdxIndex index, WaveBankStore store) {
+        return renderViaMirror(compiled, index, store, true);
+    }
+
+    public static float[] renderViaMirror(CompiledSfx compiled,
+                                          EsdxIndex index,
+                                          WaveBankStore store,
+                                          boolean strictFlatSeedCheck) {
         int maxEndSample = Math.max(SAMPLE_RATE / 4,
                 (int) Math.ceil((compiled.durationMillis() * SAMPLE_RATE) / 1000.0d) + SAMPLE_RATE / 2);
         for (int t = 0; t < compiled.tickCount(); t++) {
@@ -107,11 +114,23 @@ public final class DictionaryPerceptualArtifactWriter {
         for (int t = 0; t < compiled.tickCount(); t++) {
             int startSample = (int) Math.round((t * CompiledSfx.TICK_MILLIS * SAMPLE_RATE) / 1000.0d);
             for (int v = compiled.tickStart(t); v < compiled.tickEnd(t); v++) {
-                int leafId = resolveLeafViaMirror(index, compiled.soundKey(v), compiled.seed(v));
-                if (leafId != compiled.variantId(v)) {
-                    throw new AssertionError("Mirror seed resolution mismatch at voice " + v
-                            + " (" + compiled.soundKey(v) + ", seed=" + compiled.seed(v) + "): resolved leaf "
-                            + leafId + " != compiled.variantId=" + compiled.variantId(v));
+                int leafId;
+                if (strictFlatSeedCheck) {
+                    leafId = resolveLeafViaMirror(index, compiled.soundKey(v), compiled.seed(v));
+                    if (leafId != compiled.variantId(v)) {
+                        throw new AssertionError("Mirror seed resolution mismatch at voice " + v
+                                + " (" + compiled.soundKey(v) + ", seed=" + compiled.seed(v) + "): resolved leaf "
+                                + leafId + " != compiled.variantId=" + compiled.variantId(v));
+                    }
+                } else {
+                    leafId = compiled.variantId(v);
+                    int evId = index.findEvent(compiled.soundKey(v));
+                    if (evId < 0 || leafId < 0 || leafId >= index.leafCount() || index.leafEventId(leafId) != evId) {
+                        throw new AssertionError("Invalid compiled leaf " + leafId + " for event " + compiled.soundKey(v));
+                    }
+                    if (index.leafSeed(leafId) != compiled.seed(v) || index.leafSeedAttempt(leafId) < 0) {
+                        throw new AssertionError("Seed mismatch for leaf " + leafId + " of " + compiled.soundKey(v));
+                    }
                 }
                 int waveId = index.leafWaveId(leafId);
                 ClientDecodedWave wave = store.getOrDecodeWave(waveId, () -> false);

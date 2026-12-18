@@ -138,19 +138,87 @@ Compiled and rendered via `DictionaryPerceptualCorpusTest` (`ANALYZER_VERSION = 
   3. **Pass 3 Local Overlap, Overshoot & Tail Penalty + Wave 1b Micro-Polish:** Local active-support overlap cosine, `alpha`-scaled overshoot with tick-0 timbral pollution weighting, quadratic + linear post-source tail cost, `sameWaveMinDelta = 1.8` semitones for same-instrument chords, tightened `segLowFlatness` exclusion (`wFlat > 0.14` / low-`f0Conf` veto on steady tonal targets), pitch-independent percussive/broadband cooldowns, and same-tick broadband wave dedup.
   4. **Calibrated Descriptor-Only Synthesis:** Linear-power spectral interpolation, Nyquist masking + pre-shift normalization, `fullEnv32` peak-to-RMS energy recovery, 5-hop tick integration, and Hann Parseval + per-band STFT bin-overcount parity bring descriptor atoms within `0.68–1.54×` of STFT atoms across waves 0–5 and pitches `0.75 / 1.0 / 1.45`. All 11 fixtures pass `descriptorOnlyCorpusRunProducesValidOutputForAllElevenFixtures` (`bankComplete = false`, `voiceCount >= 1`, finite rendered PCM, `rms > 0.003`).
 
-| Fixture | Voices (`02->03`) | LSD dB (`02->03`) | Tail (`02->03`) | Band Corr (`02->03`) | Chroma (`02->03`) | Centroid Hz (`Orig / 02 -> 03`) |
-|---|---:|---:|---:|---:|---:|---:|
-| `steady_440hz_2s` | `7 -> 8` | `26.09 -> 24.44` | `5.0% -> 0.8%` | `0.6933 -> 0.7168` | `0.8834 -> 0.9955` | `441 / 912 -> 846` |
-| `square_440hz` | `4 -> 4` | `26.25 -> 26.21` | `1.9% -> 1.9%` | `0.6157 -> 0.6167` | `0.9993 -> 0.9993` | `3,870 / 1,370 -> 1,371` |
-| `chord_cmaj_triad` | `6 -> 4` | `31.84 -> 30.42` | `4.9% -> 5.0%` | `0.6221 -> 0.6586` | `0.8887 -> 0.9923` | `329 / 594 -> 442` |
-| `octave_chord_c4_c5` | `3 -> 5` | `29.76 -> 27.80` | `13.1% -> 6.3%` | `0.6433 -> 0.6738` | `0.9000 -> 0.9972` | `394 / 736 -> 543` |
-| `rising_chirp_220_to_880` | `12 -> 7` | `36.12 -> 31.87` | `5.0% -> 0.3%` | `0.5501 -> 0.6378` | `0.9248 -> 0.8387` | `487 / 1,265 -> 543` |
-| `white_noise_burst` | `12 -> 5` | `25.58 -> 31.15` | `0.3% -> 1.0%` | `0.8001 -> 0.6262` | `0.9522 -> 0.9316` | `5,991 / 7,469 -> 7,202` |
-| `drum_kick` | `4 -> 2` | `30.54 -> 23.75` | `1.0% -> 0.2%` | `0.6708 -> 0.8648` | `0.9944 -> 0.9792` | `116 / 3,568 -> 495` |
-| `drum_snare` | `8 -> 5` | `14.72 -> 13.97` | `0.0% -> 0.0%` | `0.8560 -> 0.8574` | `0.9975 -> 0.9969` | `6,288 / 5,534 -> 5,902` |
-| `ui_chime_arpeggio` | `3 -> 3` | `23.92 -> 23.96` | `0.5% -> 0.6%` | `0.7055 -> 0.7213` | `0.7096 -> 0.9892` | `1,575 / 2,203 -> 1,983` |
-| `sword_impact` | `5 -> 3` | `19.95 -> 24.12` | `0.2% -> 0.2%` | `0.8117 -> 0.7117` | `0.8489 -> 0.9929` | `4,581 / 4,281 -> 1,674` |
-| `magic_sweep` | `11 -> 9` | `25.97 -> 25.08` | `2.7% -> 0.5%` | `0.4913 -> 0.5608` | `0.7874 -> 0.8718` | `4,197 / 1,711 -> 1,293` |
-| **Aggregate (11 fixtures)** | **`75 -> 55`** | **`26.43 -> 25.71`** | **`3.15% -> 1.52%`** | **`0.6782 -> 0.6951`** | **`0.8987 -> 0.9622`** | — |
+| Fixture | Voices (`02->03`) | LSD dB (`02->03`) | Tail (`02->03`) | Band Corr (`02->03`) | Chroma (`02->03`) | Centroid Hz (`Orig / 02 -> 03`) | Judge (`02 -> 03`) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `steady_440hz_2s` | `7 -> 8` | `26.09 -> 24.44` | `5.0% -> 0.8%` | `0.6933 -> 0.7168` | `0.8834 -> 0.9955` | `441 / 912 -> 846` | `2.5 -> 3.0` |
+| `square_440hz` | `4 -> 4` | `26.25 -> 26.21` | `1.9% -> 1.9%` | `0.6157 -> 0.6167` | `0.9993 -> 0.9993` | `3,870 / 1,370 -> 1,371` | `3.0 -> 3.0` |
+| `chord_cmaj_triad` | `6 -> 4` | `31.84 -> 30.42` | `4.9% -> 5.0%` | `0.6221 -> 0.6586` | `0.8887 -> 0.9923` | `329 / 594 -> 442` | `3.0 -> 3.0` |
+| `octave_chord_c4_c5` | `3 -> 5` | `29.76 -> 27.80` | `13.1% -> 6.3%` | `0.6433 -> 0.6738` | `0.9000 -> 0.9972` | `394 / 736 -> 543` | `2.5 -> 3.0` |
+| `rising_chirp_220_to_880` | `12 -> 7` | `36.12 -> 31.87` | `5.0% -> 0.3%` | `0.5501 -> 0.6378` | `0.9248 -> 0.8387` | `487 / 1,265 -> 543` | `2.5 -> 2.5` |
+| `white_noise_burst` | `12 -> 5` | `25.58 -> 31.15` | `0.3% -> 1.0%` | `0.8001 -> 0.6262` | `0.9522 -> 0.9316` | `5,991 / 7,469 -> 7,202` | `3.0 -> 2.5` |
+| `drum_kick` | `4 -> 2` | `30.54 -> 23.75` | `1.0% -> 0.2%` | `0.6708 -> 0.8648` | `0.9944 -> 0.9792` | `116 / 3,568 -> 495` | `2.5 -> 3.5 PASS` |
+| `drum_snare` | `8 -> 5` | `14.72 -> 13.97` | `0.0% -> 0.0%` | `0.8560 -> 0.8574` | `0.9975 -> 0.9969` | `6,288 / 5,534 -> 5,902` | `4.0 -> 4.0 PASS` |
+| `ui_chime_arpeggio` | `3 -> 3` | `23.92 -> 23.96` | `0.5% -> 0.6%` | `0.7055 -> 0.7213` | `0.7096 -> 0.9892` | `1,575 / 2,203 -> 1,983` | `3.5 -> 4.0 PASS` |
+| `sword_impact` | `5 -> 3` | `19.95 -> 24.12` | `0.2% -> 0.2%` | `0.8117 -> 0.7117` | `0.8489 -> 0.9929` | `4,581 / 4,281 -> 1,674` | `3.5 -> 3.0` |
+| `magic_sweep` | `11 -> 9` | `25.97 -> 25.08` | `2.7% -> 0.5%` | `0.4913 -> 0.5608` | `0.7874 -> 0.8718` | `4,197 / 1,711 -> 1,293` | `2.0 -> 2.0` |
+| **Aggregate (11 fixtures)** | **`75 -> 55`** | **`26.43 -> 25.71`** | **`3.15% -> 1.52%`** | **`0.6782 -> 0.6951`** | **`0.8987 -> 0.9622`** | — | **`2.91 -> 3.05`** |
 
-- **Perceptual Judge Status:** Formal 11-fixture `gpt-6.3-astra (reasoning_effort=high)` grading (`codex_grade.json` + `summary_codex_grade.json`) is scheduled to run after the Codex account usage-limit reset (`03:01 AM` local); preliminary Wave 1 scores on 6 fixtures before Wave 1b already lifted `steady_440hz_2s`, `octave_chord_c4_c5`, and `rising_chirp_220_to_880` (`2.5 -> 3.0`) and directly motivated the Wave 1b chord/snare/hat fixes reflected above.
+- **`gpt-6.3-astra (reasoning_effort=high)` Axis Breakdown (`iter-02 -> iter-03`, `sfx_lab/iterations/iter-03-p0-fixes/summary_codex_grade.json`):**
+  - **Pitch Accuracy:** `3.59 -> 4.05` (`+0.46`; `square_440hz`, `drum_snare`, `sword_impact` at `5.0`, `chord_cmaj_triad`, `octave_chord_c4_c5`, `ui_chime_arpeggio`, `white_noise_burst` at `4.5`).
+  - **Rhythm & Envelope Timing:** `3.14 -> 2.95` (`-0.19`; mean tail halved `3.15% -> 1.52%`, while sustained-envelope decay pulsation and delayed G4 entry on `chord_cmaj_triad` kept rhythm bounded).
+  - **Timbre Plausibility:** `2.27 -> 2.73` (`+0.46`; `chord_cmaj_triad` `2.0 -> 3.5` harp-only, `drum_kick` `1.5 -> 3.5` snare-free, `octave_chord_c4_c5` `2.0 -> 3.5`).
+  - **Anti-Buzz / Retrigger Cleanliness:** `3.14 -> 3.27` (`+0.13`; total voices cut `75 -> 55`, zero same-tick broadband pileups).
+  - **Polyphonic & Hybrid Balance:** `3.36 -> 3.14` (`-0.22`; `sword_impact` dropped broadband strike after snare/kick removal, trading centroid brightness for pure tonal resonance).
+  - **Overall:** `2.91 -> 3.05` (`+0.14`; `3/11 PASS`: `drum_snare` `4.0`, `ui_chime_arpeggio` `4.0`, `drum_kick` `3.5`).
+
+---
+
+### 3.6 Real 1.21.11 Vanilla Catalog Cook & Validation (`iter-04-vanilla-1_21_11-full` / `-desc`)
+
+Cooked locally from pinned Mojang `1.21.11` assets via `cook-sfx` (`--version 1.21.11`, `--fetch`, `--bundle-audio`, `--force`) and verified via `RealVanillaDictionaryValidationTest` (offline-safe via `Assumptions.assumeTrue` when local cooked artifacts are absent).
+
+1. **Cook Report, Determinism & Packaging Hygiene:**
+   - **Catalog coverage:** `1,837` defined sound events -> `1,746` cataloged events, `7,060` flattened leaves, `4,076` unique mono non-streaming waves, `maxSeedAttempt = 316`, `7,060 / 7,060` (`100%`) leaf seed reachability (`314` single-leaf exact matches).
+   - **Skips:** `empty = 7`, `zeroWeight = 0`, `stream = 322`, `music = 2`, `missing = 0`, `tooLong = 243`, `unreachable = 0`, `decodeError = 0`.
+   - **Artifact sizes & SHA-256 determinism (2 consecutive `force=true` cooks, byte-identical):**
+     - `vanilla.esdx`: `2,114,540` bytes (`2.11 MB`), SHA-256 `632341668339B684243254CA61923AFA13A5BC11F42B7A3EEC229F5F9C2A2B36`.
+     - `vanilla.eswb`: `52,101,836` bytes (`52.10 MB`), SHA-256 `B4290D000C680D13AF89C6A232904E0B5AF29E664C3B869C13B1B2A9B0459BD8` (retained locally in gitignored `sfx_lab/cooked-1.21.11/`, deleted from `cook-sfx/out/` before JAR packaging).
+   - **Shaded JAR (`global/target/Eidos.jar`):** `2,270,855` bytes, bundles `me/stella/eidos/nms/v1_21_11/sfx/vanilla.esdx` only (`0` `.eswb`, `0` `.ogg`, `0` `me/stella/eidos/cook/*`, `0` leaked externals).
+
+2. **Note-Block F0 Calibration (`minecraft:block.note_block.*`, all 16 instruments, `leafPitch = 1.00`):**
+
+   | Instrument | Extracted `F0` (Hz) | Centroid (Hz) | `f0Conf` | Error vs Theoretical `F#` | Notes |
+   |---|---:|---:|---:|---:|---|
+   | `bass` | `92.21` | `102.3` | `0.545` | `5.3c` | `F#2` (`92.50 Hz`) |
+   | `harp` | `369.31` | `375.6` | `0.451` | `3.2c` | `F#4` (`369.99 Hz`) |
+   | `flute` | `740.54` | `746.4` | `0.576` | `1.3c` | `F#5` (`739.99 Hz`) |
+   | `bell` | `1479.19` | `1641.9` | `0.576` | `0.9c` | `F#6` (`1479.98 Hz`) |
+   | `guitar` | `185.08` | `235.5` | `0.553` | `0.8c` | `F#3` (`185.00 Hz`) |
+   | `xylophone` | `1479.35` | `1787.0` | `0.306` | `0.7c` | `F#6` (`1479.98 Hz`) |
+   | `iron_xylophone` | `370.02` | `420.4` | `0.490` | `0.1c` | `F#4` (`369.99 Hz`) |
+   | `cow_bell` | `741.76` | `745.3` | `0.353` | `4.1c` | `F#5` (`739.99 Hz`) |
+   | `didgeridoo` | `92.40` | `127.9` | `0.561` | `1.9c` | `F#2` (`92.50 Hz`) |
+   | `bit` | `369.94` | `481.8` | `0.475` | `0.2c` | `F#4` (`369.99 Hz`) |
+   | `banjo` | `737.97` | `839.4` | `0.333` | `4.7c` | `F#5` (`739.99 Hz`) |
+   | `pling` | `370.04` | `466.9` | `0.522` | `0.2c` | `F#4` (`369.99 Hz`) |
+   | `chime` | `3951.99` | `3601.5` | `0.471` | `500.4c` | Real `icechime.ogg` metallic bar overtone at `B7` |
+   | `basedrum` | `80.0` | — | `0.333` | n/a | Unpitched low drum (`f0Conf < 0.35`) |
+   | `snare` | — | `2786.0` | `0.039` | n/a | Broadband (`flat = 0.251`) |
+   | `hat` | — | `3098.0` | `0.031` | n/a | Broadband (`flat = 0.188`) |
+
+3. **Self-Match Identity & Full-Catalog Compile Latency (`4,076` waves):**
+   - **Self-match (`5/5` exact out of `4,076` waves):** `harp` (`1v`, `p=1.000`, `v=1.000`), `bass` (`1v`, `p=1.000`, `v=0.980`), `chime` (`1v`, `p=1.000`, `v=1.000`), `flute` (`1v`, `p=1.002`, `v=0.990`), `snare` (`1v`, `p=1.002`, `v=1.000`).
+   - **Compile latency (`8.05 s` 11-fixture corpus):** Full bank (cold L2) `6,649.1 ms` (**`826.0 ms/s`**); descriptor-only (`bankStore = null`) `343.6 ms` (**`42.7 ms/s`**).
+
+4. **Controlled Comparison (`iter-02` vs `iter-03` vs `iter-04` Full & Descriptor-Only, `gpt-6.3-astra` High):**
+
+   | Fixture | `iter-02` (`LSD / Tail / Chroma / Judge`) | `iter-03` (`LSD / Tail / Chroma / Judge`) | `iter-04-full` (`V / LSD / Tail / Corr / Chroma / Judge`) | `iter-04-desc` (`V / LSD / Tail / Corr / Chroma`) |
+   |---|---:|---:|---:|---:|
+   | `steady_440hz_2s` | `26.09 / 5.0% / 0.8834 / 2.5` | `24.44 / 0.8% / 0.9955 / 3.0` | `25v / 24.27 / 0.2% / 0.6897 / 0.9898 / 2.5` | `8v / 20.92 / 0.0% / 0.7711 / 1.0000` |
+   | `square_440hz` | `26.25 / 1.9% / 0.9993 / 3.0` | `26.21 / 1.9% / 0.9993 / 3.0` | `9v / 24.97 / 1.2% / 0.6581 / 0.9802 / 2.0` | `4v / 25.30 / 0.6% / 0.6425 / 0.9732` |
+   | `chord_cmaj_triad` | `31.84 / 4.9% / 0.8887 / 3.0` | `30.42 / 5.0% / 0.9923 / 3.0` | `2v / 30.71 / 0.0% / 0.5867 / 0.6877 / 1.0` | `3v / 27.23 / 0.3% / 0.6814 / 0.5667` |
+   | `octave_chord_c4_c5` | `29.76 / 13.1% / 0.9000 / 2.5` | `27.80 / 6.3% / 0.9972 / 3.0` | `6v / 23.75 / 1.6% / 0.7067 / 0.9936 / 2.5` | `9v / 30.51 / 1.1% / 0.6389 / 0.9342` |
+   | `rising_chirp_220_to_880` | `36.12 / 5.0% / 0.9248 / 2.5` | `31.87 / 0.3% / 0.8387 / 2.5` | `1v / 33.51 / 0.0% / 0.5044 / 0.3911 / 1.5` | `2v / 33.42 / 0.0% / 0.4807 / 0.5601` |
+   | `white_noise_burst` | `25.58 / 0.3% / 0.9522 / 3.0` | `31.15 / 1.0% / 0.9316 / 2.5` | `6v / 31.80 / 0.1% / 0.7072 / 0.9830 / 2.0` | `16v / 21.57 / 0.1% / 0.8919 / 0.9858` |
+   | `drum_kick` | `30.54 / 1.0% / 0.9944 / 2.5` | `23.75 / 0.2% / 0.9792 / 3.5` | `1v / 26.98 / 0.0% / 0.6881 / 0.8977 / 2.5` | `2v / 27.34 / 0.1% / 0.6906 / 0.9935` |
+   | `drum_snare` | `14.72 / 0.0% / 0.9975 / 4.0` | `13.97 / 0.0% / 0.9969 / 4.0` | `3v / 14.12 / 0.0% / 0.8369 / 0.8846 / 3.0` | `3v / 13.18 / 0.0% / 0.8509 / 0.8932` |
+   | `ui_chime_arpeggio` | `23.92 / 0.5% / 0.7096 / 3.5` | `23.96 / 0.6% / 0.9892 / 4.0` | `2v / 31.75 / 0.0% / 0.4564 / 0.8153 / 2.5` | `1v / 34.87 / 0.0% / 0.4152 / 0.5702` |
+   | `sword_impact` | `19.95 / 0.2% / 0.8489 / 3.5` | `24.12 / 0.2% / 0.9929 / 3.0` | `1v / 23.28 / 0.0% / 0.7934 / 0.3506 / 2.0` | `1v / 23.28 / 0.0% / 0.7934 / 0.3506` |
+   | `magic_sweep` | `25.97 / 2.7% / 0.7874 / 2.0` | `25.08 / 0.5% / 0.8718 / 2.0` | `1v / 31.53 / 0.0% / 0.3935 / 0.7966 / 1.5` | `1v / 31.53 / 0.0% / 0.3935 / 0.7966` |
+   | **Aggregate (11 fixtures)** | **`26.43 / 3.15% / 0.8987 / 2.91`** | **`25.71 / 1.52% / 0.9622 / 3.05`** | **`57v / 26.97 / 0.28% / 0.6383 / 0.7973 / 2.09`** | **`50v / 26.29 / 0.19% / 0.6591 / 0.7840`** |
+
+   - **`iter-04-vanilla-1_21_11-full` Judge Axis Scores (`sfx_lab/iterations/iter-04-vanilla-1_21_11-full/summary_codex_grade.json`):** `pitch = 2.59`, `rhythm = 2.09`, `timbre = 1.91`, `antibuzz = 3.68` (`+0.41` over `iter-03`), `balance = 1.91`, **`overall = 2.09`** (`0/11 PASS`).
+   - **Actionable Full-Catalog Tuning Signals Surfaced by `iter-04`:**
+     1. **Pass 1 KNN Crowding by 4,076 Non-Musical Foley/Mob Waves:** At 4,076 waves, top-64 pitch-invariant KNN lets Foley/mob events (`item.honey_bottle.drink` + `entity.player.attack.sweep` on `chord_cmaj_triad`, `entity.hoglin.step` on `drum_kick`, `entity.generic.death` on `sword_impact`, `entity.cod.flop` on `white_noise_burst`) crowd out cleaner `block.note_block.*` / tuned-instrument candidates. Reserving a Pass 1 tonal/instrument candidate quota (or weighting high-`f0Conf`/low-flatness musical instruments ahead of Foley on tonal targets) directly addresses this.
+     2. **Multi-Segment Under-Emission on Dynamic Targets:** `rising_chirp_220_to_880` (`1v`, `-17.9 dB`), `magic_sweep` (`1v`, `-17.7 dB`), `sword_impact` (`1v`, `-6.5 dB`), and `ui_chime_arpeggio` (`2v`, missing the `300 ms` `1568 Hz` G6 note) drop subsequent segments because Pass 1/Pass 2 top-K is flooded by mismatched waves that fail Pass 3's acceptance veto.
+     3. **Steady-Tone Over-Stacking in Full Bank vs Descriptor-Only:** Full-bank `steady_440hz_2s` emitted `25` voices (`12` flute + `13` cow_bell at `150 ms` intervals, creating `6.67 Hz` sidebands), whereas descriptor-only on the exact same `4,076`-wave catalog emitted `8` pure `block.note_block.flute` voices (`LSD = 20.92 dB`, `tail = 0.0%`, `corr = 0.7711`, `chroma = 1.0000`), pointing to Pass 3 gain/overshoot calibration between short-decay cowbell vs sustained flute STFT atoms.
