@@ -18,6 +18,7 @@ public final class CookReport {
     public int skippedMissingObject;
     public int skippedTooLong;
     public int skippedUnreachableSeed;
+    public int skippedDecodeError;
     public int maxSeedAttempt;
     public long esdxBytes;
     public long eswbBytes;
@@ -47,7 +48,8 @@ public final class CookReport {
                 + ", music=" + skippedMusic
                 + ", missing=" + skippedMissingObject
                 + ", tooLong=" + skippedTooLong
-                + ", unreachable=" + skippedUnreachableSeed + "}"
+                + ", unreachable=" + skippedUnreachableSeed
+                + ", decodeError=" + skippedDecodeError + "}"
                 + ", esdxBytes=" + esdxBytes
                 + ", eswbBytes=" + eswbBytes);
     }

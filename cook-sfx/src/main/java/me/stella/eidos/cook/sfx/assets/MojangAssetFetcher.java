@@ -151,16 +151,37 @@ public final class MojangAssetFetcher {
         }
     }
 
+    private static final int HTTP_MAX_ATTEMPTS = 3;
+    private static final long HTTP_INITIAL_BACKOFF_MILLIS = 250L;
+
     private static byte[] httpGet(HttpClient http, String url) throws IOException, InterruptedException {
-        HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofSeconds(15))
-                .GET()
-                .build();
-        HttpResponse<byte[]> resp = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
-        if (resp.statusCode() != 200) {
-            throw new IOException("HTTP " + resp.statusCode() + " fetching " + url);
+        IOException lastFailure = null;
+        for (int attempt = 1; attempt <= HTTP_MAX_ATTEMPTS; attempt++) {
+            HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(Duration.ofSeconds(15))
+                    .GET()
+                    .build();
+            try {
+                HttpResponse<byte[]> resp = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
+                int status = resp.statusCode();
+                if (status == 200) {
+                    return resp.body();
+                }
+                IOException httpEx = new IOException("HTTP " + status + " fetching " + url);
+                boolean retryable = status == 429 || status >= 500;
+                if (!retryable || attempt == HTTP_MAX_ATTEMPTS) {
+                    throw httpEx;
+                }
+                lastFailure = httpEx;
+            } catch (IOException ex) {
+                if (attempt == HTTP_MAX_ATTEMPTS) {
+                    throw ex;
+                }
+                lastFailure = ex;
+            }
+            Thread.sleep(HTTP_INITIAL_BACKOFF_MILLIS * attempt);
         }
-        return resp.body();
+        throw lastFailure != null ? lastFailure : new IOException("Failed fetching " + url);
     }
 
     private static String sha1Hex(byte[] data) {

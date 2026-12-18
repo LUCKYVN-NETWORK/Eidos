@@ -20,6 +20,7 @@
         <cook.sfx.fetch>false</cook.sfx.fetch>
         <cook.sfx.bundle-audio>false</cook.sfx.bundle-audio>
         <cook.sfx.max-seconds>6.0</cook.sfx.max-seconds>
+        <cook.sfx.version></cook.sfx.version>
     </properties>
 
     <dependencies>
@@ -35,6 +36,11 @@
             <groupId>org.jetbrains</groupId>
             <artifactId>annotations</artifactId>
             <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 
@@ -73,6 +79,10 @@
                                 <systemProperty>
                                     <key>cook.sfx.max-seconds</key>
                                     <value>${cook.sfx.max-seconds}</value>
+                                </systemProperty>
+                                <systemProperty>
+                                    <key>cook.sfx.version</key>
+                                    <value>${cook.sfx.version}</value>
                                 </systemProperty>
                             </systemProperties>
                         </configuration>

@@ -9,7 +9,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.RandomAccessFile;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -568,7 +567,11 @@ public final class WaveBankStore implements AutoCloseable {
                 }
             }
             setWaveBit(waveId);
-            persistBitsSidecar();
+            try {
+                persistBitsSidecar();
+            } catch (IOException ex) {
+                logger.log(Level.WARNING, "[Eidos] Failed to persist .eswb.bits sidecar after fetching wave " + waveId, ex);
+            }
             return true;
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
@@ -633,7 +636,7 @@ public final class WaveBankStore implements AutoCloseable {
             return;
         }
 
-        if (Files.isRegularFile(bankPath) && isValidBankHeader(bankPath, index.totalBankBytes())) {
+        if (Files.isRegularFile(bankPath) && isValidBankHeader(bankPath, index.waveCount(), index.totalBankBytes())) {
             loadBitsSidecar();
             this.bankChannel = fetchVanillaAudio
                     ? FileChannel.open(bankPath, StandardOpenOption.READ, StandardOpenOption.WRITE)
@@ -660,7 +663,7 @@ public final class WaveBankStore implements AutoCloseable {
         try (InputStream in = bundledStream) {
             Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
         }
-        if (!isValidBankHeader(tmp, index.totalBankBytes())) {
+        if (!isValidBankHeader(tmp, index.waveCount(), index.totalBankBytes())) {
             Files.deleteIfExists(tmp);
             throw new IOException("Invalid bundled ESWB bank header or length");
         }
@@ -672,10 +675,31 @@ public final class WaveBankStore implements AutoCloseable {
     private void preallocateSparseBank() throws IOException {
         assert bankPath != null;
         Path tmp = bankPath.resolveSibling(bankPath.getFileName().toString() + ".tmp");
-        try (RandomAccessFile raf = new RandomAccessFile(tmp.toFile(), "rw")) {
-            raf.setLength(index.totalBankBytes());
-            raf.seek(0L);
-            raf.write(encodeEswbHeader(index.waveCount(), index.totalBankBytes()));
+        Files.deleteIfExists(tmp);
+        long totalBytes = index.totalBankBytes();
+        try {
+            FileChannel ch;
+            try {
+                ch = FileChannel.open(tmp,
+                        StandardOpenOption.CREATE_NEW,
+                        StandardOpenOption.WRITE,
+                        StandardOpenOption.SPARSE);
+            } catch (UnsupportedOperationException ignored) {
+                ch = FileChannel.open(tmp,
+                        StandardOpenOption.CREATE_NEW,
+                        StandardOpenOption.WRITE);
+            }
+            try (FileChannel channel = ch) {
+                ByteBuffer hdr = ByteBuffer.wrap(encodeEswbHeader(index.waveCount(), totalBytes));
+                long pos = 0L;
+                while (hdr.hasRemaining()) {
+                    pos += channel.write(hdr, pos);
+                }
+                if (totalBytes > EsdxFormat.ESWB_HEADER_BYTES) {
+                    ByteBuffer zero = ByteBuffer.wrap(new byte[]{0});
+                    channel.write(zero, totalBytes - 1L);
+                }
+            }
         } catch (IOException ex) {
             Files.deleteIfExists(tmp);
             throw ex;
@@ -694,9 +718,9 @@ public final class WaveBankStore implements AutoCloseable {
         return buf.array();
     }
 
-    private static boolean isValidBankHeader(Path path, long expectedMinBytes) throws IOException {
+    private static boolean isValidBankHeader(Path path, int expectedWaveCount, long expectedTotalBytes) throws IOException {
         long size = Files.size(path);
-        if (size < EsdxFormat.ESWB_HEADER_BYTES || size < expectedMinBytes) {
+        if (size < EsdxFormat.ESWB_HEADER_BYTES || size < expectedTotalBytes) {
             return false;
         }
         byte[] header = new byte[EsdxFormat.ESWB_HEADER_BYTES];
@@ -716,7 +740,12 @@ public final class WaveBankStore implements AutoCloseable {
         ByteBuffer buf = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
         buf.position(4);
         int version = buf.getInt();
-        return version == EsdxFormat.ESWB_VERSION;
+        int waveCount = buf.getInt();
+        buf.getInt(); // reserved flags
+        long totalBytes = buf.getLong();
+        return version == EsdxFormat.ESWB_VERSION
+                && waveCount == expectedWaveCount
+                && totalBytes == expectedTotalBytes;
     }
 
     private void markAllWavesAvailable() {
@@ -814,12 +843,13 @@ public final class WaveBankStore implements AutoCloseable {
                     continue;
                 }
                 String name = entry.getFileName().toString();
-                boolean isTmp = name.endsWith(".tmp");
+                boolean isOwnTmp = name.startsWith(mcPrefix)
+                        && (name.endsWith(".eswb.tmp") || name.endsWith(".eswb.bits.tmp"));
                 boolean isStaleBank = name.startsWith(mcPrefix)
                         && (name.endsWith(".eswb") || name.endsWith(".eswb.bits"))
                         && !name.equals(keepBank)
                         && !name.equals(keepBits);
-                if (isTmp || isStaleBank) {
+                if (isOwnTmp || isStaleBank) {
                     try {
                         Files.deleteIfExists(entry);
                     } catch (IOException ex) {

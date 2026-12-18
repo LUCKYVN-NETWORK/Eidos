@@ -56,6 +56,9 @@
             <resource>
                 <directory>${maven.multiModuleProjectDirectory}/cook-sfx/out/1.21.4</directory>
                 <targetPath>me/stella/eidos/nms/v1_21_4/sfx</targetPath>
+                <includes>
+                    <include>vanilla.esdx</include>
+                </includes>
             </resource>
         </resources>
         <plugins>

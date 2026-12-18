@@ -10,7 +10,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Objects;
+import java.util.Set;
 import java.util.zip.CRC32;
 
 /**
@@ -49,6 +51,10 @@ public final class EsdxReader {
             throw new IOException("Unsupported ESDX formatVersion: " + formatVersion);
         }
         int analyzerVersion = buf.getInt();
+        if (analyzerVersion != EsdxFormat.ANALYZER_VERSION) {
+            throw new IOException("Unsupported ESDX analyzerVersion: " + analyzerVersion
+                    + " (expected " + EsdxFormat.ANALYZER_VERSION + ")");
+        }
         int gainOrdinal = Byte.toUnsignedInt(buf.get());
         ClientSoundMirror.GainModel[] models = ClientSoundMirror.GainModel.values();
         if (gainOrdinal >= models.length) {
@@ -76,14 +82,30 @@ public final class EsdxReader {
         ByteBuffer wave = null;
         ByteBuffer desc = null;
 
+        long directoryEnd = (long) buf.position() + (long) sectionCount * 20L;
+        Set<Integer> seenTags = new HashSet<>(sectionCount * 2);
+        long[] secStarts = new long[sectionCount];
+        long[] secEnds = new long[sectionCount];
+
         for (int i = 0; i < sectionCount; i++) {
             int tag = buf.getInt();
             long offset = buf.getLong();
             int length = buf.getInt();
             int expectedCrc = buf.getInt();
-            if (offset < 0 || length < 0 || offset + length > bytes.length) {
+            if (!seenTags.add(tag)) {
+                throw new IOException("Duplicate ESDX section tag 0x" + Integer.toHexString(tag));
+            }
+            if (offset < directoryEnd || length < 0 || offset > bytes.length - (long) length) {
                 throw new IOException("Invalid ESDX section bounds for tag 0x" + Integer.toHexString(tag));
             }
+            long end = offset + length;
+            for (int j = 0; j < i; j++) {
+                if (length > 0 && secEnds[j] > secStarts[j] && offset < secEnds[j] && end > secStarts[j]) {
+                    throw new IOException("Overlapping ESDX section ranges for tag 0x" + Integer.toHexString(tag));
+                }
+            }
+            secStarts[i] = offset;
+            secEnds[i] = end;
             CRC32 crc = new CRC32();
             crc.update(bytes, (int) offset, length);
             int actualCrc = (int) crc.getValue();
@@ -124,7 +146,7 @@ public final class EsdxReader {
         byte[] leafFlags = readByteArray(leaf, lfCount);
 
         int wvCount = readCount(wave, -1, "WAVE");
-        byte[] waveSha1 = readByteArray(wave, wvCount * EsdxFormat.SHA1_BYTES);
+        byte[] waveSha1 = readByteArray(wave, checkedMul(wvCount, EsdxFormat.SHA1_BYTES, "waveSha1"));
         long[] waveBankOff = readLongArray(wave, wvCount);
         int[] waveBankLen = readIntArray(wave, wvCount);
         int[] waveSampleRate = readIntArray(wave, wvCount);
@@ -135,15 +157,22 @@ public final class EsdxReader {
         byte[] waveFlags = readByteArray(wave, wvCount);
 
         int dsCount = readCount(desc, wvCount, "DESC");
-        byte[] descPitchInvariant = readByteArray(desc, dsCount * EsdxFormat.PITCH_INVARIANT_BYTES);
+        byte[] descPitchInvariant = readByteArray(desc, checkedMul(dsCount, EsdxFormat.PITCH_INVARIANT_BYTES, "descPitchInvariant"));
         float[] descLogCentroid = readFloatArray(desc, dsCount);
         float[] descLogF0 = readFloatArray(desc, dsCount);
         float[] descDurationMs = readFloatArray(desc, dsCount);
         float[] descAttackMs = readFloatArray(desc, dsCount);
         float[] descT20Ms = readFloatArray(desc, dsCount);
-        byte[] descSpectrum64 = readByteArray(desc, dsCount * EsdxFormat.SPECTRUM_BINS);
-        byte[] descHeadEnv256 = readByteArray(desc, dsCount * EsdxFormat.HEAD_ENV_BYTES);
-        byte[] descFullEnv32 = readByteArray(desc, dsCount * EsdxFormat.FULL_ENV_POINTS);
+        byte[] descSpectrum64 = readByteArray(desc, checkedMul(dsCount, EsdxFormat.SPECTRUM_BINS, "descSpectrum64"));
+        byte[] descHeadEnv256 = readByteArray(desc, checkedMul(dsCount, EsdxFormat.HEAD_ENV_BYTES, "descHeadEnv256"));
+        byte[] descFullEnv32 = readByteArray(desc, checkedMul(dsCount, EsdxFormat.FULL_ENV_POINTS, "descFullEnv32"));
+
+        validateReferentialBounds(
+                evCount, eventFirstLeaf, eventLeafCount, eventTotalWeight,
+                lfCount, leafEventId, leafWaveId, leafVolume, leafPitch, leafAttenuation,
+                wvCount, waveBankOff, waveBankLen, waveSampleRate, waveFrames, wavePeak, waveRmsDb,
+                descLogCentroid, descLogF0, descDurationMs, descAttackMs, descT20Ms
+        );
 
         String sha256 = EsdxWriter.sha256Hex(bytes);
         return new EsdxIndex(
@@ -156,12 +185,91 @@ public final class EsdxReader {
         );
     }
 
+    private static void validateReferentialBounds(int evCount,
+                                                  int[] eventFirstLeaf,
+                                                  int[] eventLeafCount,
+                                                  int[] eventTotalWeight,
+                                                  int lfCount,
+                                                  int[] leafEventId,
+                                                  int[] leafWaveId,
+                                                  float[] leafVolume,
+                                                  float[] leafPitch,
+                                                  int[] leafAttenuation,
+                                                  int wvCount,
+                                                  long[] waveBankOff,
+                                                  int[] waveBankLen,
+                                                  int[] waveSampleRate,
+                                                  int[] waveFrames,
+                                                  float[] wavePeak,
+                                                  float[] waveRmsDb,
+                                                  float[] descLogCentroid,
+                                                  float[] descLogF0,
+                                                  float[] descDurationMs,
+                                                  float[] descAttackMs,
+                                                  float[] descT20Ms) throws IOException {
+        for (int e = 0; e < evCount; e++) {
+            int first = eventFirstLeaf[e];
+            int count = eventLeafCount[e];
+            if (first < 0 || count < 0 || (long) first + (long) count > lfCount) {
+                throw new IOException("Invalid event leaf range at event " + e
+                        + " (first=" + first + ", count=" + count + ", leafCount=" + lfCount + ")");
+            }
+            if (eventTotalWeight[e] < 0) {
+                throw new IOException("Negative event total weight at event " + e);
+            }
+        }
+        for (int l = 0; l < lfCount; l++) {
+            if (leafEventId[l] < 0 || leafEventId[l] >= evCount) {
+                throw new IOException("Leaf " + l + " references out-of-range eventId " + leafEventId[l]);
+            }
+            if (leafWaveId[l] < 0 || leafWaveId[l] >= wvCount) {
+                throw new IOException("Leaf " + l + " references out-of-range waveId " + leafWaveId[l]);
+            }
+            if (!Float.isFinite(leafVolume[l]) || leafVolume[l] < 0.0f) {
+                throw new IOException("Invalid leaf volume multiplier at leaf " + l);
+            }
+            if (!Float.isFinite(leafPitch[l]) || leafPitch[l] < 0.0f) {
+                throw new IOException("Invalid leaf pitch multiplier at leaf " + l);
+            }
+            if (leafAttenuation[l] < 0) {
+                throw new IOException("Negative leaf attenuation distance at leaf " + l);
+            }
+        }
+        for (int w = 0; w < wvCount; w++) {
+            int len = waveBankLen[w];
+            long off = waveBankOff[w];
+            if (len < 0) {
+                throw new IOException("Negative wave bank length at wave " + w);
+            }
+            if (len > 0 && (off < EsdxFormat.ESWB_HEADER_BYTES || off > Long.MAX_VALUE - len)) {
+                throw new IOException("Invalid wave bank offset " + off + " for wave " + w);
+            }
+            if (waveSampleRate[w] < 0 || waveFrames[w] < 0) {
+                throw new IOException("Negative wave audio metadata at wave " + w);
+            }
+            if (!Float.isFinite(wavePeak[w]) || !Float.isFinite(waveRmsDb[w])
+                    || !Float.isFinite(descLogCentroid[w]) || !Float.isFinite(descLogF0[w])
+                    || !Float.isFinite(descDurationMs[w]) || descDurationMs[w] < 0.0f
+                    || !Float.isFinite(descAttackMs[w]) || !Float.isFinite(descT20Ms[w])) {
+                throw new IOException("Non-finite or invalid wave descriptor values at wave " + w);
+            }
+        }
+    }
+
+    private static int checkedMul(int count, int stride, String field) throws IOException {
+        try {
+            return Math.multiplyExact(count, stride);
+        } catch (ArithmeticException ex) {
+            throw new IOException("Integer overflow allocating " + field + " (" + count + " * " + stride + ")", ex);
+        }
+    }
+
     private static String[] decodeStrs(ByteBuffer buf) throws IOException {
         if (buf.remaining() < 4) {
             throw new IOException("Truncated STRS section");
         }
         int count = buf.getInt();
-        if (count < 0 || buf.remaining() < (long) (count + 1) * 4L) {
+        if (count < 0 || count == Integer.MAX_VALUE || buf.remaining() < ((long) count + 1L) * 4L) {
             throw new IOException("Invalid STRS count: " + count);
         }
         int[] offsets = readIntArray(buf, count + 1);

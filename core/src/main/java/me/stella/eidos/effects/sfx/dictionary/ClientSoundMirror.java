@@ -7,6 +7,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -192,6 +193,14 @@ public final class ClientSoundMirror {
     private static final double KAISER_BETA = 6.5d;
     private static final double KAISER_INV_I0 = 1.0d / besselI0(KAISER_BETA);
     private static final int POLYPHASE_PHASES = 256;
+    private static final int MAX_POLYPHASE_CACHE_ENTRIES = 32;
+    private static final Object POLYPHASE_CACHE_LOCK = new Object();
+    private static final Map<Long, double[][]> POLYPHASE_CACHE = new LinkedHashMap<>(MAX_POLYPHASE_CACHE_ENTRIES, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Long, double[][]> eldest) {
+            return size() > MAX_POLYPHASE_CACHE_ENTRIES;
+        }
+    };
 
     private ClientSoundMirror() {
     }
@@ -665,10 +674,12 @@ public final class ClientSoundMirror {
     }
 
     private static float[] resampleKaiserPolyphase(float[] input, int inLen, double step, int outLen) {
-        double cutoff = step > 1.0d ? (0.90d / step) : 0.96d;
+        double rawCutoff = step > 1.0d ? (0.90d / step) : 0.96d;
+        long qCutoff = Math.max(1L, Math.round(rawCutoff * 4096.0d));
+        double cutoff = qCutoff / 4096.0d;
         int halfWidth = Math.min(96, Math.max(12, (int) Math.ceil(12.0d / cutoff)));
         int taps = halfWidth * 2 + 1;
-        double[][] phases = buildPolyphaseBank(cutoff, halfWidth, taps);
+        double[][] phases = getOrBuildPolyphaseBank(qCutoff, cutoff, halfWidth, taps);
 
         float[] out = new float[outLen];
         for (int i = 0; i < outLen; i++) {
@@ -696,6 +707,25 @@ public final class ClientSoundMirror {
             out[i] = (float) Math.max(-1.0d, Math.min(1.0d, sample));
         }
         return out;
+    }
+
+    private static double[][] getOrBuildPolyphaseBank(long qCutoff, double cutoff, int halfWidth, int taps) {
+        long key = (qCutoff << 16) | (halfWidth & 0xFFFFL);
+        synchronized (POLYPHASE_CACHE_LOCK) {
+            double[][] cached = POLYPHASE_CACHE.get(key);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        double[][] built = buildPolyphaseBank(cutoff, halfWidth, taps);
+        synchronized (POLYPHASE_CACHE_LOCK) {
+            double[][] existing = POLYPHASE_CACHE.get(key);
+            if (existing != null) {
+                return existing;
+            }
+            POLYPHASE_CACHE.put(key, built);
+            return built;
+        }
     }
 
     private static double[][] buildPolyphaseBank(double cutoff, int halfWidth, int taps) {

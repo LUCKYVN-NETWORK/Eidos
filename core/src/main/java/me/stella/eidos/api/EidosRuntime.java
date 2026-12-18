@@ -124,9 +124,12 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
                 config.defaultEffectExecutionMode(), config.maxSoundsPerTick()
         );
         this.sfxRegistry = new SfxRegistry();
+        VanillaSoundDictionary soundDictionary = new VanillaSoundDictionary(
+                bridge.soundAssets(), sfxCacheDirectory, config.sfx(), executor,
+                System::currentTimeMillis, logger, platformVersion.versionString());
         this.sfxDispatcher = new PacketSfxDispatcher(
                 bridge, spatialIndex, executor, trafficShaper, logger,
-                sfxRegistry, config.sfx(), sfxDirectory, sfxCacheDirectory, System::currentTimeMillis, false
+                sfxRegistry, config.sfx(), sfxDirectory, soundDictionary, System::currentTimeMillis, false
         );
         this.particleDispatcher = new PacketParticleDispatcher(
                 bridge, spatialIndex, executor, frameCoordinator, trafficShaper,

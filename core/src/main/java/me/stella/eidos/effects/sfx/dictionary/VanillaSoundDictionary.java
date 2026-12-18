@@ -31,6 +31,7 @@ public final class VanillaSoundDictionary implements AutoCloseable {
     private final @Nullable EngineExecutor executor;
     private final LongSupplier clockMillis;
     private final Logger logger;
+    private final @Nullable String expectedMcVersion;
 
     private final Object initLock = new Object();
     private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -44,12 +45,25 @@ public final class VanillaSoundDictionary implements AutoCloseable {
                                   @Nullable EngineExecutor executor,
                                   LongSupplier clockMillis,
                                   Logger logger) {
+        this(assetSource, cacheDir, config, executor, clockMillis, logger, null);
+    }
+
+    public VanillaSoundDictionary(SoundAssetSource assetSource,
+                                  @Nullable Path cacheDir,
+                                  SfxConfig config,
+                                  @Nullable EngineExecutor executor,
+                                  LongSupplier clockMillis,
+                                  Logger logger,
+                                  @Nullable String expectedMcVersion) {
         this.assetSource = Objects.requireNonNull(assetSource, "assetSource cannot be null");
         this.cacheDir = cacheDir;
         this.config = Objects.requireNonNull(config, "config cannot be null");
         this.executor = executor;
         this.clockMillis = Objects.requireNonNull(clockMillis, "clockMillis cannot be null");
         this.logger = Objects.requireNonNull(logger, "logger cannot be null");
+        this.expectedMcVersion = (expectedMcVersion == null || expectedMcVersion.isBlank())
+                ? null
+                : expectedMcVersion.trim();
     }
 
     /**
@@ -67,6 +81,7 @@ public final class VanillaSoundDictionary implements AutoCloseable {
         this.executor = null;
         this.clockMillis = Objects.requireNonNull(clockMillis, "clockMillis cannot be null");
         this.logger = Objects.requireNonNull(logger, "logger cannot be null");
+        this.expectedMcVersion = null;
         this.index = Objects.requireNonNull(index, "index cannot be null");
         this.bankStore = Objects.requireNonNull(bankStore, "bankStore cannot be null");
         this.initialized = true;
@@ -104,23 +119,41 @@ public final class VanillaSoundDictionary implements AutoCloseable {
                     }
                     loaded = EsdxReader.read(in);
                 }
-                InputStream bankStream = assetSource.openBundledBank();
-                WaveBankStore store = new WaveBankStore(
-                        loaded,
-                        cacheDir,
-                        bankStream,
-                        config.fetchVanillaAudio(),
-                        config.dictionaryFetchMode(),
-                        config.dictionaryCdnBaseUrl(),
-                        config.l1CacheBytes(),
-                        config.l2CacheBytes(),
-                        config.idleEvictMillis(),
-                        executor,
-                        clockMillis,
-                        logger
-                );
+                String requiredVersion = expectedMcVersion;
+                if (requiredVersion == null) {
+                    String sourceVer = assetSource.mcVersion();
+                    if (sourceVer != null && !sourceVer.isBlank() && !"none".equalsIgnoreCase(sourceVer.trim())) {
+                        requiredVersion = sourceVer.trim();
+                    }
+                }
+                if (requiredVersion != null && !requiredVersion.equals(loaded.mcVersion())) {
+                    logger.warning("[Eidos] Vanilla SFX dictionary MC version mismatch (expected=" + requiredVersion
+                            + ", loaded=" + loaded.mcVersion() + "); falling back to basic palette.");
+                    this.index = null;
+                    this.bankStore = null;
+                    this.initialized = true;
+                    return false;
+                }
+                WaveBankStore store;
+                try (InputStream bankStream = assetSource.openBundledBank()) {
+                    store = new WaveBankStore(
+                            loaded,
+                            cacheDir,
+                            bankStream,
+                            config.fetchVanillaAudio(),
+                            config.dictionaryFetchMode(),
+                            config.dictionaryCdnBaseUrl(),
+                            config.l1CacheBytes(),
+                            config.l2CacheBytes(),
+                            config.idleEvictMillis(),
+                            executor,
+                            clockMillis,
+                            logger
+                    );
+                }
                 if (closed.get()) {
                     store.close();
+                    this.initialized = true;
                     return false;
                 }
                 this.index = loaded;
@@ -171,9 +204,13 @@ public final class VanillaSoundDictionary implements AutoCloseable {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
-        WaveBankStore store = this.bankStore;
-        this.bankStore = null;
-        this.index = null;
+        WaveBankStore store;
+        synchronized (initLock) {
+            store = this.bankStore;
+            this.bankStore = null;
+            this.index = null;
+            this.initialized = true;
+        }
         if (store != null) {
             store.close();
         }

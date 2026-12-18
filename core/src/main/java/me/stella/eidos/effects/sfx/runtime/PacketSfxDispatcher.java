@@ -68,7 +68,7 @@ import java.util.stream.Stream;
 /**
  * Engine-only runtime dispatcher for Fourier-compiled SFX sequences.
  * <p>
- * Compilation runs asynchronously on {@link ExecutionMode#ASYNC} under a bounded CPU semaphore, while
+ * Compilation runs on {@link ExecutionMode#VIRTUAL} under a bounded CPU semaphore, while
  * playback advances on a central single-flight monotonic 50 ms cursor delivering at most one coalesced packet
  * bundle per viewer per tick across all simultaneous playbacks.
  */
@@ -95,6 +95,7 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
         private final @Nullable Set<UUID> targetPlayers;
         private final long startedAtMillis;
         private int nextTick;
+        private @Nullable Map<Long, Optional<DictionarySfxCompiler.RevoicedHit>> revoiceCache;
 
         private ActivePlayback(long playbackId,
                                ScopeId owner,
@@ -234,6 +235,7 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final AtomicSlot<TaskHandle<?>> fallbackTask = AtomicSlot.empty();
     private final Object tickLock = new Object();
+    private final Object liveVoicesLock = new Object();
 
     private final LongAdder dispatchedFrames = new LongAdder();
     private final LongAdder dispatchedPackets = new LongAdder();
@@ -426,7 +428,7 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
                 });
     }
 
-    /** Scope-owned directory load executed on {@link ExecutionMode#ASYNC} with claim-then-check cancellation. */
+    /** Scope-owned directory load executed on {@link ExecutionMode#VIRTUAL} with claim-then-check cancellation. */
     public CompletableFuture<SfxLoadReport> loadDirectory(ScopeId owner,
                                                           BooleanSupplier scopeOpenCheck,
                                                           Path directory) {
@@ -449,7 +451,7 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
                 .whenComplete((ignored, ex) -> registry.endLoad(token));
     }
 
-    /** Scope-owned single-file load executed on {@link ExecutionMode#ASYNC} with claim-then-check cancellation. */
+    /** Scope-owned single-file load executed on {@link ExecutionMode#VIRTUAL} with claim-then-check cancellation. */
     public CompletableFuture<SfxId> loadFile(ScopeId owner,
                                              BooleanSupplier scopeOpenCheck,
                                              Path file,
@@ -473,7 +475,7 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
         }
 
         try {
-            CompletableFuture<SfxId> future = executor.supply(ExecutionMode.ASYNC, () -> {
+            CompletableFuture<SfxId> future = executor.supply(ExecutionMode.VIRTUAL, () -> {
                 if (!running || token.isCancelled() || !scopeOpenCheck.getAsBoolean()) {
                     throw new CancellationException("SFX load cancelled");
                 }
@@ -498,7 +500,7 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
                                                                      boolean replaceRuntime) {
         CompletableFuture<List<ScanCandidate>> scanFuture;
         try {
-            scanFuture = executor.supply(ExecutionMode.ASYNC, () -> {
+            scanFuture = executor.supply(ExecutionMode.VIRTUAL, () -> {
                 if (!running || token.isCancelled()) {
                     return List.<ScanCandidate>of();
                 }
@@ -526,7 +528,7 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
             List<CompletableFuture<CompileOutcome>> fileFutures = new ArrayList<>(candidates.size());
             for (ScanCandidate candidate : candidates) {
                 try {
-                    CompletableFuture<CompileOutcome> cf = executor.supply(ExecutionMode.ASYNC, () -> {
+                    CompletableFuture<CompileOutcome> cf = executor.supply(ExecutionMode.VIRTUAL, () -> {
                         if (!running || token.isCancelled()) {
                             return new CompileOutcome(candidate.id(), candidate.relativePath(), null, null, true);
                         }
@@ -942,7 +944,12 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
             long now = clockMillis.getAsLong();
             PlayerSpatialIndex.WorldSpatialSnapshot snapshot = spatialIndex.snapshot();
             Map<UUID, PlayerSnapshot> players = snapshot.byPlayer();
-            liveVoices.keySet().retainAll(players.keySet());
+            synchronized (liveVoicesLock) {
+                if (!running) {
+                    return;
+                }
+                liveVoices.keySet().retainAll(players.keySet());
+            }
 
             Map<UUID, List<CandidateVoice>> perViewerCandidates = players.isEmpty()
                     ? Collections.emptyMap()
@@ -999,6 +1006,9 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
             boolean anyDelivered = false;
 
             for (Map.Entry<UUID, List<CandidateVoice>> entry : perViewerCandidates.entrySet()) {
+                if (!running) {
+                    break;
+                }
                 UUID viewerId = entry.getKey();
                 PlayerSnapshot pt = players.get(viewerId);
                 if (pt == null || pt.connectionHandle() == null || !bridge.isHandleConnected(pt.connectionHandle())) {
@@ -1010,11 +1020,22 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
                     continue;
                 }
 
-                LiveVoiceTracker tracker = liveVoices.computeIfAbsent(viewerId, ignored -> new LiveVoiceTracker());
-                tracker.pruneExpired(now);
+                int currentLiveCount;
+                synchronized (liveVoicesLock) {
+                    if (!running || !bridge.isHandleConnected(handle) || spatialIndex.point(viewerId) == null) {
+                        continue;
+                    }
+                    LiveVoiceTracker existing = liveVoices.get(viewerId);
+                    if (existing != null) {
+                        existing.pruneExpired(now);
+                        currentLiveCount = existing.size();
+                    } else {
+                        currentLiveCount = 0;
+                    }
+                }
 
                 ViewerBackpressure.CongestionLevel level = trafficShaper.backpressure().levelForHandle(handle);
-                List<CandidateVoice> selected = selectVoicesForViewer(candidates, level, tracker.size());
+                List<CandidateVoice> selected = selectVoicesForViewer(candidates, level, currentLiveCount);
                 if (selected.isEmpty()) {
                     continue;
                 }
@@ -1043,9 +1064,15 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
 
                 if (trafficShaper.tryDeliverPreCoalesced(
                         viewerId, handle, coalesced.chunks(), packets.size(), coalesced.estimatedBytes(), bundlePriority)) {
-                    for (int i = 0; i < selected.size(); i++) {
-                        CandidateVoice cv = selected.get(i);
-                        tracker.record(now + Math.max(20L, cv.sourceDurationMillis));
+                    synchronized (liveVoicesLock) {
+                        if (running && bridge.isHandleConnected(handle) && spatialIndex.point(viewerId) != null) {
+                            LiveVoiceTracker tracker = liveVoices.computeIfAbsent(viewerId, ignored -> new LiveVoiceTracker());
+                            tracker.pruneExpired(now);
+                            for (int i = 0; i < selected.size(); i++) {
+                                CandidateVoice cv = selected.get(i);
+                                tracker.record(now + Math.max(20L, cv.sourceDurationMillis));
+                            }
+                        }
                     }
                     dispatchedPackets.add(packets.size());
                     anyDelivered = true;
@@ -1080,7 +1107,7 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
             int start = compiled.tickStart(t);
             int end = compiled.tickEnd(t);
             for (int v = start; v < end; v++) {
-                VoiceSpec spec = resolveVoiceSpec(compiled, v, request);
+                VoiceSpec spec = resolveVoiceSpec(pb, compiled, v, request);
                 if (spec == null) {
                     continue;
                 }
@@ -1148,7 +1175,7 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
             int start = compiled.tickStart(t);
             int end = compiled.tickEnd(t);
             for (int v = start; v < end; v++) {
-                VoiceSpec spec = resolveVoiceSpec(compiled, v, request);
+                VoiceSpec spec = resolveVoiceSpec(pb, compiled, v, request);
                 if (spec == null) {
                     continue;
                 }
@@ -1179,7 +1206,10 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
                                            PlayerSpatialIndex.WorldSpatialSnapshot snapshot,
                                            Map<UUID, PlayerSnapshot> players) {
         if (pb.mode == PlaybackMode.AREA) {
-            double effectiveRange = Math.min(pb.range, pb.compiled.maxAudibleRadius(pb.request.volumeScale()));
+            boolean pitchShifted = Math.abs(pb.request.pitchShiftSemitones()) >= 1e-4f;
+            double effectiveRange = pitchShifted
+                    ? pb.range
+                    : Math.min(pb.range, pb.compiled.maxAudibleRadius(pb.request.volumeScale()));
             if (!(effectiveRange > 0.0d) || pb.worldId == null) {
                 return List.of();
             }
@@ -1212,7 +1242,7 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
         return recipients;
     }
 
-    private @Nullable VoiceSpec resolveVoiceSpec(CompiledSfx compiled, int voiceIdx, SfxRequest request) {
+    private @Nullable VoiceSpec resolveVoiceSpec(ActivePlayback pb, CompiledSfx compiled, int voiceIdx, SfxRequest request) {
         float effectiveVol = compiled.volume(voiceIdx) * request.volumeScale();
         if (!(effectiveVol > 0.0f) || !Float.isFinite(effectiveVol)) {
             return null;
@@ -1250,8 +1280,8 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
             }
             EsdxIndex idx = dictionary != null ? dictionary.index() : null;
             int origWaveId = idx != null && variantId < idx.leafCount() ? idx.leafWaveId(variantId) : -1;
-            DictionarySfxCompiler.RevoicedHit hit = DictionarySfxCompiler.revoice(
-                    idx, origWaveId, compiled.baseFreqHz(voiceIdx) * shiftFactor, config.subtitlePenalty());
+            double targetFreqHz = compiled.baseFreqHz(voiceIdx) * shiftFactor;
+            DictionarySfxCompiler.RevoicedHit hit = resolveRevoicedCached(pb, idx, origWaveId, targetFreqHz);
             if (hit == null) {
                 return null;
             }
@@ -1301,6 +1331,30 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
                 durMs,
                 16.0d * Math.max(1.0d, effectiveVol)
         );
+    }
+
+    private @Nullable DictionarySfxCompiler.RevoicedHit resolveRevoicedCached(ActivePlayback pb,
+                                                                              @Nullable EsdxIndex idx,
+                                                                              int origWaveId,
+                                                                              double targetFreqHz) {
+        if (idx == null || !(targetFreqHz > 0.0d)) {
+            return null;
+        }
+        int qFreq = (int) Math.round(12.0d * (Math.log(targetFreqHz) / Math.log(2.0d)) * 32.0d);
+        long key = ((long) origWaveId << 32) | (qFreq & 0xFFFFFFFFL);
+        Map<Long, Optional<DictionarySfxCompiler.RevoicedHit>> cache = pb.revoiceCache;
+        if (cache == null) {
+            cache = new HashMap<>(8);
+            pb.revoiceCache = cache;
+        }
+        Optional<DictionarySfxCompiler.RevoicedHit> cached = cache.get(key);
+        if (cached != null) {
+            return cached.orElse(null);
+        }
+        DictionarySfxCompiler.RevoicedHit computed = DictionarySfxCompiler.revoice(
+                idx, origWaveId, targetFreqHz, config.subtitlePenalty());
+        cache.put(key, Optional.ofNullable(computed));
+        return computed;
     }
 
     private List<CandidateVoice> selectVoicesForViewer(List<CandidateVoice> candidates,
@@ -1360,7 +1414,9 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
         if (playerId == null) {
             return;
         }
-        liveVoices.remove(playerId);
+        synchronized (liveVoicesLock) {
+            liveVoices.remove(playerId);
+        }
         for (ActivePlayback pb : activePlaybacks.values()) {
             if (pb.targetPlayers != null && pb.targetPlayers.remove(playerId) && pb.targetPlayers.isEmpty()) {
                 activePlaybacks.remove(pb.playbackId, pb);
@@ -1374,7 +1430,9 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
         tickAligned = false;
         fallbackTask.cleanupAndClear(TaskHandle::cancel);
         activePlaybacks.clear();
-        liveVoices.clear();
+        synchronized (liveVoicesLock) {
+            liveVoices.clear();
+        }
         registry.clear();
         if (dictionary != null) {
             dictionary.close();

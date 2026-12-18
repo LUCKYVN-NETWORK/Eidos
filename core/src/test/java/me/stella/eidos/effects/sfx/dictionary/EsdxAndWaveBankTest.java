@@ -119,11 +119,13 @@ class EsdxAndWaveBankTest {
         Files.createDirectories(cacheDir);
         Path staleSameMc = cacheDir.resolve("1.21.4-0000000000000000.eswb");
         Path staleSameBits = cacheDir.resolve("1.21.4-0000000000000000.eswb.bits");
-        Path staleTmp = cacheDir.resolve("partial.eswb.tmp");
+        Path staleTmp = cacheDir.resolve("1.21.4-partial.eswb.tmp");
+        Path unrelatedTmp = cacheDir.resolve("unrelated.tmp");
         Path otherMc = cacheDir.resolve("1.21.11-keepme.eswb");
         Files.writeString(staleSameMc, "stale");
         Files.writeString(staleSameBits, "stale-bits");
         Files.writeString(staleTmp, "tmp");
+        Files.writeString(unrelatedTmp, "keep-tmp");
         Files.writeString(otherMc, "other-version");
 
         AtomicLong clock = new AtomicLong(10_000L);
@@ -144,7 +146,8 @@ class EsdxAndWaveBankTest {
 
         assertFalse(Files.exists(staleSameMc), "Stale same-version .eswb must be deleted");
         assertFalse(Files.exists(staleSameBits), "Stale same-version .eswb.bits must be deleted");
-        assertFalse(Files.exists(staleTmp), "Leftover *.tmp must be deleted");
+        assertFalse(Files.exists(staleTmp), "Leftover same-version *.eswb.tmp must be deleted");
+        assertTrue(Files.exists(unrelatedTmp), "Unrelated *.tmp must not be touched");
         assertTrue(Files.exists(otherMc), "Other-version .eswb should not be touched");
 
         Path bankPath = store.bankPath();

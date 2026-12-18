@@ -57,6 +57,9 @@ public final class MinimalJson {
             Object val = parseValue();
             map.put(key, val);
             skipWs();
+            if (pos >= src.length()) {
+                throw new IllegalStateException("Unterminated JSON object");
+            }
             char next = src.charAt(pos++);
             if (next == '}') {
                 return map;
@@ -79,6 +82,9 @@ public final class MinimalJson {
         while (pos < src.length()) {
             list.add(parseValue());
             skipWs();
+            if (pos >= src.length()) {
+                throw new IllegalStateException("Unterminated JSON array");
+            }
             char next = src.charAt(pos++);
             if (next == ']') {
                 return list;
@@ -99,6 +105,9 @@ public final class MinimalJson {
                 return sb.toString();
             }
             if (c == '\\') {
+                if (pos >= src.length()) {
+                    throw new IllegalStateException("Unterminated JSON escape");
+                }
                 char esc = src.charAt(pos++);
                 switch (esc) {
                     case '"', '\\', '/' -> sb.append(esc);
@@ -108,6 +117,9 @@ public final class MinimalJson {
                     case 'r' -> sb.append('\r');
                     case 't' -> sb.append('\t');
                     case 'u' -> {
+                        if (pos + 4 > src.length()) {
+                            throw new IllegalStateException("Truncated \\u escape");
+                        }
                         String hex = src.substring(pos, pos + 4);
                         sb.append((char) Integer.parseInt(hex, 16));
                         pos += 4;

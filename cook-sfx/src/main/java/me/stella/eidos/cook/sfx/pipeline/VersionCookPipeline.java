@@ -38,6 +38,9 @@ import java.util.TreeMap;
  */
 public final class VersionCookPipeline {
 
+    private record DecodedWaveMeta(int sampleRate, int channels, int frameCount) {
+    }
+
     private record TempLeaf(
             String eventKey,
             String waveSha1,
@@ -70,6 +73,9 @@ public final class VersionCookPipeline {
         Path eswbOut = outVerDir.resolve("vanilla.eswb");
 
         if (!options.force() && !options.report() && isOutputUpToDate(esdxOut, eswbOut, options.bundleAudio(), spec)) {
+            if (!options.bundleAudio()) {
+                Files.deleteIfExists(eswbOut);
+            }
             System.out.println("[cook-sfx] " + spec.mcVersion() + ": up-to-date -> "
                     + options.cookDir().relativize(esdxOut));
             return null;
@@ -120,7 +126,8 @@ public final class VersionCookPipeline {
         sortedEventKeys.sort(String::compareTo);
 
         Map<String, byte[]> waveRawBytes = new TreeMap<>();
-        Map<String, ClientDecodedWave> waveDecoded = new HashMap<>();
+        Map<String, Integer> waveByteLengths = new HashMap<>();
+        Map<String, DecodedWaveMeta> waveMeta = new HashMap<>();
         Map<String, WaveDescriptorExtractor.ExtractedDescriptor> waveDescriptors = new HashMap<>();
 
         List<TempLeaf> resolvedLeaves = new ArrayList<>();
@@ -163,24 +170,35 @@ public final class VersionCookPipeline {
                 }
 
                 String sha1Hex = obj.hash().toLowerCase(Locale.ROOT);
-                ClientDecodedWave decoded = waveDecoded.get(sha1Hex);
-                if (decoded == null) {
+                DecodedWaveMeta meta = waveMeta.get(sha1Hex);
+                if (meta == null) {
                     byte[] ogg = MojangAssetFetcher.resolveObjectBytes(sha1Hex, localRoots, cacheRoot, fetch, http);
                     if (ogg == null) {
                         report.skippedMissingObject++;
                         continue;
                     }
-                    decoded = OggVorbisDecoderSupport.decodeClientNative(ogg, () -> false);
+                    ClientDecodedWave decoded;
+                    try {
+                        decoded = OggVorbisDecoderSupport.decodeClientNative(ogg, () -> false);
+                    } catch (Throwable decodeFailure) {
+                        report.skippedDecodeError++;
+                        continue;
+                    }
                     double durSec = (double) decoded.frameCount() / decoded.sampleRate();
                     if (durSec > maxSeconds) {
                         report.skippedTooLong++;
                         continue;
                     }
-                    waveRawBytes.put(sha1Hex, ogg);
-                    waveDecoded.put(sha1Hex, decoded);
-                    waveDescriptors.put(sha1Hex, WaveDescriptorExtractor.extract(decoded));
+                    WaveDescriptorExtractor.ExtractedDescriptor extracted = WaveDescriptorExtractor.extract(decoded);
+                    meta = new DecodedWaveMeta(decoded.sampleRate(), decoded.channels(), decoded.frameCount());
+                    waveByteLengths.put(sha1Hex, ogg.length);
+                    if (bundleAudio) {
+                        waveRawBytes.put(sha1Hex, ogg);
+                    }
+                    waveMeta.put(sha1Hex, meta);
+                    waveDescriptors.put(sha1Hex, extracted);
                 } else {
-                    double durSec = (double) decoded.frameCount() / decoded.sampleRate();
+                    double durSec = (double) meta.frameCount() / meta.sampleRate();
                     if (durSec > maxSeconds) {
                         report.skippedTooLong++;
                         continue;
@@ -195,7 +213,7 @@ public final class VersionCookPipeline {
                 }
                 report.maxSeedAttempt = Math.max(report.maxSeedAttempt, attempt);
 
-                if (decoded.channels() > 1) {
+                if (meta.channels() > 1) {
                     stereoPresent = true;
                 }
                 byte leafFlags = 0;
@@ -320,13 +338,13 @@ public final class VersionCookPipeline {
             byte[] shaBytes = HexFormat.of().parseHex(sha);
             System.arraycopy(shaBytes, 0, waveSha1, w * EsdxFormat.SHA1_BYTES, EsdxFormat.SHA1_BYTES);
 
-            byte[] raw = waveRawBytes.get(sha);
-            ClientDecodedWave dec = waveDecoded.get(sha);
+            int rawLen = waveByteLengths.get(sha);
+            DecodedWaveMeta dec = waveMeta.get(sha);
             WaveDescriptorExtractor.ExtractedDescriptor desc = waveDescriptors.get(sha);
 
             waveBankOff[w] = bankCursor;
-            waveBankLen[w] = raw.length;
-            bankCursor += raw.length;
+            waveBankLen[w] = rawLen;
+            bankCursor += rawLen;
 
             waveRate[w] = dec.sampleRate();
             waveChannels[w] = (byte) Math.min(255, dec.channels());
@@ -395,16 +413,18 @@ public final class VersionCookPipeline {
                 descHead,
                 descFull
         );
+        if (bundleAudio) {
+            report.eswbBytes = WaveBankWriter.write(eswbOut, sortedWaves, waveRawBytes, bankCursor);
+        } else {
+            Files.deleteIfExists(eswbOut);
+            report.eswbBytes = 0L;
+        }
         EsdxWriter.write(index, esdxOut);
 
         report.eventCount = evCount;
         report.leafCount = lfCount;
         report.waveCount = wvCount;
         report.esdxBytes = Files.size(esdxOut);
-
-        if (bundleAudio) {
-            report.eswbBytes = WaveBankWriter.write(eswbOut, sortedWaves, waveRawBytes, bankCursor);
-        }
         return report;
     }
 

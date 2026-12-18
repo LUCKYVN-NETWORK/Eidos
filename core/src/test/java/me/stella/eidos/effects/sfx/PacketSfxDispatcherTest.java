@@ -2,6 +2,11 @@ package me.stella.eidos.effects.sfx;
 
 import me.stella.eidos.api.ScopeId;
 import me.stella.eidos.effects.hud.BossBarPatch;
+import me.stella.eidos.effects.sfx.dictionary.ClientSoundMirror;
+import me.stella.eidos.effects.sfx.dictionary.EsdxIndex;
+import me.stella.eidos.effects.sfx.dictionary.SyntheticDictionaryFixtures;
+import me.stella.eidos.effects.sfx.dictionary.VanillaSoundDictionary;
+import me.stella.eidos.effects.sfx.dictionary.WaveBankStore;
 import me.stella.eidos.effects.sfx.dsp.CompiledSfx;
 import me.stella.eidos.effects.sfx.dsp.SfxInstrument;
 import me.stella.eidos.effects.sfx.dsp.SfxInstrumentPalette;
@@ -451,5 +456,73 @@ class PacketSfxDispatcherTest {
         limited.shutdown();
         assertEquals(0, limited.activePlaybacks());
         assertFalse(limited.has(seq));
+    }
+
+    @Test
+    void pitchShiftedDictionaryAreaPlaybackUsesConservativeRangeAndMemoizesRevoice() throws Exception {
+        SyntheticDictionaryFixtures.DictionaryBundle bundle =
+                SyntheticDictionaryFixtures.buildRichSyntheticDictionary("1.21.11");
+        EsdxIndex index = bundle.index();
+        AtomicLong dictClock = new AtomicLong(1_000L);
+        try (WaveBankStore store = new WaveBankStore(
+                index, null, null, false, WaveBankStore.FetchMode.LAZY,
+                WaveBankStore.DEFAULT_CDN_BASE_URL, 0L, 0L, 60_000L, null,
+                dictClock::get, Logger.getLogger("RevoiceRange"))) {
+            VanillaSoundDictionary dict = new VanillaSoundDictionary(
+                    index, store, SfxConfig.defaults(), dictClock::get, Logger.getLogger("RevoiceDict"));
+            PacketSfxDispatcher dictDispatcher = new PacketSfxDispatcher(
+                    bridge, spatialIndex, engine, shaper, Logger.getLogger("RevoiceDisp"),
+                    registry, SfxConfig.defaults(), null, dict, clock::get, false);
+
+            // Place viewer at 20 blocks (> 16 block attenuation of original harp leaf 1, <= 24 block attenuation of revoiced chime/flute!)
+            Map<UUID, PlayerSnapshot> snap = new HashMap<>();
+            UUID viewerAt20 = addViewer(snap, 20, 64, 0);
+            spatialIndex.setSnapshot(snap);
+
+            // Compiled voice on harp leaf 1 (attenuationDistance=16, pitchMul=0.8, baseFreq=440 Hz, packetPitch=2.0 -> effPitch=1.6)
+            int harpLeaf = 1; // attenuation 16
+            assertEquals(16, index.leafAttenuationDistance(harpLeaf));
+            CompiledSfx compiled = new CompiledSfx(
+                    SfxId.shared("revoice_range"), 150L, 2, -6.0f, "sha-rr",
+                    CompiledSfx.ANALYZER_VERSION, 1L, SfxInstrumentPalette.vanillaHybrid(),
+                    index.sha256(), false,
+                    new int[]{0, 1, 2},
+                    new byte[]{2, 2},
+                    new int[]{harpLeaf, harpLeaf},
+                    new String[]{index.eventKey(index.leafEventId(harpLeaf)), index.eventKey(index.leafEventId(harpLeaf))},
+                    new int[]{16, 16},
+                    new int[]{200, 200},
+                    new float[]{index.leafPitchMultiplier(harpLeaf), index.leafPitchMultiplier(harpLeaf)},
+                    new float[]{index.leafVolumeMultiplier(harpLeaf), index.leafVolumeMultiplier(harpLeaf)},
+                    new float[]{660.0f, 660.0f},
+                    new float[]{ClientSoundMirror.packetPitch(1.6f, index.leafPitchMultiplier(harpLeaf)),
+                            ClientSoundMirror.packetPitch(1.6f, index.leafPitchMultiplier(harpLeaf))},
+                    new float[]{1.0f, 1.0f},
+                    new byte[]{90, 90},
+                    new float[]{0.9f, 0.9f},
+                    new long[]{index.leafSeed(harpLeaf), index.leafSeed(harpLeaf)}
+            );
+            SfxRegistry.LoadToken tok = registry.beginLoad(ScopeId.RUNTIME);
+            registry.publish(tok, compiled);
+            registry.endLoad(tok);
+
+            // +12 semitones forces revoice (1.6 * 2.0 = 3.2 > 2.0) to chime (1320 Hz, attenuationDistance=24 -> reaches 20 blocks!)
+            dictDispatcher.dispense(world, 0, 64, 0,
+                    SfxRequest.of("eidos:revoice_range").withPitchShift(12.0f), 32.0);
+            dictDispatcher.tickNow();
+            clock.addAndGet(50L);
+            dictDispatcher.tickNow();
+
+            assertEquals(2, fakeBridge.flattenedPacketsFor(viewerAt20).size(),
+                    "Viewer at 20 blocks must receive revoiced chime (attenuation 24) across both ticks");
+            assertTrue(bridge.detailedSounds.stream().allMatch(s -> "eidos:synth.chime".equals(s.key())));
+
+            // Departing player & shutdown must never resurrect liveVoices
+            dictDispatcher.forgetPlayer(viewerAt20);
+            spatialIndex.setSnapshot(Map.of());
+            dictDispatcher.tickNow();
+            dictDispatcher.shutdown();
+            assertEquals(0, dictDispatcher.activePlaybacks());
+        }
     }
 }
