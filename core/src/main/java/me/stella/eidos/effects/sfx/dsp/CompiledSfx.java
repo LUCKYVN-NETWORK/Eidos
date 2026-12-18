@@ -17,7 +17,7 @@ import java.util.Objects;
 @ApiStatus.Internal
 public final class CompiledSfx {
 
-    public static final int ANALYZER_VERSION = 1;
+    public static final int ANALYZER_VERSION = 2;
     public static final long TICK_MILLIS = 50L;
 
     private final SfxId id;

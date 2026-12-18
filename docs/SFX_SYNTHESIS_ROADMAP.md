@@ -64,7 +64,7 @@ This internal architectural document captures the multi-phase technical design, 
    - Resident heap SoA (~3.5 MB) + L1 `32 MB` byte-weighted LRU of native `short[]` `ClientDecodedWave`s (single-flight decoded) + L2 `16 MB` byte-weighted LRU of pitched 24 kHz STFT atoms + zero-timer idle eviction from `PacketSfxDispatcher` and clean close on `shutdown()`.
 4. **Exact Client Wave Mirror (`ClientSoundMirror`) & Decay-Aware NN-OMP (`DictionarySfxCompiler`):**
    - Mirrors `JOrbisAudioStream` EOS `granulepos` trim + `ChunkedSampleByteBuf` int16 quantization, `LegacyRandomSource` variant selection, `packetPitch = desiredEffective / leafPitch` (`clamp(packetPitch * leafPitch, 0.5, 2.0)`), `GainModel`, OpenAL `AL_LINEAR_DISTANCE_CLAMPED`, `ALC_OUTPUT_LIMITER_SOFT`, and single-pass Kaiser-sinc (plus `CUBIC` A/B mode) resampling from native sample rate directly to 24 kHz.
-   - Three-stage lookup per 50 ms segment: (1) pitch-invariant KNN across eligible non-denied non-stereo waves -> top 64 (applying curated gameplay-signal deny list + configurable subtitle penalty); (2) ±2-semitone 1/6-octave log-spectrum correlation + head-envelope correlation -> top 12; (3) decay-aware power-domain NN-OMP with future-tail penalty (`R <- max(0, R - g^2 A^2)`), emitting `(eventKey, solvedSeed, packetPitch, packetVol, attenuationDist, sourceDurationMs)`.
+   - Three-stage lookup per 50 ms segment: (1) pitch-invariant KNN across eligible non-denied non-stereo waves -> top 64 (applying curated gameplay-signal deny list + configurable subtitle penalty); (2) ±2-semitone 1/6-octave log-spectrum correlation + head-envelope correlation -> top 18; (3) decay-aware power-domain NN-OMP with future-tail penalty (`R <- max(0, R - g^2 A^2)`), emitting `(eventKey, solvedSeed, packetPitch, packetVol, attenuationDist, sourceDurationMs)`.
 5. **Remaining Phase 2 Extensions (Post-Dictionary):**
    - Content-addressed compiled-sequence disk cache (`plugins/Eidos/cache/sfx/*.bin` keyed by `sourceSha256 + analyzerVer + optionsHash + esdxSha256 + bankComplete`), full 2D median-filter HPSS, per-viewer virtual-emitter distance attenuation (`> 16` blocks), and debounced `WatchService` hot-reload.
 
@@ -127,3 +127,30 @@ Evaluated offline via `DictionaryPerceptualCorpusTest` + `DictionaryPerceptualAr
 1. **Event Metadata `baseFreqHz`:** Report `2^descLogF0 * effectivePitch` (when `f0Confidence` is high) instead of `2^descLogCentroid * effectivePitch`, so harmonic voices (e.g. `bit`) report their fundamental rather than spectral centroid.
 2. **Low-Energy Ramp & Short-Decay Selection:** Lower onset admission threshold on slow fade-in ramps (`magic_sweep` skipped `0..150 ms`) and prefer shorter-decay vanilla atoms from the full ~4,293-sound catalog on rapid glides and short `<= 500 ms` sustained chords.
 3. **Kick Transient Isolation:** Tighten broadband exclusion on low-centroid transient attacks (`drum_kick` still admitted one `0 ms` snare atom).
+
+### 3.5 Phase 2 P0 Compiler Hardening & Micro-Polish (`iter-03-p0-fixes`)
+
+Compiled and rendered via `DictionaryPerceptualCorpusTest` (`ANALYZER_VERSION = 2`) against the same synthetic 9-sound Ogg Vorbis bank (`sfx_lab/iterations/iter-03-p0-fixes/`), verifying 100% leaf self-resolution via `ClientSoundMirror`, warm-vs-cold L2 cache bit-identity, and calibrated descriptor-only compilation.
+
+- **Key Fixes Verified:**
+  1. **Confidence-Gated Fundamental Reference & Sticky Exact Pitch:** `waveReferenceLog2` (`f0Conf >= 0.35 ? descLogF0 : descLogCentroid`) unified across Pass 2, `baseFreqHz`, and `revoice()`; exact anchors (`ds == 0`) evaluated first and preserved against non-exact dedup eviction, pulling tonal pitch errors within `<= 25` cents (`steady_440hz_2s`, `chord_cmaj_triad`, `ui_chime_arpeggio`, `octave_chord_c4_c5`).
+  2. **Deterministic L2 Cache Pitch Quantization:** Snapped `canonicalPitch` shared across Pass 2, `obtainPitchedAtom`, `packetPitch`, `baseFreqHz`, and `playedDurMs`, with deterministic tie-breaking (warm vs cold cache bit-identical).
+  3. **Pass 3 Local Overlap, Overshoot & Tail Penalty + Wave 1b Micro-Polish:** Local active-support overlap cosine, `alpha`-scaled overshoot with tick-0 timbral pollution weighting, quadratic + linear post-source tail cost, `sameWaveMinDelta = 1.8` semitones for same-instrument chords, tightened `segLowFlatness` exclusion (`wFlat > 0.14` / low-`f0Conf` veto on steady tonal targets), pitch-independent percussive/broadband cooldowns, and same-tick broadband wave dedup.
+  4. **Calibrated Descriptor-Only Synthesis:** Linear-power spectral interpolation, Nyquist masking + pre-shift normalization, `fullEnv32` peak-to-RMS energy recovery, 5-hop tick integration, and Hann Parseval + per-band STFT bin-overcount parity bring descriptor atoms within `0.68–1.54×` of STFT atoms across waves 0–5 and pitches `0.75 / 1.0 / 1.45`. All 11 fixtures pass `descriptorOnlyCorpusRunProducesValidOutputForAllElevenFixtures` (`bankComplete = false`, `voiceCount >= 1`, finite rendered PCM, `rms > 0.003`).
+
+| Fixture | Voices (`02->03`) | LSD dB (`02->03`) | Tail (`02->03`) | Band Corr (`02->03`) | Chroma (`02->03`) | Centroid Hz (`Orig / 02 -> 03`) |
+|---|---:|---:|---:|---:|---:|---:|
+| `steady_440hz_2s` | `7 -> 8` | `26.09 -> 24.44` | `5.0% -> 0.8%` | `0.6933 -> 0.7168` | `0.8834 -> 0.9955` | `441 / 912 -> 846` |
+| `square_440hz` | `4 -> 4` | `26.25 -> 26.21` | `1.9% -> 1.9%` | `0.6157 -> 0.6167` | `0.9993 -> 0.9993` | `3,870 / 1,370 -> 1,371` |
+| `chord_cmaj_triad` | `6 -> 4` | `31.84 -> 30.42` | `4.9% -> 5.0%` | `0.6221 -> 0.6586` | `0.8887 -> 0.9923` | `329 / 594 -> 442` |
+| `octave_chord_c4_c5` | `3 -> 5` | `29.76 -> 27.80` | `13.1% -> 6.3%` | `0.6433 -> 0.6738` | `0.9000 -> 0.9972` | `394 / 736 -> 543` |
+| `rising_chirp_220_to_880` | `12 -> 7` | `36.12 -> 31.87` | `5.0% -> 0.3%` | `0.5501 -> 0.6378` | `0.9248 -> 0.8387` | `487 / 1,265 -> 543` |
+| `white_noise_burst` | `12 -> 5` | `25.58 -> 31.15` | `0.3% -> 1.0%` | `0.8001 -> 0.6262` | `0.9522 -> 0.9316` | `5,991 / 7,469 -> 7,202` |
+| `drum_kick` | `4 -> 2` | `30.54 -> 23.75` | `1.0% -> 0.2%` | `0.6708 -> 0.8648` | `0.9944 -> 0.9792` | `116 / 3,568 -> 495` |
+| `drum_snare` | `8 -> 5` | `14.72 -> 13.97` | `0.0% -> 0.0%` | `0.8560 -> 0.8574` | `0.9975 -> 0.9969` | `6,288 / 5,534 -> 5,902` |
+| `ui_chime_arpeggio` | `3 -> 3` | `23.92 -> 23.96` | `0.5% -> 0.6%` | `0.7055 -> 0.7213` | `0.7096 -> 0.9892` | `1,575 / 2,203 -> 1,983` |
+| `sword_impact` | `5 -> 3` | `19.95 -> 24.12` | `0.2% -> 0.2%` | `0.8117 -> 0.7117` | `0.8489 -> 0.9929` | `4,581 / 4,281 -> 1,674` |
+| `magic_sweep` | `11 -> 9` | `25.97 -> 25.08` | `2.7% -> 0.5%` | `0.4913 -> 0.5608` | `0.7874 -> 0.8718` | `4,197 / 1,711 -> 1,293` |
+| **Aggregate (11 fixtures)** | **`75 -> 55`** | **`26.43 -> 25.71`** | **`3.15% -> 1.52%`** | **`0.6782 -> 0.6951`** | **`0.8987 -> 0.9622`** | — |
+
+- **Perceptual Judge Status:** Formal 11-fixture `gpt-6.3-astra (reasoning_effort=high)` grading (`codex_grade.json` + `summary_codex_grade.json`) is scheduled to run after the Codex account usage-limit reset (`03:01 AM` local); preliminary Wave 1 scores on 6 fixtures before Wave 1b already lifted `steady_440hz_2s`, `octave_chord_c4_c5`, and `rising_chirp_220_to_880` (`2.5 -> 3.0`) and directly motivated the Wave 1b chord/snare/hat fixes reflected above.

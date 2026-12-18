@@ -2,10 +2,13 @@ package me.stella.eidos.effects.sfx.perceptual;
 
 import me.stella.eidos.effects.sfx.codec.ClientDecodedWave;
 import me.stella.eidos.effects.sfx.dictionary.ClientSoundMirror;
+import me.stella.eidos.effects.sfx.dictionary.EsdxFormat;
 import me.stella.eidos.effects.sfx.dictionary.EsdxIndex;
 import me.stella.eidos.effects.sfx.dictionary.WaveBankStore;
 import me.stella.eidos.effects.sfx.dsp.CompiledSfx;
 import me.stella.eidos.effects.sfx.dsp.FastFourierTransform;
+import me.stella.eidos.effects.sfx.dsp.SfxInstrument;
+import org.jetbrains.annotations.Nullable;
 
 import javax.imageio.ImageIO;
 import java.awt.Color;
@@ -24,9 +27,11 @@ import java.util.Map;
 /**
  * Renders dictionary-compiled {@link CompiledSfx} clips through {@link ClientSoundMirror} and exports
  * {@code original.wav}, {@code compiled.wav}, {@code spectrogram.png}, {@code metrics.json}, and
- * {@code events.json} to {@code sfx_lab/iterations/iter-02-dictionary-omp/<fixture>/}.
+ * {@code events.json} into an iteration folder under {@code sfx_lab/iterations/}.
  */
 public final class DictionaryPerceptualArtifactWriter {
+
+    public static final String DEFAULT_ITERATION_DIR = "iter-03-p0-fixes";
 
     public static final int SAMPLE_RATE = ClientSoundMirror.DEFAULT_ANALYSIS_SAMPLE_RATE;
     private static final int STFT_SIZE = 1024;
@@ -51,11 +56,37 @@ public final class DictionaryPerceptualArtifactWriter {
     }
 
     public static Path resolveIterationRoot() {
-        Path direct = Path.of("sfx_lab/iterations/iter-02-dictionary-omp");
+        return resolveIterationRoot(DEFAULT_ITERATION_DIR);
+    }
+
+    public static Path resolveIterationRoot(String iterationName) {
+        Path direct = Path.of("sfx_lab/iterations").resolve(iterationName);
         if (Files.isDirectory(Path.of("core/src/test"))) {
             return direct;
         }
-        return Path.of("../sfx_lab/iterations/iter-02-dictionary-omp");
+        return Path.of("../sfx_lab/iterations").resolve(iterationName);
+    }
+
+    /**
+     * Resolves an emitted {@code (eventKey, seed)} pair through {@link EsdxIndex} and
+     * {@link ClientSoundMirror.LegacyRandom} identically to the Minecraft client sound selector.
+     */
+    public static int resolveLeafViaMirror(EsdxIndex index, String eventKey, long seed) {
+        int evId = index.findEvent(eventKey);
+        if (evId < 0) {
+            throw new IllegalStateException("Unknown eventKey in EsdxIndex: " + eventKey);
+        }
+        int firstLeaf = index.eventFirstLeaf(evId);
+        int leafCount = index.eventLeafCount(evId);
+        int totalWeight = index.eventTotalWeight(evId);
+        if (leafCount <= 0 || totalWeight <= 0) {
+            throw new IllegalStateException("Event has no selectable leaves: " + eventKey);
+        }
+        int choice = new ClientSoundMirror.LegacyRandom(seed).nextInt(totalWeight);
+        int leafOffset = totalWeight == leafCount
+                ? choice
+                : Math.min(leafCount - 1, (choice * leafCount) / totalWeight);
+        return firstLeaf + leafOffset;
     }
 
     public static float[] renderViaMirror(CompiledSfx compiled, EsdxIndex index, WaveBankStore store) {
@@ -76,9 +107,11 @@ public final class DictionaryPerceptualArtifactWriter {
         for (int t = 0; t < compiled.tickCount(); t++) {
             int startSample = (int) Math.round((t * CompiledSfx.TICK_MILLIS * SAMPLE_RATE) / 1000.0d);
             for (int v = compiled.tickStart(t); v < compiled.tickEnd(t); v++) {
-                int leafId = compiled.variantId(v);
-                if (leafId < 0 || leafId >= index.leafCount()) {
-                    continue;
+                int leafId = resolveLeafViaMirror(index, compiled.soundKey(v), compiled.seed(v));
+                if (leafId != compiled.variantId(v)) {
+                    throw new AssertionError("Mirror seed resolution mismatch at voice " + v
+                            + " (" + compiled.soundKey(v) + ", seed=" + compiled.seed(v) + "): resolved leaf "
+                            + leafId + " != compiled.variantId=" + compiled.variantId(v));
                 }
                 int waveId = index.leafWaveId(leafId);
                 ClientDecodedWave wave = store.getOrDecodeWave(waveId, () -> false);
@@ -86,9 +119,9 @@ public final class DictionaryPerceptualArtifactWriter {
                     continue;
                 }
                 float effPitch = ClientSoundMirror.effectivePitch(
-                        compiled.pitch(v), compiled.soundPitchMultiplier(v));
+                        compiled.pitch(v), index.leafPitchMultiplier(leafId));
                 float gain = ClientSoundMirror.instanceGain(
-                        compiled.volume(v) * compiled.soundVolumeMultiplier(v), 1.0f, gainModel);
+                        compiled.volume(v) * index.leafVolumeMultiplier(leafId), 1.0f, gainModel);
                 if (gain <= 0.0f) {
                     continue;
                 }
@@ -113,7 +146,16 @@ public final class DictionaryPerceptualArtifactWriter {
                                                    float[] originalCanonical,
                                                    float[] compiledAudio,
                                                    CompiledSfx compiled) throws IOException {
-        Path dir = resolveIterationRoot().resolve(fixtureName);
+        return writeArtifacts(resolveIterationRoot(), fixtureName, originalCanonical, compiledAudio, compiled, null);
+    }
+
+    public static DictionaryMetrics writeArtifacts(Path iterRoot,
+                                                   String fixtureName,
+                                                   float[] originalCanonical,
+                                                   float[] compiledAudio,
+                                                   CompiledSfx compiled,
+                                                   @Nullable EsdxIndex index) throws IOException {
+        Path dir = iterRoot.resolve(fixtureName);
         Files.createDirectories(dir);
 
         OfflineMinecraftSfxRenderer.writeWav16(dir.resolve("original.wav"), originalCanonical, SAMPLE_RATE);
@@ -127,7 +169,7 @@ public final class DictionaryPerceptualArtifactWriter {
         writeComparisonPng(dir.resolve("spectrogram.png"), fixtureName, origDb, compDb, compareSamples, compiled);
 
         DictionaryMetrics metrics = computeMetrics(
-                fixtureName, originalCanonical, compiledAudio, origDb, compDb, compiled);
+                fixtureName, originalCanonical, compiledAudio, origDb, compDb, compiled, index);
         Files.writeString(dir.resolve("metrics.json"), metrics.toJson(), StandardCharsets.UTF_8);
         Files.writeString(dir.resolve("events.json"), buildEventsJson(compiled), StandardCharsets.UTF_8);
         return metrics;
@@ -370,7 +412,8 @@ public final class DictionaryPerceptualArtifactWriter {
                                                     float[] comp,
                                                     double[][] origDb,
                                                     double[][] compDb,
-                                                    CompiledSfx compiled) {
+                                                    CompiledSfx compiled,
+                                                    @Nullable EsdxIndex index) {
         double rmsOrig = rms(orig, orig.length);
         double rmsComp = rms(comp, Math.min(comp.length, orig.length));
         double centroidOrig = spectralCentroidHz(orig);
@@ -432,6 +475,9 @@ public final class DictionaryPerceptualArtifactWriter {
         for (int t = 0; t < compiled.tickCount(); t++) {
             for (int v = compiled.tickStart(t); v < compiled.tickEnd(t); v++) {
                 hist.merge(compiled.soundKey(v), 1, Integer::sum);
+                if (!isTonalVoice(compiled, v, index)) {
+                    continue;
+                }
                 double f = compiled.baseFreqHz(v);
                 double w = compiled.volume(v) * compiled.soundVolumeMultiplier(v);
                 weightedFreqSum += f * w;
@@ -462,6 +508,22 @@ public final class DictionaryPerceptualArtifactWriter {
                 dominantHz,
                 hist
         );
+    }
+
+    public static boolean isTonalVoice(CompiledSfx compiled, int voiceIdx, @Nullable EsdxIndex index) {
+        if (index != null) {
+            int leafId = compiled.variantId(voiceIdx);
+            if (leafId >= 0 && leafId < index.leafCount()) {
+                int waveId = index.leafWaveId(leafId);
+                byte[] inv = index.descPitchInvariantArray();
+                int off = index.pitchInvariantOffset(waveId);
+                float flatness = EsdxFormat.dequantizeUnit(inv[off]);
+                float hnr = EsdxFormat.dequantizeUnit(inv[off + 1]);
+                float f0Conf = EsdxFormat.dequantizeUnit(inv[off + 5]);
+                return flatness < 0.20f && f0Conf >= 0.35f && hnr >= 0.30f;
+            }
+        }
+        return compiled.brightness(voiceIdx) > 0.80f && compiled.instrument(voiceIdx).role() == SfxInstrument.Role.TONAL;
     }
 
     private static double rms(float[] samples, int limit) {

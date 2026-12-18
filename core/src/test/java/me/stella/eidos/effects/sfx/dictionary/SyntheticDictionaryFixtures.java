@@ -188,16 +188,38 @@ public final class SyntheticDictionaryFixtures {
                 ef |= EsdxFormat.EVENT_DENIED_GAMEPLAY;
             }
             boolean hasStereo = false;
-            for (LeafSpec l : ev.leaves()) {
+            List<ClientSoundMirror.SoundEntry> mirrorEntries = new ArrayList<>(ev.leaves().size());
+            for (int li = 0; li < ev.leaves().size(); li++) {
+                LeafSpec l = ev.leaves().get(li);
+                mirrorEntries.add(ClientSoundMirror.SoundEntry.file(
+                        "leaf-" + li,
+                        l.volumeMultiplier(),
+                        l.pitchMultiplier(),
+                        1,
+                        l.attenuationDistance(),
+                        (l.leafFlags() & EsdxFormat.LEAF_STREAM) != 0));
+            }
+            Map<String, ClientSoundMirror.SoundEventDef> evGraph = Map.of(
+                    ev.key(), new ClientSoundMirror.SoundEventDef(ev.key(), mirrorEntries, ev.hasSubtitle() ? "sub" : null));
+            for (int li = 0; li < ev.leaves().size(); li++) {
+                LeafSpec l = ev.leaves().get(li);
                 if (waves.get(l.waveIdx()).decoded().channels() > 1) {
                     hasStereo = true;
+                }
+                int attempt = l.seedAttempt();
+                ClientSoundMirror.ResolvedSound check = attempt >= 0
+                        ? ClientSoundMirror.resolve(evGraph, ev.key(), ClientSoundMirror.seedForAttempt(attempt))
+                        : null;
+                if (check == null || check.leafIndex() != li) {
+                    attempt = ClientSoundMirror.solveSeedAttempt(
+                            evGraph, ev.key(), li, ClientSoundMirror.DEFAULT_MAX_SEED_ATTEMPTS);
                 }
                 leafEv.add(e);
                 leafWv.add(l.waveIdx());
                 leafVol.add(l.volumeMultiplier());
                 leafPitch.add(l.pitchMultiplier());
                 leafAtt.add(l.attenuationDistance());
-                leafSeed.add(l.seedAttempt());
+                leafSeed.add(attempt);
                 leafFlags.add(l.leafFlags());
             }
             if (hasStereo) {

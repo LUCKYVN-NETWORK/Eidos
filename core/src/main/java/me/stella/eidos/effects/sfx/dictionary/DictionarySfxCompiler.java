@@ -44,9 +44,12 @@ public final class DictionarySfxCompiler {
     private static final int PASS2_TOP_K = 18;
     private static final double TAIL_PENALTY_LAMBDA = 6.0d;
     private static final double SHORT_REM_TAIL_PENALTY_LAMBDA = 10.0d;
+    private static final double LINEAR_TAIL_PENALTY_LAMBDA = 0.55d;
+    private static final double SHORT_REM_LINEAR_TAIL_PENALTY_LAMBDA = 0.90d;
     private static final double OVERSHOOT_PENALTY_LAMBDA = 0.65d;
     private static final double MIN_OMP_COSINE = 0.28d;
     private static final double MIN_TICK0_COSINE = 0.22d;
+    private static final double STFT_PARSEVAL_POWER_FACTOR = 0.75d;
     private static final double[] PRIMARY_PITCH_OFFSETS = {0.0d, -0.5d, 0.5d, -1.0d, 1.0d, -2.0d, 2.0d};
     private static final double[] SECONDARY_PITCH_OFFSETS = {0.0d, -0.5d, 0.5d, -1.0d, 1.0d};
     private static final double EPS = 1e-12d;
@@ -54,6 +57,7 @@ public final class DictionarySfxCompiler {
     private static final int[] BAND_LO_BIN;
     private static final int[] BAND_HI_BIN;
     private static final double[] BAND_EXACT_BIN;
+    private static final double[] BAND_BIN_OVERCOUNT;
 
     static {
         int halfBins = FFT_SIZE / 2 + 1;
@@ -62,6 +66,8 @@ public final class DictionarySfxCompiler {
         BAND_LO_BIN = new int[EsdxFormat.SPECTRUM_BINS];
         BAND_HI_BIN = new int[EsdxFormat.SPECTRUM_BINS];
         BAND_EXACT_BIN = new double[EsdxFormat.SPECTRUM_BINS];
+        BAND_BIN_OVERCOUNT = new double[EsdxFormat.SPECTRUM_BINS];
+        double[] fftBinMultiplicity = new double[halfBins];
         for (int b = 0; b < EsdxFormat.SPECTRUM_BINS; b++) {
             double fc = EsdxFormat.spectrumBinFreqHz(b);
             double fLo = fc / halfStep;
@@ -72,9 +78,39 @@ public final class DictionarySfxCompiler {
                 int kHi = (int) Math.ceil(fHi / binHz);
                 BAND_LO_BIN[b] = Math.max(1, Math.min(halfBins - 1, kLo));
                 BAND_HI_BIN[b] = Math.max(BAND_LO_BIN[b], Math.min(halfBins - 1, kHi));
+                if (BAND_HI_BIN[b] <= BAND_LO_BIN[b] + 1) {
+                    int idx = Math.max(1, Math.min(halfBins - 2, (int) Math.floor(BAND_EXACT_BIN[b])));
+                    double frac = Math.max(0.0d, Math.min(1.0d, BAND_EXACT_BIN[b] - idx));
+                    fftBinMultiplicity[idx] += (1.0d - frac);
+                    fftBinMultiplicity[idx + 1] += frac;
+                } else {
+                    for (int k = BAND_LO_BIN[b]; k <= BAND_HI_BIN[b]; k++) {
+                        fftBinMultiplicity[k] += 1.0d;
+                    }
+                }
             } else {
                 BAND_LO_BIN[b] = -1;
                 BAND_HI_BIN[b] = -1;
+            }
+        }
+        for (int b = 0; b < EsdxFormat.SPECTRUM_BINS; b++) {
+            int kLo = BAND_LO_BIN[b];
+            if (kLo < 0) {
+                BAND_BIN_OVERCOUNT[b] = 0.0d;
+                continue;
+            }
+            int kHi = BAND_HI_BIN[b];
+            if (kHi <= kLo + 1) {
+                int idx = Math.max(1, Math.min(halfBins - 2, (int) Math.floor(BAND_EXACT_BIN[b])));
+                double frac = Math.max(0.0d, Math.min(1.0d, BAND_EXACT_BIN[b] - idx));
+                BAND_BIN_OVERCOUNT[b] = Math.max(1.0d,
+                        fftBinMultiplicity[idx] * (1.0d - frac) + fftBinMultiplicity[idx + 1] * frac);
+            } else {
+                double sum = 0.0d;
+                for (int k = kLo; k <= kHi; k++) {
+                    sum += fftBinMultiplicity[k];
+                }
+                BAND_BIN_OVERCOUNT[b] = Math.max(1.0d, sum / (kHi - kLo + 1));
             }
         }
     }
@@ -284,17 +320,14 @@ public final class DictionarySfxCompiler {
             double[] targetSpecNorm = residualSpectrumNorm(residual, t);
             double[] peakLog2Hz = extractResidualPeakLog2Hz(segSamples, residual, targetBandPower, t, 4);
 
-            // Late-clip guard: skip stationary sustain refreshes near clip end unless pitch moved or an onset occurred
+            // Late-clip guard: skip stationary sustain refreshes near clip end while a matching voice is still sounding
             if (t > 0 && !isOnset && remainingMs <= 150L) {
                 double domLog2 = peakLog2Hz.length > 0 ? peakLog2Hz[0]
                         : (segDesc.f0Confidence() > 0.35f && segDesc.logF0() > 0.0f ? segDesc.logF0() : segDesc.logCentroid());
                 boolean stationaryLate = false;
                 for (int r = recentEmissions.size() - 1; r >= 0; r--) {
                     RecentEmission prev = recentEmissions.get(r);
-                    if ((t - prev.tick) > 6) {
-                        break;
-                    }
-                    if (Math.abs(domLog2 - prev.centerLog2) < 0.13d) {
+                    if (prev.endTick > t && Math.abs(domLog2 - prev.centerLog2) < 0.13d) {
                         stationaryLate = true;
                         break;
                     }
@@ -304,8 +337,8 @@ public final class DictionarySfxCompiler {
                 }
             }
 
-            boolean segSteadyTonal = segDesc.flatness() < 0.14f && segDesc.f0Confidence() > 0.40f;
             boolean segLowFlatness = segDesc.flatness() < 0.14f;
+            boolean segSteadyTonal = segLowFlatness && (segDesc.f0Confidence() > 0.30f || segDesc.hnr() > 0.30f);
             boolean segBroadbandNoise = segDesc.flatness() > 0.32f && segDesc.f0Confidence() < 0.28f;
 
             // Pass 1: Pitch-invariant KNN -> Top 64 waves
@@ -315,13 +348,35 @@ public final class DictionarySfxCompiler {
             byte[] invArr = index.descPitchInvariantArray();
             byte[] segInv = segDesc.pitchInvariant32();
 
+            boolean strictTonalFilter = false;
+            if (segLowFlatness) {
+                double segDomLog2 = peakLog2Hz.length > 0 ? peakLog2Hz[0]
+                        : (segDesc.f0Confidence() > 0.35f && segDesc.logF0() > 0.0f ? segDesc.logF0() : segDesc.logCentroid());
+                for (int w = 0; w < waveCount; w++) {
+                    if (!waveEligible[w]) {
+                        continue;
+                    }
+                    float wFlat = EsdxFormat.dequantizeUnit(invArr[index.pitchInvariantOffset(w)]);
+                    float wF0Conf = EsdxFormat.dequantizeUnit(invArr[index.pitchInvariantOffset(w) + 5]);
+                    if (wFlat <= 0.14f && wF0Conf >= 0.35f) {
+                        double octaveDelta = segDomLog2 - waveReferenceLog2(index, w);
+                        if (octaveDelta >= -1.08d && octaveDelta <= 1.08d) {
+                            strictTonalFilter = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
             for (int w = 0; w < waveCount; w++) {
                 if (!waveEligible[w]) {
                     continue;
                 }
                 float wFlat = EsdxFormat.dequantizeUnit(invArr[index.pitchInvariantOffset(w)]);
                 float wF0Conf = EsdxFormat.dequantizeUnit(invArr[index.pitchInvariantOffset(w) + 5]);
-                if (segLowFlatness && wFlat > 0.19f) {
+                if (segLowFlatness && (strictTonalFilter
+                        ? (wFlat > 0.14f || (segSteadyTonal && wF0Conf < 0.35f))
+                        : (wFlat > 0.19f))) {
                     continue;
                 }
                 if (segBroadbandNoise && wFlat < 0.15f && wF0Conf > 0.45f) {
@@ -357,71 +412,123 @@ public final class DictionarySfxCompiler {
             pass2List.clear();
             double remainingClipMs = Math.max(50.0d, remainingMs);
             double[] anchorShifts = new double[6];
-            int[] testedQuantized = new int[40];
+            boolean[] anchorIsTonal = new boolean[6];
+            int[] testedQuantized = new int[48];
+            boolean segHasF0 = segDesc.f0Confidence() > 0.35f && segDesc.logF0() > 0.0f;
             for (int i = 0; i < top64Count; i++) {
                 int w = top64Waves[i];
-                double waveRefLog2 = index.descLogF0(w) > 0.0f ? index.descLogF0(w) : index.descLogCentroid(w);
+                float wF0Conf = EsdxFormat.dequantizeUnit(invArr[index.pitchInvariantOffset(w) + 5]);
+                boolean waveTonal = wF0Conf >= 0.35f && index.descLogF0(w) > 0.0f;
+                double waveRefLog2 = waveReferenceLog2(index, w);
                 double baseSemi = 12.0d * (segDesc.logCentroid() - index.descLogCentroid(w));
-                double f0Semi = (segDesc.f0Confidence() > 0.35f && index.descLogF0(w) > 0.0f)
-                        ? 12.0d * (segDesc.logF0() - index.descLogF0(w))
+                double f0Semi = (segHasF0 && waveTonal)
+                        ? 12.0d * (segDesc.logF0() - waveRefLog2)
                         : baseSemi;
 
                 int anchorCount = 0;
-                anchorShifts[anchorCount++] = f0Semi;
-                if (Math.abs(baseSemi - f0Semi) >= 1.0d) {
-                    anchorShifts[anchorCount++] = baseSemi;
+                if (segHasF0 && waveTonal) {
+                    anchorShifts[anchorCount] = f0Semi;
+                    anchorIsTonal[anchorCount] = true;
+                    anchorCount++;
                 }
                 for (double pkLog2 : peakLog2Hz) {
                     double pkSemi = 12.0d * (pkLog2 - waveRefLog2);
                     boolean dup = false;
                     for (int a = 0; a < anchorCount; a++) {
-                        if (Math.abs(anchorShifts[a] - pkSemi) < 1.0d) {
+                        if (Math.abs(anchorShifts[a] - pkSemi) < 0.35d) {
                             dup = true;
                             break;
                         }
                     }
                     if (!dup && anchorCount < anchorShifts.length) {
-                        anchorShifts[anchorCount++] = pkSemi;
+                        anchorShifts[anchorCount] = pkSemi;
+                        anchorIsTonal[anchorCount] = waveTonal;
+                        anchorCount++;
+                    }
+                }
+                boolean baseDup = false;
+                for (int a = 0; a < anchorCount; a++) {
+                    if (Math.abs(anchorShifts[a] - baseSemi) < 1.0d) {
+                        baseDup = true;
+                        break;
+                    }
+                }
+                if ((!baseDup || anchorCount == 0) && anchorCount < anchorShifts.length) {
+                    anchorShifts[anchorCount] = baseSemi;
+                    anchorIsTonal[anchorCount] = false;
+                    anchorCount++;
+                }
+                if (!waveTonal && index.descLogF0(w) > 0.0f && anchorCount < anchorShifts.length) {
+                    double targetBodyLog2 = segHasF0 ? segDesc.logF0()
+                            : (peakLog2Hz.length > 0 ? peakLog2Hz[0] : -1.0d);
+                    if (targetBodyLog2 > 0.0d) {
+                        double bodyF0Semi = 12.0d * (targetBodyLog2 - index.descLogF0(w));
+                        boolean f0Dup = false;
+                        for (int a = 0; a < anchorCount; a++) {
+                            if (Math.abs(anchorShifts[a] - bodyF0Semi) < 0.75d) {
+                                f0Dup = true;
+                                break;
+                            }
+                        }
+                        if (!f0Dup) {
+                            anchorShifts[anchorCount] = bodyF0Semi;
+                            anchorIsTonal[anchorCount] = false;
+                            anchorCount++;
+                        }
                     }
                 }
 
                 int testedCount = 0;
-                for (int a = 0; a < anchorCount; a++) {
-                    double anchor = anchorShifts[a];
-                    double[] offsets = a == 0 ? PRIMARY_PITCH_OFFSETS : SECONDARY_PITCH_OFFSETS;
-                    for (double ds : offsets) {
-                        double pDesired = Math.pow(2.0d, (anchor + ds) / 12.0d);
-                        float effPitch = (float) Math.max(
-                                ClientSoundMirror.MIN_EFFECTIVE_PITCH,
-                                Math.min(ClientSoundMirror.MAX_EFFECTIVE_PITCH, pDesired));
-                        int six = quantizeThirtySecondSemitone(effPitch);
-                        boolean seen = false;
-                        for (int k = 0; k < testedCount; k++) {
-                            if (testedQuantized[k] == six) {
-                                seen = true;
-                                break;
+                // Evaluate exact anchors (ds == 0) before detuned offsets so offsets never shadow exact anchors
+                for (int pass = 0; pass < 2; pass++) {
+                    boolean exactOnly = (pass == 0);
+                    for (int a = 0; a < anchorCount; a++) {
+                        double anchor = anchorShifts[a];
+                        boolean tonalAnchor = wF0Conf >= 0.35f && anchorIsTonal[a];
+                        double[] offsets = a == 0 ? PRIMARY_PITCH_OFFSETS : SECONDARY_PITCH_OFFSETS;
+                        for (double ds : offsets) {
+                            if (exactOnly != (ds == 0.0d)) {
+                                continue;
                             }
-                        }
-                        if (seen || testedCount >= testedQuantized.length) {
-                            continue;
-                        }
-                        testedQuantized[testedCount++] = six;
+                            double pDesired = Math.pow(2.0d, (anchor + ds) / 12.0d);
+                            float effPitch = (float) Math.max(
+                                    ClientSoundMirror.MIN_EFFECTIVE_PITCH,
+                                    Math.min(ClientSoundMirror.MAX_EFFECTIVE_PITCH, pDesired));
+                            int six = quantizeThirtySecondSemitone(effPitch);
+                            float canonicalPitch = (float) Math.max(
+                                    ClientSoundMirror.MIN_EFFECTIVE_PITCH,
+                                    Math.min(ClientSoundMirror.MAX_EFFECTIVE_PITCH, Math.pow(2.0d, six / 384.0d)));
+                            boolean seen = false;
+                            for (int k = 0; k < testedCount; k++) {
+                                if (testedQuantized[k] == six) {
+                                    seen = true;
+                                    break;
+                                }
+                            }
+                            if (seen || testedCount >= testedQuantized.length) {
+                                continue;
+                            }
+                            testedQuantized[testedCount++] = six;
 
-                        int bestLeaf = pickBestLeafForPitch(index, w, effPitch, subtitlePenalty);
-                        if (bestLeaf < 0) {
-                            continue;
+                            int bestLeaf = pickBestLeafForPitch(index, w, canonicalPitch, subtitlePenalty);
+                            if (bestLeaf < 0) {
+                                continue;
+                            }
+                            double specSim = shiftedSpectrumCosine(index, w, canonicalPitch, targetSpecNorm);
+                            double headCorr = headEnvelopeCorrelation(index, w, canonicalPitch, segDesc.headEnv256(), headCompareFrames);
+                            double playedMs = ClientSoundMirror.playedDurationSeconds(
+                                    index.waveFrames(w), index.waveSampleRate(w), canonicalPitch) * 1000.0d;
+                            double durRatio = playedMs / remainingClipMs;
+                            double durScore = durRatio <= 1.20d ? 1.0d : Math.max(0.05d, Math.pow(1.20d / durRatio, 1.5d));
+                            boolean hasSub = index.eventHasSubtitle(index.leafEventId(bestLeaf));
+                            double subMul = GameplaySignalFilter.subtitleScoreMultiplier(hasSub, subtitlePenalty);
+                            double exactAnchorBonus = tonalAnchor
+                                    ? Math.exp(-(ds * ds) / (0.35d * 0.35d))
+                                    : (1.0d - 0.002d * Math.abs(ds));
+                            double score = (0.58d * specSim + 0.24d * headCorr + 0.18d * durScore) * subMul * exactAnchorBonus;
+                            boolean exactAnchor = ds == 0.0d && (!waveTonal || anchorIsTonal[a]);
+                            pass2List.add(new Pass2Candidate(w, bestLeaf, canonicalPitch, six, score, exactAnchor));
                         }
-                        double specSim = shiftedSpectrumCosine(index, w, effPitch, targetSpecNorm);
-                        double headCorr = headEnvelopeCorrelation(index, w, effPitch, segDesc.headEnv256(), headCompareFrames);
-                        double playedMs = ClientSoundMirror.playedDurationSeconds(
-                                index.waveFrames(w), index.waveSampleRate(w), effPitch) * 1000.0d;
-                        double durRatio = playedMs / remainingClipMs;
-                        double durScore = durRatio <= 1.20d ? 1.0d : Math.max(0.05d, Math.pow(1.20d / durRatio, 1.5d));
-                        boolean hasSub = index.eventHasSubtitle(index.leafEventId(bestLeaf));
-                        double subMul = GameplaySignalFilter.subtitleScoreMultiplier(hasSub, subtitlePenalty);
-                        double exactAnchorBonus = 1.0d - 0.002d * Math.abs(ds);
-                        double score = (0.58d * specSim + 0.24d * headCorr + 0.18d * durScore) * subMul * exactAnchorBonus;
-                        pass2List.add(new Pass2Candidate(w, bestLeaf, effPitch, six, score));
                     }
                 }
             }
@@ -429,24 +536,51 @@ public final class DictionarySfxCompiler {
             if (pass2List.isEmpty()) {
                 continue;
             }
-            pass2List.sort(Comparator.comparingDouble((Pass2Candidate c) -> c.score).reversed());
+            pass2List.sort(Comparator.comparingDouble((Pass2Candidate c) -> c.score).reversed()
+                    .thenComparingInt(c -> c.waveId)
+                    .thenComparingInt(c -> c.pitchSixteenth)
+                    .thenComparingInt(c -> c.leafId));
 
-            // Fill ompCandidates keeping at most 1 candidate per wave pitch cluster (~2.5 st tonal, ~2 st broadband)
+            // Fill ompCandidates keeping at most 1 candidate per wave pitch cluster while preserving exact tonal anchors
             ompCandidates.clear();
-            for (int i = 0; i < pass2List.size() && ompCandidates.size() < PASS2_TOP_K; i++) {
+            for (int i = 0; i < pass2List.size(); i++) {
                 Pass2Candidate c = pass2List.get(i);
                 float cFlat = EsdxFormat.dequantizeUnit(invArr[index.pitchInvariantOffset(c.waveId)]);
+                float cHnr = EsdxFormat.dequantizeUnit(invArr[index.pitchInvariantOffset(c.waveId) + 1]);
                 float cF0Conf = EsdxFormat.dequantizeUnit(invArr[index.pitchInvariantOffset(c.waveId) + 5]);
-                int minClusterDelta = (cFlat >= 0.25f && cF0Conf < 0.40f) ? 64 : 80;
+                boolean cBroadband = cFlat >= 0.20f && (cF0Conf < 0.40f || cHnr < 0.30f);
+                boolean cTonal = cF0Conf >= 0.35f;
+                int minClusterDelta = cBroadband ? 64 : 80;
+                int replaceIdx = -1;
                 boolean clusteredDup = false;
-                for (OmpCandidate existing : ompCandidates) {
-                    if (existing.candidate.waveId == c.waveId
-                            && Math.abs(existing.candidate.pitchSixteenth - c.pitchSixteenth) < minClusterDelta) {
-                        clusteredDup = true;
-                        break;
+                for (int eIdx = 0; eIdx < ompCandidates.size(); eIdx++) {
+                    OmpCandidate existing = ompCandidates.get(eIdx);
+                    if (existing.candidate.waveId == c.waveId) {
+                        int clusterLimit = (cTonal && c.exactAnchor && existing.candidate.exactAnchor)
+                                ? 48
+                                : minClusterDelta;
+                        if (Math.abs(existing.candidate.pitchSixteenth - c.pitchSixteenth) < clusterLimit) {
+                            if (cTonal && c.exactAnchor && !existing.candidate.exactAnchor) {
+                                replaceIdx = eIdx;
+                            } else {
+                                clusteredDup = true;
+                            }
+                            break;
+                        }
                     }
                 }
                 if (clusteredDup) {
+                    continue;
+                }
+                if (replaceIdx >= 0) {
+                    WaveBankStore.PitchedAtom atom = obtainPitchedAtom(index, bankStore, c.waveId, c.effectivePitch,
+                            c.pitchSixteenth, config.resampleMode(), cancelled);
+                    if (atom != null && atom.totalEnergy() > 0.0f) {
+                        ompCandidates.set(replaceIdx, new OmpCandidate(c, atom));
+                    }
+                    continue;
+                }
+                if (ompCandidates.size() >= PASS2_TOP_K) {
                     continue;
                 }
                 WaveBankStore.PitchedAtom atom = obtainPitchedAtom(index, bankStore, c.waveId, c.effectivePitch,
@@ -459,18 +593,39 @@ public final class DictionarySfxCompiler {
                 continue;
             }
 
-            // Pass 3: Decay-aware power-domain NN-OMP with normalized overlap gate & strict tail penalty
+            // Pass 3: Decay-aware power-domain NN-OMP with local cosine horizon, gain-aware overshoot & tail veto
             boolean[] picked = new boolean[ompCandidates.size()];
             List<OmpCandidate> tickSelected = new ArrayList<>(maxVoicesPerTick);
             int emittedHere = 0;
             int remTicks = tickCount - t;
             int tickCap = (!isOnset && t > 0) ? Math.min(maxVoicesPerTick, 3) : maxVoicesPerTick;
-            double tailLambda = remainingMs <= 250L ? SHORT_REM_TAIL_PENALTY_LAMBDA : TAIL_PENALTY_LAMBDA;
+            double tailLambda = (t > 0 && remainingMs <= 250L) ? SHORT_REM_TAIL_PENALTY_LAMBDA : TAIL_PENALTY_LAMBDA;
+            double linearTailLambda = (t > 0 && remainingMs <= 250L)
+                    ? SHORT_REM_LINEAR_TAIL_PENALTY_LAMBDA
+                    : LINEAR_TAIL_PENALTY_LAMBDA;
+            boolean strongOnset = origEnergy > prevOrigEnergy * 2.2f && origEnergy > minActiveEnergy;
+            double emptyBandWeight = segSteadyTonal ? 3.2d : 2.2d;
+            double[] tickPeakResBand = new double[remTicks];
+            double[] localTickAtomEnergy = new double[4];
+            double[] localTickDot = new double[4];
+            double[] localTickAtomSq = new double[4];
+            double[] localTickResSq = new double[4];
 
             while (emittedHere < tickCap) {
                 float curResEnergy = tickEnergy(residual, t);
                 if (curResEnergy <= Math.max(minActiveEnergy * 0.50f, origEnergy * 0.16f)) {
                     break;
+                }
+                for (int k = 0; k < remTicks; k++) {
+                    int rOff = (t + k) * EsdxFormat.SPECTRUM_BINS;
+                    double pk = 0.0d;
+                    for (int b = 0; b < EsdxFormat.SPECTRUM_BINS; b++) {
+                        double rv = residual[rOff + b];
+                        if (rv > pk) {
+                            pk = rv;
+                        }
+                    }
+                    tickPeakResBand[k] = pk;
                 }
                 int bestIdx = -1;
                 double bestObjective = 0.0d;
@@ -485,8 +640,11 @@ public final class DictionarySfxCompiler {
                     double candSemi = cand.candidate.pitchSixteenth / 32.0d;
                     double candCenterLog2 = effectiveCenterLog2(index, candWave, cand.candidate.effectivePitch);
                     float candFlat = EsdxFormat.dequantizeUnit(invArr[index.pitchInvariantOffset(candWave)]);
+                    float candHnr = EsdxFormat.dequantizeUnit(invArr[index.pitchInvariantOffset(candWave) + 1]);
                     float candF0Conf = EsdxFormat.dequantizeUnit(invArr[index.pitchInvariantOffset(candWave) + 5]);
-                    if (segLowFlatness && candFlat > 0.19f) {
+                    if (segLowFlatness && (strictTonalFilter
+                            ? (candFlat > 0.14f || (segSteadyTonal && candF0Conf < 0.35f))
+                            : (candFlat > 0.19f))) {
                         continue;
                     }
                     if (segBroadbandNoise && candFlat < 0.15f && candF0Conf > 0.45f) {
@@ -501,27 +659,45 @@ public final class DictionarySfxCompiler {
                     double dotActive = 0.0d;
                     double normActive = 0.0d;
                     double resOverlapNorm = 0.0d;
-                    double overshootNorm = 0.0d;
+                    double resOverlapEnergySum = 0.0d;
                     double tick0Dot = 0.0d;
                     double tick0AtomSq = 0.0d;
                     double tick0ResSq = 0.0d;
+                    double atomPeakTickEnergy = 0.0d;
+                    int localCap = Math.min(overlap, 4);
+
                     for (int k = 0; k < overlap; k++) {
                         int rOff = (t + k) * EsdxFormat.SPECTRUM_BINS;
                         int aOff = k * EsdxFormat.SPECTRUM_BINS;
+                        double kDot = 0.0d;
+                        double kAtomSq = 0.0d;
+                        double kResSq = 0.0d;
+                        double kAtomEnergy = 0.0d;
                         for (int b = 0; b < EsdxFormat.SPECTRUM_BINS; b++) {
                             double rVal = residual[rOff + b];
                             double aVal = aPow[aOff + b];
-                            dotActive += rVal * aVal;
-                            normActive += aVal * aVal;
-                            resOverlapNorm += rVal * rVal;
-                            if (k == 0) {
-                                tick0Dot += rVal * aVal;
-                                tick0AtomSq += aVal * aVal;
-                                tick0ResSq += rVal * rVal;
-                            } else if (aVal > rVal) {
-                                double over = aVal - rVal;
-                                overshootNorm += over * over;
-                            }
+                            kDot += rVal * aVal;
+                            kAtomSq += aVal * aVal;
+                            kResSq += rVal * rVal;
+                            kAtomEnergy += aVal;
+                            resOverlapEnergySum += rVal;
+                        }
+                        dotActive += kDot;
+                        normActive += kAtomSq;
+                        resOverlapNorm += kResSq;
+                        if (kAtomEnergy > atomPeakTickEnergy) {
+                            atomPeakTickEnergy = kAtomEnergy;
+                        }
+                        if (k == 0) {
+                            tick0Dot = kDot;
+                            tick0AtomSq = kAtomSq;
+                            tick0ResSq = kResSq;
+                        }
+                        if (k < localCap) {
+                            localTickAtomEnergy[k] = kAtomEnergy;
+                            localTickDot[k] = kDot;
+                            localTickAtomSq[k] = kAtomSq;
+                            localTickResSq[k] = kResSq;
                         }
                     }
                     if (dotActive <= 0.0d || normActive <= EPS || resOverlapNorm <= EPS) {
@@ -531,22 +707,43 @@ public final class DictionarySfxCompiler {
                     double tick0Cosine = (tick0AtomSq > EPS && tick0ResSq > EPS)
                             ? tick0Dot / Math.sqrt(tick0ResSq * tick0AtomSq)
                             : 0.0d;
-                    if (overlapCosine < MIN_OMP_COSINE || tick0Cosine < MIN_TICK0_COSINE) {
+
+                    // Local cosine horizon over atom's effective support (<= 3 ticks, or ticks >= 6.25% peak capped at 4)
+                    double localDot = 0.0d;
+                    double localAtomSq = 0.0d;
+                    double localResSq = 0.0d;
+                    int localSupportEnd = Math.min(overlap, 3);
+                    double supportThresh = 0.0625d * atomPeakTickEnergy;
+                    for (int k = 0; k < localCap; k++) {
+                        boolean inLocal = (k == 0)
+                                || (k < localSupportEnd && localTickAtomEnergy[k] >= supportThresh);
+                        if (inLocal) {
+                            localDot += localTickDot[k];
+                            localAtomSq += localTickAtomSq[k];
+                            localResSq += localTickResSq[k];
+                        }
+                    }
+                    double localOverlapCosine = (localAtomSq > EPS && localResSq > EPS)
+                            ? localDot / Math.sqrt(localResSq * localAtomSq)
+                            : 0.0d;
+                    double effectiveCosine = Math.max(overlapCosine, localOverlapCosine);
+                    if (effectiveCosine < MIN_OMP_COSINE || tick0Cosine < MIN_TICK0_COSINE) {
                         continue;
                     }
 
-                    // Same-tick clustering guard: block same tonal wave within +-6 semitones; allow >= 2st broadband stacking when deficit remains large
-                    boolean candBroadband = candFlat >= 0.25f && candF0Conf < 0.40f;
-                    double sameWaveMinDelta = (candBroadband && curResEnergy > origEnergy * 0.35f) ? 1.9d : 6.0d;
+                    // Same-tick clustering guard: allow polyphonic tonal chords >= 1.8 st apart; disallow same broadband wave twice on one tick
+                    boolean candBroadband = candFlat >= 0.20f && (candF0Conf < 0.40f || candHnr < 0.30f);
+                    boolean candPercussiveOrBroadband = candFlat >= 0.15f || candF0Conf < 0.40f;
+                    double sameWaveMinDelta = candPercussiveOrBroadband ? 6.0d : 1.8d;
                     boolean sameTickConflict = false;
                     for (OmpCandidate sel : tickSelected) {
                         if (sel.candidate.waveId == candWave
-                                && Math.abs((sel.candidate.pitchSixteenth / 32.0d) - candSemi) < sameWaveMinDelta) {
+                                && (candBroadband || Math.abs((sel.candidate.pitchSixteenth / 32.0d) - candSemi) < sameWaveMinDelta)) {
                             sameTickConflict = true;
                             break;
                         }
                         double selCenterLog2 = effectiveCenterLog2(index, sel.candidate.waveId, sel.candidate.effectivePitch);
-                        if (Math.abs(candCenterLog2 - selCenterLog2) < 0.10d && overlapCosine < 0.45d) {
+                        if (Math.abs(candCenterLog2 - selCenterLog2) < 0.10d && effectiveCosine < 0.45d) {
                             sameTickConflict = true;
                             break;
                         }
@@ -555,18 +752,23 @@ public final class DictionarySfxCompiler {
                         continue;
                     }
 
-                    // Anti-buzz retrigger gate: 150 ms for tonal sustain, 50 ms for broadband grains
-                    int cooldownTicks = candBroadband ? 1 : 3;
+                    // Anti-buzz retrigger gate: pitch-independent for percussive/broadband (100 ms broadband, 150 ms percussive/tonal)
+                    int cooldownTicks = candBroadband ? 2 : 3;
                     boolean recentBuzz = false;
                     for (int r = recentEmissions.size() - 1; r >= 0; r--) {
                         RecentEmission prev = recentEmissions.get(r);
                         int dt = t - prev.tick;
+                        if (dt == 0) {
+                            continue;
+                        }
                         if (dt >= 4) {
                             break;
                         }
                         boolean closePitch = Math.abs(candCenterLog2 - prev.centerLog2) < 0.13d;
-                        boolean sameWaveCluster = prev.waveId == candWave && Math.abs(candSemi - prev.pitchSemi) < 2.5d;
-                        if (!isOnset && dt < cooldownTicks && (sameWaveCluster || (!candBroadband && closePitch))) {
+                        boolean sameWaveCluster = prev.waveId == candWave
+                                && (candPercussiveOrBroadband || Math.abs(candSemi - prev.pitchSemi) < 2.5d);
+                        boolean allowOnsetBypass = candPercussiveOrBroadband ? strongOnset : isOnset;
+                        if (!allowOnsetBypass && dt < cooldownTicks && (sameWaveCluster || (!candBroadband && closePitch))) {
                             recentBuzz = true;
                             break;
                         }
@@ -576,30 +778,83 @@ public final class DictionarySfxCompiler {
                     }
 
                     double postTailNorm = 0.0d;
+                    double postTailEnergySum = 0.0d;
+                    int postTailTicks = Math.max(0, aTicks - overlap);
                     for (int k = overlap; k < aTicks; k++) {
                         int aOff = k * EsdxFormat.SPECTRUM_BINS;
                         for (int b = 0; b < EsdxFormat.SPECTRUM_BINS; b++) {
                             double aVal = aPow[aOff + b];
                             postTailNorm += aVal * aVal;
+                            postTailEnergySum += aVal;
                         }
                     }
 
-                    double selDenom = normActive
-                            + tailLambda * postTailNorm
-                            + OVERSHOOT_PENALTY_LAMBDA * overshootNorm;
-                    double alphaEmit = Math.min(1.0d, dotActive / Math.max(EPS, normActive + 0.25d * postTailNorm));
-                    double gain = Math.sqrt(alphaEmit);
+                    double alpha = Math.min(1.0d, dotActive / Math.max(EPS, normActive + 0.50d * postTailNorm));
+                    double gain = Math.sqrt(alpha);
                     if (gain < 0.04d) {
                         continue;
                     }
 
-                    double obj = (dotActive * dotActive) / Math.max(EPS, selDenom);
+                    double alphaOvershootSq = 0.0d;
+                    double tick0EmptyExcess = 0.0d;
+                    for (int k = 0; k < overlap; k++) {
+                        int rOff = (t + k) * EsdxFormat.SPECTRUM_BINS;
+                        int aOff = k * EsdxFormat.SPECTRUM_BINS;
+                        double emptyThresh = 0.02d * tickPeakResBand[k];
+                        double tickEmptyExcess = 0.0d;
+                        for (int b = 0; b < EsdxFormat.SPECTRUM_BINS; b++) {
+                            double rVal = residual[rOff + b];
+                            double over = alpha * aPow[aOff + b] - rVal;
+                            if (over > 0.0d) {
+                                if (rVal < emptyThresh) {
+                                    alphaOvershootSq += emptyBandWeight * over * over;
+                                    tickEmptyExcess += over;
+                                } else {
+                                    alphaOvershootSq += over * over;
+                                }
+                            }
+                        }
+                        if (tickEmptyExcess > 0.0d) {
+                            alphaOvershootSq += emptyBandWeight * tickEmptyExcess * tickEmptyExcess;
+                            if (k == 0) {
+                                tick0EmptyExcess = tickEmptyExcess;
+                            }
+                        }
+                    }
+
+                    double linearTailExposure = postTailTicks > 0
+                            ? (alpha * postTailEnergySum * (1.0d + 0.15d * postTailTicks)) / Math.max(EPS, resOverlapEnergySum)
+                            : 0.0d;
+                    double tailPenaltyTerm = tailLambda * (alpha * alpha * postTailNorm)
+                            + linearTailLambda * linearTailExposure * resOverlapNorm;
+
+                    double baseReduction = 2.0d * alpha * dotActive - alpha * alpha * normActive;
+                    // Evaluate timbral/harmonic pollution at tick 0 so frequency sweeps aren't penalized for later-tick overhang
+                    double tick0EmptyPollution = tick0EmptyExcess / Math.max(EPS, alpha * localTickAtomEnergy[0]);
+                    boolean cleanTonalTarget = segSteadyTonal || segLowFlatness;
+                    double emptyExcessRatio = Math.max(0.0d, tick0EmptyPollution - (cleanTonalTarget ? 0.05d : 0.12d));
+                    double pollutionWeight = cleanTonalTarget
+                            ? ((allVoices.isEmpty() && emittedHere == 0) ? 6.0d : 11.5d)
+                            : 2.8d;
+                    double emptyPollutionPenalty = baseReduction > 0.0d
+                            ? baseReduction * emptyExcessRatio * pollutionWeight
+                            : 0.0d;
+
+                    double netGain = baseReduction
+                            - OVERSHOOT_PENALTY_LAMBDA * alphaOvershootSq
+                            - emptyPollutionPenalty
+                            - tailPenaltyTerm;
+                    double minNetGain = 0.04d * Math.max(tick0ResSq, resOverlapNorm * 0.25d);
+                    if (netGain <= minNetGain) {
+                        continue;
+                    }
+
                     boolean hasSub = index.eventHasSubtitle(index.leafEventId(cand.candidate.leafId));
-                    obj *= GameplaySignalFilter.subtitleScoreMultiplier(hasSub, subtitlePenalty);
+                    double obj = netGain * GameplaySignalFilter.subtitleScoreMultiplier(hasSub, subtitlePenalty);
                     if (obj > bestObjective) {
                         bestObjective = obj;
                         bestIdx = i;
-                        bestAlpha = alphaEmit;
+                        bestAlpha = alpha;
                     }
                 }
 
@@ -626,13 +881,14 @@ public final class DictionarySfxCompiler {
                 int eventId = index.leafEventId(leafId);
                 float leafVol = Math.max(1e-4f, index.leafVolumeMultiplier(leafId));
                 float leafPitch = Math.max(1e-4f, index.leafPitchMultiplier(leafId));
+                float canonicalPitch = chosen.candidate.effectivePitch;
                 float desiredGain = (float) Math.max(0.04d, Math.min(1.0d, Math.sqrt(bestAlpha)));
                 float packetVol = desiredGain / leafVol;
-                float packetPitch = ClientSoundMirror.packetPitch(chosen.candidate.effectivePitch, leafPitch);
+                float packetPitch = ClientSoundMirror.packetPitch(canonicalPitch, leafPitch);
                 int attDist = index.leafAttenuationDistance(leafId);
                 int playedDurMs = (int) Math.max(20L, Math.round(ClientSoundMirror.playedDurationSeconds(
-                        index.waveFrames(waveId), index.waveSampleRate(waveId), chosen.candidate.effectivePitch) * 1000.0d));
-                float baseFreq = (float) (Math.pow(2.0d, index.descLogCentroid(waveId)) * chosen.candidate.effectivePitch);
+                        index.waveFrames(waveId), index.waveSampleRate(waveId), canonicalPitch) * 1000.0d));
+                float baseFreq = (float) Math.pow(2.0d, effectiveCenterLog2(index, waveId, canonicalPitch));
                 float brightness = 1.0f - EsdxFormat.dequantizeUnit(
                         index.descPitchInvariantArray()[index.pitchInvariantOffset(waveId)]);
                 byte roleHint = roleHintIndex(index, waveId, baseFreq);
@@ -654,11 +910,13 @@ public final class DictionarySfxCompiler {
                         brightness,
                         index.leafSeed(leafId)
                 ));
+                int endTick = t + Math.max(1, (playedDurMs + 49) / 50);
                 recentEmissions.add(new RecentEmission(
                         t,
+                        endTick,
                         waveId,
                         chosen.candidate.pitchSixteenth / 32.0d,
-                        effectiveCenterLog2(index, waveId, chosen.candidate.effectivePitch)
+                        effectiveCenterLog2(index, waveId, canonicalPitch)
                 ));
                 emittedHere++;
             }
@@ -750,7 +1008,8 @@ public final class DictionarySfxCompiler {
             if (index.waveDeniedGameplay(w) || index.waveIsStereo(w) || index.waveFrames(w) <= 0) {
                 continue;
             }
-            double centerFreq = Math.pow(2.0d, index.descLogCentroid(w));
+            double waveRefLog2 = waveReferenceLog2(index, w);
+            double centerFreq = Math.pow(2.0d, waveRefLog2);
             double desiredEff = targetFreqHz / Math.max(20.0d, centerFreq);
             if (desiredEff < ClientSoundMirror.MIN_EFFECTIVE_PITCH * 0.95d
                     || desiredEff > ClientSoundMirror.MAX_EFFECTIVE_PITCH * 1.05d) {
@@ -763,7 +1022,7 @@ public final class DictionarySfxCompiler {
             if (leaf < 0) {
                 continue;
             }
-            double pitchDist = Math.abs(targetLog2 - (index.descLogCentroid(w) + Math.log(effPitch) / Math.log(2.0d)));
+            double pitchDist = Math.abs(targetLog2 - (waveRefLog2 + Math.log(effPitch) / Math.log(2.0d)));
             double shapeDist = origOff >= 0
                     ? pitchInvariantDistance(invArr, origOff, invArr, index.pitchInvariantOffset(w))
                     : 0.0d;
@@ -884,10 +1143,10 @@ public final class DictionarySfxCompiler {
     /**
      * Fail-soft descriptor-domain atom synthesis when Ogg wave bytes are unavailable.
      */
-    private static WaveBankStore.PitchedAtom synthesizeDescriptorAtom(EsdxIndex index,
-                                                                      int waveId,
-                                                                      float effectivePitch,
-                                                                      int pitchSixteenth) {
+    static WaveBankStore.PitchedAtom synthesizeDescriptorAtom(EsdxIndex index,
+                                                              int waveId,
+                                                              float effectivePitch,
+                                                              int pitchSixteenth) {
         double playedMs = ClientSoundMirror.playedDurationSeconds(
                 index.waveFrames(waveId), index.waveSampleRate(waveId), effectivePitch) * 1000.0d;
         if (!(playedMs > 0.0d)) {
@@ -899,44 +1158,74 @@ public final class DictionarySfxCompiler {
         double shiftBins = EsdxFormat.SPECTRUM_BINS_PER_OCTAVE * (Math.log(effectivePitch) / Math.log(2.0d));
         byte[] specArr = index.descSpectrum64Array();
         int specOff = index.spectrumOffset(waveId);
+        double[] srcLin = new double[EsdxFormat.SPECTRUM_BINS];
+        double unshiftedSum = 0.0d;
+        for (int b = 0; b < EsdxFormat.SPECTRUM_BINS; b++) {
+            double p = Math.pow(10.0d, EsdxFormat.dequantizeDb(specArr[specOff + b]) / 10.0d);
+            srcLin[b] = p;
+            if (BAND_LO_BIN[b] >= 0) {
+                unshiftedSum += p;
+            }
+        }
         double[] baseSpec = new double[EsdxFormat.SPECTRUM_BINS];
         double specSum = 0.0d;
+        double overcountWeighted = 0.0d;
         for (int b = 0; b < EsdxFormat.SPECTRUM_BINS; b++) {
+            if (BAND_LO_BIN[b] < 0) {
+                baseSpec[b] = 0.0d;
+                continue;
+            }
             double srcPos = b - shiftBins;
-            double db;
+            double linPwr;
             if (srcPos < 0.0d || srcPos >= EsdxFormat.SPECTRUM_BINS - 1) {
-                db = EsdxFormat.MIN_DB;
+                linPwr = 0.0d;
             } else {
                 int lo = (int) Math.floor(srcPos);
                 double frac = srcPos - lo;
-                double d0 = EsdxFormat.dequantizeDb(specArr[specOff + lo]);
-                double d1 = EsdxFormat.dequantizeDb(specArr[specOff + lo + 1]);
-                db = d0 * (1.0d - frac) + d1 * frac;
+                linPwr = srcLin[lo] * (1.0d - frac) + srcLin[lo + 1] * frac;
             }
-            double linPwr = Math.pow(10.0d, db / 10.0d);
             baseSpec[b] = linPwr;
             specSum += linPwr;
+            overcountWeighted += linPwr * BAND_BIN_OVERCOUNT[b];
         }
-        if (specSum > EPS) {
-            for (int b = 0; b < EsdxFormat.SPECTRUM_BINS; b++) {
-                baseSpec[b] /= specSum;
-            }
+        double normDenom = Math.max(EPS, Math.max(unshiftedSum, specSum));
+        double effectiveOvercount = specSum > EPS ? (overcountWeighted / specSum) : 1.0d;
+        for (int b = 0; b < EsdxFormat.SPECTRUM_BINS; b++) {
+            baseSpec[b] /= normDenom;
         }
 
         double waveRmsLin = Math.pow(10.0d, index.waveRmsDb(waveId) / 10.0d);
         byte[] fullEnv = index.descFullEnv32Array();
         int envOff = index.fullEnvOffset(waveId);
+        double[] envLin = new double[EsdxFormat.FULL_ENV_POINTS];
+        double envMeanPower = 0.0d;
+        for (int p = 0; p < EsdxFormat.FULL_ENV_POINTS; p++) {
+            double pLin = Math.pow(10.0d, EsdxFormat.dequantizeDb(fullEnv[envOff + p]) / 10.0d);
+            envLin[p] = pLin;
+            envMeanPower += pLin;
+        }
+        envMeanPower = Math.max(1e-4d, envMeanPower / EsdxFormat.FULL_ENV_POINTS);
+        double peakPowerLin = (waveRmsLin / envMeanPower) * STFT_PARSEVAL_POWER_FACTOR * effectiveOvercount;
+        double hopMs = (double) CompiledSfx.TICK_MILLIS / HOPS_PER_TICK;
+
         for (int t = 0; t < ticks; t++) {
-            double pos = ticks <= 1 ? 0.0d : (t * (double) (EsdxFormat.FULL_ENV_POINTS - 1)) / (ticks - 1);
-            int e0 = Math.min(EsdxFormat.FULL_ENV_POINTS - 1, (int) Math.floor(pos));
-            int e1 = Math.min(EsdxFormat.FULL_ENV_POINTS - 1, e0 + 1);
-            double frac = pos - e0;
-            double db = EsdxFormat.dequantizeDb(fullEnv[envOff + e0]) * (1.0d - frac)
-                    + EsdxFormat.dequantizeDb(fullEnv[envOff + e1]) * frac;
-            double tickGain = waveRmsLin * Math.pow(10.0d, db / 10.0d);
+            double tickPower = 0.0d;
+            for (int sub = 0; sub < HOPS_PER_TICK; sub++) {
+                double ms = t * (double) CompiledSfx.TICK_MILLIS + (sub + 0.5d) * hopMs;
+                if (ms >= playedMs) {
+                    continue;
+                }
+                double pos = (ms / playedMs) * EsdxFormat.FULL_ENV_POINTS - 0.5d;
+                double clamped = Math.max(0.0d, Math.min(EsdxFormat.FULL_ENV_POINTS - 1.0d, pos));
+                int e0 = (int) Math.floor(clamped);
+                int e1 = Math.min(EsdxFormat.FULL_ENV_POINTS - 1, e0 + 1);
+                double frac = clamped - e0;
+                double subEnv = envLin[e0] * (1.0d - frac) + envLin[e1] * frac;
+                tickPower += (peakPowerLin * subEnv) / HOPS_PER_TICK;
+            }
             int off = t * EsdxFormat.SPECTRUM_BINS;
             for (int b = 0; b < EsdxFormat.SPECTRUM_BINS; b++) {
-                bandPower[off + b] = (float) (tickGain * baseSpec[b]);
+                bandPower[off + b] = (float) (tickPower * baseSpec[b]);
             }
         }
         return new WaveBankStore.PitchedAtom(
@@ -1028,9 +1317,17 @@ public final class DictionarySfxCompiler {
         return dot / denom;
     }
 
+    static double waveReferenceLog2(EsdxIndex index, int waveId) {
+        float f0Conf = EsdxFormat.dequantizeUnit(
+                index.descPitchInvariantArray()[index.pitchInvariantOffset(waveId) + 5]);
+        if (f0Conf >= 0.35f && index.descLogF0(waveId) > 0.0f) {
+            return index.descLogF0(waveId);
+        }
+        return index.descLogCentroid(waveId);
+    }
+
     private static double effectiveCenterLog2(EsdxIndex index, int waveId, float effectivePitch) {
-        double baseLog2 = index.descLogF0(waveId) > 0.0f ? index.descLogF0(waveId) : index.descLogCentroid(waveId);
-        return baseLog2 + (Math.log(Math.max(0.1d, effectivePitch)) / Math.log(2.0d));
+        return waveReferenceLog2(index, waveId) + (Math.log(Math.max(0.1d, effectivePitch)) / Math.log(2.0d));
     }
 
     private static double[] extractResidualPeakLog2Hz(float[] segSamples,
@@ -1227,10 +1524,10 @@ public final class DictionarySfxCompiler {
         }
     }
 
-    private record RecentEmission(int tick, int waveId, double pitchSemi, double centerLog2) {
+    private record RecentEmission(int tick, int endTick, int waveId, double pitchSemi, double centerLog2) {
     }
 
-    private record Pass2Candidate(int waveId, int leafId, float effectivePitch, int pitchSixteenth, double score) {
+    private record Pass2Candidate(int waveId, int leafId, float effectivePitch, int pitchSixteenth, double score, boolean exactAnchor) {
     }
 
     private record OmpCandidate(Pass2Candidate candidate, WaveBankStore.PitchedAtom atom) {
