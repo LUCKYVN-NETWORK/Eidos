@@ -34,7 +34,7 @@ Every change must use atomic Conventional Commits: one logical change per commit
   - `build` — Maven POMs, `cook-nms`, shading, enforcer rules
   - `chore` / `ci` — maintenance or CI configuration
 - **Allowed `<scope>`:**
-  `execution`, `platform`, `runtime`, `effects`, `data`, `api`, `nms`, `nms-common`, `nms-2104`, `nms-2111`, `cook-nms`, `global`, `bench`, `deps`.
+  `execution`, `platform`, `runtime`, `effects`, `data`, `api`, `nms`, `nms-common`, `nms-2104`, `nms-2111`, `cook-nms`, `cook-sfx`, `global`, `bench`, `deps`.
 - **Body (when non-trivial):** Explain *why* the change is needed and include before/after metrics for `perf` commits. Never include internal phase/tier labels or AI attribution.
 
 ### Examples
@@ -59,6 +59,7 @@ Do **not** place `.java` files directly inside flat parent packages (`me.stella.
 - `me.stella.eidos.platform.{bridge,network,spatial,lifecycle}` — version bridges, traffic shaper & packet frames, spatial index, Bukkit lifecycle
 - `me.stella.eidos.runtime.{entity,model,tracking}` — virtual entity types, immutable state/transform models, entity manager & move tracking
 - `me.stella.eidos.effects.{sound,particle,hud}` — sound/particle dispatchers and requests, HUD patch DTOs
+- `me.stella.eidos.effects.sfx` and `me.stella.eidos.effects.sfx.{codec,dsp,dictionary,runtime}` — consumer SFX API contracts, audio decoders, Fourier/dictionary SFX compilers, `.esdx`/`.eswb` dictionary & client mirror, and SFX runtime dispatcher
 - `me.stella.eidos.data.{contract,registry}` — component keys, providers, thread policies, registry
 - `me.stella.eidos.nms.common.{contract,compose,bridge}` — version-neutral packet facets, packet sequencing, and `ComposedPlatformBridge` (no server internals; see [docs/NMS_LAYERING.md](docs/NMS_LAYERING.md))
 - `me.stella.eidos.nms.{v1_21_4,v1_21_11}` — thin per-version adapters
