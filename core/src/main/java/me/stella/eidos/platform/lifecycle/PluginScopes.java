@@ -1,6 +1,8 @@
 package me.stella.eidos.platform.lifecycle;
 
 import me.stella.eidos.data.registry.ComponentRegistry;
+import me.stella.eidos.effects.sfx.runtime.PacketSfxDispatcher;
+import me.stella.eidos.effects.sfx.runtime.SfxRegistry;
 import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.runtime.tracking.VirtualEntityManager;
 import org.bukkit.event.EventHandler;
@@ -8,6 +10,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.server.PluginDisableEvent;
 import org.bukkit.plugin.Plugin;
+import org.jetbrains.annotations.Nullable;
 
 import java.lang.ref.WeakReference;
 import java.time.Duration;
@@ -33,6 +36,8 @@ public final class PluginScopes implements Listener {
     private final EngineExecutor executor;
     private final VirtualEntityManager entities;
     private final ComponentRegistry components;
+    private final @Nullable SfxRegistry sfxRegistry;
+    private final @Nullable PacketSfxDispatcher sfxDispatcher;
     private final Logger logger;
     private final Duration closeWait;
     private volatile boolean stopped;
@@ -45,9 +50,21 @@ public final class PluginScopes implements Listener {
 
     public PluginScopes(EngineExecutor executor, VirtualEntityManager entities, ComponentRegistry components,
                         Logger logger, Duration closeWait) {
+        this(executor, entities, components, null, null, logger, closeWait);
+    }
+
+    public PluginScopes(EngineExecutor executor,
+                        VirtualEntityManager entities,
+                        ComponentRegistry components,
+                        @Nullable SfxRegistry sfxRegistry,
+                        @Nullable PacketSfxDispatcher sfxDispatcher,
+                        Logger logger,
+                        Duration closeWait) {
         this.executor = Objects.requireNonNull(executor, "executor cannot be null");
         this.entities = Objects.requireNonNull(entities, "entities cannot be null");
         this.components = Objects.requireNonNull(components, "components cannot be null");
+        this.sfxRegistry = sfxRegistry;
+        this.sfxDispatcher = sfxDispatcher;
         this.logger = Objects.requireNonNull(logger, "logger cannot be null");
         this.closeWait = Objects.requireNonNull(closeWait, "closeWait cannot be null");
     }
@@ -97,7 +114,8 @@ public final class PluginScopes implements Listener {
         }
         PluginScope scope = open.compute(key, (ignored, existing) -> existing != null && existing.isOpen()
                 ? existing
-                : new PluginScope(owner, executor, entities, components, logger, closeWait, this::forget));
+                : new PluginScope(owner, executor, entities, components, sfxRegistry, sfxDispatcher,
+                logger, closeWait, this::forget));
         if (stopped) {
             scope.close(true);
             throw new IllegalStateException("Eidos is shutting down; no new scopes");

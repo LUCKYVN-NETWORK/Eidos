@@ -20,6 +20,7 @@ runs:
         set -euo pipefail
         USER_AGENT="Eidos-CI/1.0 (https://github.com/LUCKYVN-NETWORK/Eidos)"
         mkdir -p libs/dist-server libs/nms cook-nms/nms
+        mvn -B -pl cook-nms -Dcook.skip=true compile
 
         fetch_and_cook() {
           local project="$1"
@@ -33,7 +34,7 @@ runs:
 
           rm -rf cook-nms/nms
           mkdir -p cook-nms/nms
-          java -Dcook.dir=cook-nms -Dcook.testlibs=true cook-nms/Cook.java "libs/dist-server/${project}-${mc_version}.jar"
+          java -cp cook-nms/target/classes -Dcook.dir=cook-nms -Dcook.testlibs=true me.stella.eidos.cook.nms.cli.CookNmsMain "libs/dist-server/${project}-${mc_version}.jar"
 
           local cooked_jar
           cooked_jar="$(find cook-nms/nms -maxdepth 1 -type f -name '*.jar' | head -n 1)"

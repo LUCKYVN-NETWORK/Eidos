@@ -27,6 +27,8 @@ runs:
 
         REQUIRED_CLASSES=(
           "me/stella/Eidos.class"
+          "me/stella/eidos/platform/bridge/SoundAssetSource.class"
+          "me/stella/eidos/effects/sfx/dictionary/ClientSoundMirror.class"
           "me/stella/eidos/nms/common/bridge/ComposedPlatformBridge.class"
           "me/stella/eidos/nms/common/compose/EntityPacketComposer.class"
           "me/stella/eidos/nms/common/compose/BundleComposer.class"
@@ -47,6 +49,22 @@ runs:
           exit 1
         fi
 
+        if [ "${EIDOS_ALLOW_AUDIO_BANK:-0}" != "1" ]; then
+          if grep -iE '\.(ogg|eswb)$' "${ENTRIES_FILE}" > /dev/null; then
+            echo "Error: audio bank or Ogg asset leaked into ${JAR_PATH} (set EIDOS_ALLOW_AUDIO_BANK=1 to override)" >&2
+            grep -iE '\.(ogg|eswb)$' "${ENTRIES_FILE}" | head -n 20 >&2
+            exit 1
+          fi
+        fi
+
+        ESDX_LIST="$(unzip -l "${JAR_PATH}" | grep -E '\.esdx$' || true)"
+        if [ -n "${ESDX_LIST}" ]; then
+          echo "Bundled ESDX dictionaries:"
+          echo "${ESDX_LIST}"
+        else
+          echo "Bundled ESDX dictionaries: none"
+        fi
+
         JAR_SIZE="$(du -h "${JAR_PATH}" | cut -f1)"
         ENTRY_COUNT="$(wc -l < "${ENTRIES_FILE}" | tr -d ' ')"
 
@@ -58,9 +76,13 @@ runs:
           echo "- **Shaded JAR:** \`${JAR_PATH}\` (${JAR_SIZE}, ${ENTRY_COUNT} entries)"
           echo "- **Manifest:** \`Main-Class: me.stella.Eidos\`, \`paperweight-mappings-namespace: mojang\`"
           echo "- **Leaked External Classes:** 0"
+          echo "- **Bundled ESDX:**"
+          echo '```text'
+          echo "${ESDX_LIST:-none}"
+          echo '```'
           echo ""
           echo "### Surefire Results"
           echo '```text'
-          grep -h "Tests run:" core/target/surefire-reports/*.txt || true
+          grep -h "Tests run:" core/target/surefire-reports/*.txt nms/common/target/surefire-reports/*.txt nms/v1_21_4/target/surefire-reports/*.txt nms/v1_21_11/target/surefire-reports/*.txt 2>/dev/null || true
           echo '```'
         } >> "${GITHUB_STEP_SUMMARY}"

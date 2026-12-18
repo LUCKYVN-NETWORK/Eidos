@@ -1,6 +1,7 @@
 package me.stella.eidos.platform.network;
 
 import me.stella.eidos.platform.bridge.PlatformBridge;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
@@ -163,11 +164,11 @@ public final class ConnectionTrafficShaper {
                 return;
             }
             List<Object> chunks = bridge.coalesceBounded(rawPackets, config.maxBundlePackets());
-            deliverPreCoalesced(viewerId, handle, chunks, PacketPriority.COSMETIC, false);
+            deliverPreCoalescedInternal(viewerId, handle, chunks, PacketPriority.COSMETIC, false);
             return;
         }
         List<Object> chunks = bridge.coalesceBounded(rawPackets, config.maxBundlePackets());
-        deliverPreCoalesced(viewerId, handle, chunks, priority, true);
+        deliverPreCoalescedInternal(viewerId, handle, chunks, priority, true);
     }
 
     /**
@@ -178,23 +179,83 @@ public final class ConnectionTrafficShaper {
                                     @Nullable Object handle,
                                     List<Object> chunks,
                                     PacketPriority priority) {
-        deliverPreCoalesced(viewerId, handle, chunks, priority, true);
+        deliverPreCoalescedInternal(viewerId, handle, chunks, priority, true);
     }
 
-    private void deliverPreCoalesced(UUID viewerId,
-                                     @Nullable Object handle,
-                                     List<Object> chunks,
-                                     PacketPriority priority,
-                                     boolean accountBytes) {
+    /**
+     * Engine-only: single-pass admission and single-pass byte accounting for already-coalesced chunks.
+     *
+     * @return {@code true} if chunks were handed to the connection handle
+     */
+    @ApiStatus.Internal
+    public boolean tryDeliverPreCoalesced(UUID viewerId,
+                                          @Nullable Object handle,
+                                          List<Object> chunks,
+                                          int rawPacketCount,
+                                          int estimatedBytes,
+                                          PacketPriority priority) {
         if (viewerId == null || handle == null || chunks == null || chunks.isEmpty()) {
-            return;
+            return false;
+        }
+        if (!bridge.isHandleConnected(handle)) {
+            return false;
+        }
+        PacketPriority effectivePriority = priority == null ? PacketPriority.NORMAL : priority;
+        int packetCount = Math.max(1, rawPacketCount);
+        int estBytes = Math.max(0, estimatedBytes);
+        boolean accountBytes = true;
+
+        if (effectivePriority == PacketPriority.COSMETIC) {
+            if (!bridge.isHandleWritable(handle)
+                    || backpressure.levelForHandle(handle) != ViewerBackpressure.CongestionLevel.GREEN) {
+                shedBackpressurePackets.add(packetCount);
+                return false;
+            }
+            if (!budgetFor(viewerId).tryConsumeCosmetic(packetCount, estBytes, config, clockMillis.getAsLong())) {
+                shedCosmeticPackets.add(packetCount);
+                return false;
+            }
+            accountBytes = false;
+        } else if (effectivePriority != PacketPriority.CRITICAL) {
+            if (!bridge.isHandleWritable(handle)) {
+                shedBackpressurePackets.add(packetCount);
+                return false;
+            }
+        }
+
+        return deliverPreCoalescedInternal(viewerId, handle, chunks, effectivePriority, accountBytes);
+    }
+
+    private boolean deliverPreCoalescedInternal(UUID viewerId,
+                                                @Nullable Object handle,
+                                                List<Object> chunks,
+                                                PacketPriority priority,
+                                                boolean accountBytes) {
+        if (viewerId == null || handle == null || chunks == null || chunks.isEmpty()) {
+            return false;
         }
         ViewerBudget budget = budgetFor(viewerId);
+        if (chunks.size() == 1) {
+            if (!bridge.isHandleConnected(handle)) {
+                return false;
+            }
+            Object chunk = chunks.get(0);
+            int chunkBytes = bridge.estimatePacketBytes(chunk);
+            if (accountBytes) {
+                budget.consumeBytesAndCheckPace(chunkBytes, config, clockMillis.getAsLong());
+            }
+            bridge.sendPacketToHandle(handle, chunk);
+            deliveredChunks.increment();
+            deliveredBytes.add(chunkBytes);
+            return true;
+        }
+
         int maxChunksNoPace = config.maxChunksPerViewerPerTick();
+        boolean anySent = false;
 
         for (int i = 0; i < chunks.size(); i++) {
             if (!bridge.isHandleConnected(handle)) {
-                return;
+                return anySent;
             }
             Object chunk = chunks.get(i);
             int chunkBytes = bridge.estimatePacketBytes(chunk);
@@ -218,17 +279,19 @@ public final class ConnectionTrafficShaper {
                     pacer.pause(delayMs);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
-                    return;
+                    return anySent;
                 }
                 if (!bridge.isHandleConnected(handle)) {
-                    return;
+                    return anySent;
                 }
             }
 
             bridge.sendPacketToHandle(handle, chunk);
             deliveredChunks.increment();
             deliveredBytes.add(chunkBytes);
+            anySent = true;
         }
+        return anySent;
     }
 
     public int estimateListBytes(List<Object> packets) {

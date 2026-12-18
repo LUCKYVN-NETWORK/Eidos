@@ -1,5 +1,6 @@
 package me.stella.eidos.api;
 
+import me.stella.eidos.effects.sfx.SfxDispatcher;
 import me.stella.eidos.execution.contract.EidosExecutor;
 import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
@@ -63,6 +64,19 @@ class ConsumerSurfaceTest {
     void playerLocatorOnlyHasQueries() {
         assertEquals(Set.of("point", "size", "nearby"), names(PlayerLocator.class));
         assertTrue(PlayerLocator.class.isAssignableFrom(PlayerSpatialIndex.class));
+    }
+
+    @Test
+    void sfxConsumerSurfacesHideEngineLifecycle() {
+        assertEquals(SfxDispatcher.class, methodReturn(EidosService.class, "sfx"));
+        assertEquals(ScopeSfx.class, methodReturn(EidosScope.class, "sfx"));
+        Set<String> sfxNames = names(SfxDispatcher.class);
+        Set<String> scopeSfxNames = names(ScopeSfx.class);
+        for (String internal : new String[]{"tickNow", "shutdown", "cancelOwnedBy", "forgetPlayer",
+                "activePlaybacks", "dispatchedFrames", "dispatchedPackets", "droppedPlaybacks"}) {
+            assertFalse(sfxNames.contains(internal), internal + " must not be on SfxDispatcher");
+            assertFalse(scopeSfxNames.contains(internal), internal + " must not be on ScopeSfx");
+        }
     }
 
     private static Class<?> methodReturn(Class<?> type, String name) {

@@ -7,3 +7,6 @@ authors:
   - StellarSeal_
 softdepend:
   - ProtocolLib
+libraries:
+  - javazoom:jlayer:1.0.1
+  - org.jcraft:jorbis:0.0.17

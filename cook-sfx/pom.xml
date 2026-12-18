@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>me.stella</groupId>
+        <artifactId>eidos-parent</artifactId>
+        <version>2026.12</version>
+    </parent>
+
+    <artifactId>eidos-cook-sfx</artifactId>
+    <packaging>jar</packaging>
+    <name>Eidos :: cook-sfx</name>
+
+    <properties>
+        <cook.sfx.skip>${cook.skip}</cook.sfx.skip>
+        <cook.sfx.force>false</cook.sfx.force>
+        <cook.sfx.fetch>false</cook.sfx.fetch>
+        <cook.sfx.bundle-audio>false</cook.sfx.bundle-audio>
+        <cook.sfx.max-seconds>6.0</cook.sfx.max-seconds>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>me.stella</groupId>
+            <artifactId>eidos-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.jcraft</groupId>
+            <artifactId>jorbis</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.jetbrains</groupId>
+            <artifactId>annotations</artifactId>
+            <scope>provided</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>cook-sfx</id>
+                        <phase>process-classes</phase>
+                        <goals>
+                            <goal>java</goal>
+                        </goals>
+                        <configuration>
+                            <skip>${cook.sfx.skip}</skip>
+                            <mainClass>me.stella.eidos.cook.sfx.cli.CookSfxMain</mainClass>
+                            <systemProperties>
+                                <systemProperty>
+                                    <key>cook.sfx.dir</key>
+                                    <value>${project.basedir}</value>
+                                </systemProperty>
+                                <systemProperty>
+                                    <key>cook.sfx.force</key>
+                                    <value>${cook.sfx.force}</value>
+                                </systemProperty>
+                                <systemProperty>
+                                    <key>cook.sfx.fetch</key>
+                                    <value>${cook.sfx.fetch}</value>
+                                </systemProperty>
+                                <systemProperty>
+                                    <key>cook.sfx.bundle-audio</key>
+                                    <value>${cook.sfx.bundle-audio}</value>
+                                </systemProperty>
+                                <systemProperty>
+                                    <key>cook.sfx.max-seconds</key>
+                                    <value>${cook.sfx.max-seconds}</value>
+                                </systemProperty>
+                            </systemProperties>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

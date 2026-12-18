@@ -56,6 +56,13 @@ public interface PlatformBridge extends HudPacketBridge, WorldPacketBridge, Item
     }
 
     /**
+     * Engine-only per-version vanilla SFX dictionary source; defaults to {@link SoundAssetSource#NONE}.
+     */
+    default SoundAssetSource soundAssets() {
+        return SoundAssetSource.NONE;
+    }
+
+    /**
      * Verifies reflective/NMS bindings at startup; throws if incompatible with the running server.
      */
     default void verifyCompatibility() {

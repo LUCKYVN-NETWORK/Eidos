@@ -5,6 +5,11 @@ import me.stella.eidos.data.registry.ComponentRegistry;
 import me.stella.eidos.data.contract.ComponentLookup;
 import me.stella.eidos.effects.particle.PacketParticleDispatcher;
 import me.stella.eidos.effects.particle.ParticleDispatcher;
+import me.stella.eidos.effects.sfx.SfxDispatcher;
+import me.stella.eidos.effects.sfx.SfxLoadReport;
+import me.stella.eidos.effects.sfx.dictionary.VanillaSoundDictionary;
+import me.stella.eidos.effects.sfx.runtime.PacketSfxDispatcher;
+import me.stella.eidos.effects.sfx.runtime.SfxRegistry;
 import me.stella.eidos.effects.sound.PacketSoundDispatcher;
 import me.stella.eidos.effects.sound.SoundDispatcher;
 import me.stella.eidos.execution.contract.EngineExecutor;
@@ -34,6 +39,7 @@ import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.LinkedHashSet;
@@ -69,6 +75,8 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
     private final PacketFrameCoordinator frameCoordinator;
     private final VirtualEntityManager entityManager;
     private final PacketSoundDispatcher soundDispatcher;
+    private final SfxRegistry sfxRegistry;
+    private final PacketSfxDispatcher sfxDispatcher;
     private final PacketParticleDispatcher particleDispatcher;
     private final ComponentRegistry componentRegistry;
     private final BukkitLifecycleBridge lifecycleBridge;
@@ -91,6 +99,8 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
                          PlatformBridge bridge,
                          SyncDispatcher syncDispatcher,
                          EidosConfig config,
+                         @Nullable Path sfxDirectory,
+                         @Nullable Path sfxCacheDirectory,
                          boolean registerBukkitLifecycle) {
         this.config = Objects.requireNonNull(config, "config cannot be null");
         this.ownerPlugin = ownerPlugin;
@@ -113,19 +123,28 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
                 bridge, spatialIndex, executor, trafficShaper, logger,
                 config.defaultEffectExecutionMode(), config.maxSoundsPerTick()
         );
+        this.sfxRegistry = new SfxRegistry();
+        this.sfxDispatcher = new PacketSfxDispatcher(
+                bridge, spatialIndex, executor, trafficShaper, logger,
+                sfxRegistry, config.sfx(), sfxDirectory, sfxCacheDirectory, System::currentTimeMillis, false
+        );
         this.particleDispatcher = new PacketParticleDispatcher(
                 bridge, spatialIndex, executor, frameCoordinator, trafficShaper,
                 config.defaultEffectExecutionMode()
         );
         this.componentRegistry = new ComponentRegistry();
-        this.scopes = new PluginScopes(executor, entityManager, componentRegistry, logger, SCOPE_CLOSE_WAIT);
+        this.scopes = new PluginScopes(executor, entityManager, componentRegistry,
+                sfxRegistry, sfxDispatcher, logger, SCOPE_CLOSE_WAIT);
         this.reloadGuard = ownerPlugin != null && registerBukkitLifecycle && config.reloadGuardEnabled()
                 ? new ReloadGuard(ownerPlugin.getName(), this::dependents, logger)
                 : null;
         this.lifecycleBridge = registerBukkitLifecycle
-                ? new BukkitLifecycleBridge(spatialIndex, protocolGate, frameCoordinator, trafficShaper, entityManager, soundDispatcher)
+                ? new BukkitLifecycleBridge(spatialIndex, protocolGate, frameCoordinator, trafficShaper,
+                entityManager, soundDispatcher, sfxDispatcher)
                 : null;
-        this.tickEndDrainTrigger = registerBukkitLifecycle ? new TickEndDrainTrigger(entityManager) : null;
+        this.tickEndDrainTrigger = registerBukkitLifecycle
+                ? new TickEndDrainTrigger(entityManager, sfxDispatcher)
+                : null;
     }
 
     /**
@@ -186,6 +205,11 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
                 protocolGate.observe(online);
             }
         }
+        sfxDispatcher.start();
+        sfxDispatcher.reload().exceptionally(ex -> {
+            logger.log(Level.WARNING, "[Eidos] Initial SFX directory scan failed.", ex);
+            return SfxLoadReport.empty();
+        });
         logger.info("[Eidos] Runtime started (mc=" + platformVersion.versionString()
                 + ", bridge=" + bridge.targetVersion()
                 + ", " + swiftProfile.describe() + ").");
@@ -209,7 +233,9 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         scopes.closeAll();
         executor.markShuttingDown();
         entityManager.disableTickAlignedDrains();
+        sfxDispatcher.disableTickAlignedDrains();
         soundDispatcher.shutdown();
+        sfxDispatcher.shutdown();
         particleDispatcher.shutdown();
         entityManager.despawnAll();
         spatialIndex.shutdown();
@@ -238,6 +264,7 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         try {
             Bukkit.getPluginManager().registerEvents(tickEndDrainTrigger, ownerPlugin);
             entityManager.enableTickAlignedDrains();
+            sfxDispatcher.enableTickAlignedDrains();
         } catch (LinkageError | RuntimeException e) {
             logger.log(Level.WARNING, "[Eidos] Tick-end event unavailable; entity drains start as soon as requested.", e);
         }
@@ -279,6 +306,23 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
     @Override
     public SoundDispatcher sounds() {
         return soundDispatcher;
+    }
+
+    @Override
+    public SfxDispatcher sfx() {
+        return sfxDispatcher;
+    }
+
+    /** The SFX registry, for engine diagnostics and tests; engine-only. */
+    @ApiStatus.Internal
+    public SfxRegistry sfxRegistry() {
+        return sfxRegistry;
+    }
+
+    /** The lazy per-version vanilla SFX dictionary, for engine diagnostics and tests; engine-only. */
+    @ApiStatus.Internal
+    public @Nullable VanillaSoundDictionary sfxDictionary() {
+        return sfxDispatcher.dictionary();
     }
 
     @Override
@@ -396,6 +440,8 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         private @Nullable PlatformBridge bridge;
         private @Nullable PlatformVersion platformVersion;
         private EidosConfig config = EidosConfig.defaults();
+        private @Nullable Path sfxDirectory;
+        private @Nullable Path sfxCacheDirectory;
         private boolean registerBukkitLifecycle;
 
         private Builder(Plugin plugin) {
@@ -439,6 +485,18 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
             return this;
         }
 
+        /** Overrides the shared SFX folder scanned at startup and reload, or {@code null} to disable scanning. */
+        public Builder sfxDirectory(@Nullable Path sfxDirectory) {
+            this.sfxDirectory = sfxDirectory;
+            return this;
+        }
+
+        /** Overrides the disk cache folder for extracted or fetched vanilla SFX wave banks. */
+        public Builder sfxCacheDirectory(@Nullable Path sfxCacheDirectory) {
+            this.sfxCacheDirectory = sfxCacheDirectory;
+            return this;
+        }
+
         /**
          * Builds the runtime without starting it.
          *
@@ -457,6 +515,12 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
                         logger
                 );
             }
+            Path resolvedSfxDir = this.sfxDirectory != null
+                    ? this.sfxDirectory
+                    : (plugin != null ? plugin.getDataFolder().toPath().resolve(config.sfx().directory()) : null);
+            Path resolvedCacheDir = this.sfxCacheDirectory != null
+                    ? this.sfxCacheDirectory
+                    : (plugin != null ? plugin.getDataFolder().toPath().resolve(config.sfx().directory()).resolve("cache") : null);
             return new EidosRuntime(
                     plugin,
                     logger,
@@ -464,6 +528,8 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
                     resolvedBridge,
                     syncDispatcher,
                     config,
+                    resolvedSfxDir,
+                    resolvedCacheDir,
                     registerBukkitLifecycle
             );
         }

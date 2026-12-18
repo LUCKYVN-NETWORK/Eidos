@@ -1,6 +1,8 @@
 package me.stella.eidos.api;
 
 import me.stella.eidos.effects.particle.ParticleRequest;
+import me.stella.eidos.effects.sfx.SfxId;
+import me.stella.eidos.effects.sfx.SfxRequest;
 import me.stella.eidos.effects.sound.SoundPriority;
 import me.stella.eidos.effects.sound.SoundRequest;
 import me.stella.eidos.execution.contract.EidosExecutor;
@@ -23,7 +25,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.InputStream;
 import java.lang.reflect.Proxy;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -341,5 +346,49 @@ class ApiExamplesTest {
 
         runtime.scope(b).close();
         assertTrue(banner.isDestroyed());
+    }
+
+    // ------------------------------------------------------------------ effects.sfx: load and play compiled SFX
+
+    /** Example of the {@code me.stella.eidos.effects.sfx} package. */
+    static CompletableFuture<Integer> synthesizedSfx(EidosService eidos, Plugin plugin, Path sfxDir,
+                                                     UUID world, UUID playerId) {
+        EidosScope scope = eidos.scope(plugin);
+
+        // Load audio files asynchronously into this plugin's namespace (auto-unregistered on disable).
+        return scope.sfx().loadDirectory(sfxDir).thenCompose(report -> {
+            SfxId slashId = scope.sfx().id("sword_slash");
+            if (eidos.sfx().has(slashId)) {
+                SfxRequest slash = SfxRequest.of(slashId)
+                        .withVolume(0.9f)
+                        .withPriority(SoundPriority.IMPORTANT);
+                scope.sfx().dispense(world, 10, 64, 10, slash, 16);
+                return scope.sfx().dispenseTo(playerId, slash);
+            }
+            return CompletableFuture.completedFuture(0);
+        });
+    }
+
+    @Test
+    void synthesizedSfxLoadsAndStartsPlayback() throws Exception {
+        Path tmp = Files.createTempDirectory("eidos-sfx-example");
+        try {
+            try (InputStream in = ApiExamplesTest.class.getResourceAsStream("/sfx/tone_440.wav")) {
+                assertNotNull(in);
+                Files.write(tmp.resolve("sword_slash.wav"), in.readAllBytes());
+            }
+            Plugin plugin = plugin("SfxExamplePlugin");
+            int started = synthesizedSfx(runtime, plugin, tmp, world, playerId).get(10, TimeUnit.SECONDS);
+            assertEquals(1, started);
+            assertTrue(runtime.sfx().has("sfxexampleplugin:sword_slash"));
+            runtime.scope(plugin).close();
+            assertFalse(runtime.sfx().has("sfxexampleplugin:sword_slash"));
+        } finally {
+            Files.walk(tmp)
+                    .sorted(java.util.Comparator.reverseOrder())
+                    .forEach(p -> {
+                        try { Files.deleteIfExists(p); } catch (Exception ignored) { }
+                    });
+        }
     }
 }

@@ -5,12 +5,22 @@ import me.stella.eidos.data.contract.ComponentKey;
 import me.stella.eidos.data.contract.DataComponent;
 import me.stella.eidos.data.contract.ThreadPolicy;
 import me.stella.eidos.data.registry.ComponentRegistry;
+import me.stella.eidos.effects.sfx.SfxConfig;
+import me.stella.eidos.effects.sfx.SfxId;
+import me.stella.eidos.effects.sfx.SfxRequest;
+import me.stella.eidos.effects.sfx.dsp.CompiledSfx;
+import me.stella.eidos.effects.sfx.dsp.SfxInstrumentPalette;
+import me.stella.eidos.effects.sfx.runtime.PacketSfxDispatcher;
+import me.stella.eidos.effects.sfx.runtime.SfxRegistry;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
 import me.stella.eidos.platform.lifecycle.PluginScope;
 import me.stella.eidos.platform.lifecycle.PluginScopes;
+import me.stella.eidos.platform.network.ConnectionTrafficShaper;
 import me.stella.eidos.platform.network.PacketFrameCoordinator;
+import me.stella.eidos.platform.network.TrafficShaperConfig;
+import me.stella.eidos.platform.spatial.PlayerSnapshot;
 import me.stella.eidos.platform.spatial.PlayerSpatialIndex;
 import me.stella.eidos.runtime.entity.VirtualArmorStandEntity;
 import me.stella.eidos.runtime.model.ArmorStandState;
@@ -21,12 +31,18 @@ import me.stella.eidos.testsupport.FakeSyncDispatcher;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Queue;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -59,6 +75,8 @@ class ScopeRaceStressTest {
     private record C7() implements DataComponent { public ComponentKey<?> key() { return null; } }
 
     private final UUID world = UUID.randomUUID();
+    @TempDir
+    Path tempDir;
     private FakeSyncDispatcher sync;
     private ResilientExecutionEngine engine;
     private FakePlatformBridge bridge;
@@ -66,6 +84,8 @@ class ScopeRaceStressTest {
     private PacketFrameCoordinator frameCoordinator;
     private VirtualEntityManager entities;
     private ComponentRegistry components;
+    private SfxRegistry sfxRegistry;
+    private PacketSfxDispatcher sfxDispatcher;
     private PluginScopes scopes;
     private ExecutorService pool;
 
@@ -79,7 +99,12 @@ class ScopeRaceStressTest {
         entities = new VirtualEntityManager(bridge, engine, spatialIndex, frameCoordinator, new ClientProtocolGate(),
                 100, ExecutionMode.VIRTUAL);
         components = new ComponentRegistry();
-        scopes = new PluginScopes(engine, entities, components, LOG, Duration.ofSeconds(2));
+        sfxRegistry = new SfxRegistry();
+        ConnectionTrafficShaper shaper = new ConnectionTrafficShaper(bridge, TrafficShaperConfig.defaults());
+        sfxDispatcher = new PacketSfxDispatcher(
+                bridge, spatialIndex, engine, shaper, LOG,
+                sfxRegistry, SfxConfig.defaults(), null, System::currentTimeMillis, false);
+        scopes = new PluginScopes(engine, entities, components, sfxRegistry, sfxDispatcher, LOG, Duration.ofSeconds(2));
         pool = Executors.newFixedThreadPool(THREADS + 1);
     }
 
@@ -87,6 +112,7 @@ class ScopeRaceStressTest {
     void tearDown() {
         pool.shutdownNow();
         scopes.closeAll();
+        sfxDispatcher.shutdown();
         entities.despawnAll();
         frameCoordinator.clearAllPipelines();
         spatialIndex.shutdown();
@@ -297,5 +323,91 @@ class ScopeRaceStressTest {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private void register(PluginScope scope, int index, Class<?> type) {
         scope.register(ComponentKey.of("race:c" + index, (Class) type, ThreadPolicy.values()[0]));
+    }
+
+    @Test
+    void sfxLoadAndPlaybackRacingCloseLeavesNothingLeaked() throws Exception {
+        Path wavFile = tempDir.resolve("race_tone.wav");
+        try (InputStream in = ScopeRaceStressTest.class.getResourceAsStream("/sfx/tone_440.wav")) {
+            assertNotNull(in);
+            Files.write(wavFile, in.readAllBytes());
+        }
+        UUID viewer = UUID.randomUUID();
+        spatialIndex.setSnapshot(Map.of(viewer, new PlayerSnapshot(viewer, world, 0, 64, 0, bridge.createHandle(viewer))));
+
+        SfxId sharedPlay = SfxId.shared("race_shared");
+        SfxRegistry.LoadToken rtTok = sfxRegistry.beginLoad(ScopeId.RUNTIME);
+        sfxRegistry.publish(rtTok, new CompiledSfx(
+                sharedPlay, 200L, 4, -6.0f, "sha-race", CompiledSfx.ANALYZER_VERSION, 1L,
+                SfxInstrumentPalette.vanillaHybrid(),
+                new int[]{0, 1, 2, 3, 4},
+                new byte[]{2, 2, 2, 2},
+                new float[]{440f, 440f, 440f, 440f},
+                new float[]{1.19f, 1.19f, 1.19f, 1.19f},
+                new float[]{0.8f, 0.8f, 0.8f, 0.8f},
+                new byte[]{80, 80, 80, 80},
+                new float[]{0.4f, 0.4f, 0.4f, 0.4f},
+                new long[]{1L, 2L, 3L, 4L}
+        ));
+        sfxRegistry.endLoad(rtTok);
+
+        for (int iteration = 0; iteration < ITERATIONS; iteration++) {
+            PluginScope scope = scopes.scope("SfxRace");
+            AtomicBoolean closeIssued = new AtomicBoolean();
+            AtomicInteger startedOps = new AtomicInteger();
+            Queue<CompletableFuture<?>> inFlightLoads = new ConcurrentLinkedQueue<>();
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<?>> work = new ArrayList<>();
+
+            for (int t = 0; t < THREADS; t++) {
+                final int tid = t;
+                work.add(pool.submit(() -> {
+                    start.await();
+                    for (int i = 0; i < 64 && !closeIssued.get(); i++) {
+                        try {
+                            if ((i & 1) == 0) {
+                                inFlightLoads.add(scope.sfx().loadFile(wavFile, "clip_" + tid + "_" + i));
+                            } else {
+                                scope.sfx().dispense(world, 0, 64, 0, SfxRequest.of(sharedPlay), 16.0);
+                                scope.sfx().dispenseTo(List.of(viewer), SfxRequest.of(sharedPlay));
+                            }
+                            startedOps.incrementAndGet();
+                        } catch (IllegalStateException closed) {
+                            return null;
+                        }
+                    }
+                    return null;
+                }));
+            }
+
+            int closeAfter = ThreadLocalRandom.current().nextInt(1, 20);
+            work.add(pool.submit(() -> {
+                start.await();
+                while (startedOps.get() < closeAfter) {
+                    Thread.onSpinWait();
+                }
+                scope.close();
+                closeIssued.set(true);
+                return null;
+            }));
+
+            start.countDown();
+            for (Future<?> f : work) {
+                f.get(30, TimeUnit.SECONDS);
+            }
+            for (CompletableFuture<?> cf : inFlightLoads) {
+                try {
+                    cf.get(10, TimeUnit.SECONDS);
+                } catch (Exception ignored) {
+                }
+            }
+
+            assertFalse(scope.isOpen());
+            assertEquals(0, scope.sfx().count(), "iteration " + iteration + ": scoped SFX entry leaked");
+            assertEquals(0, sfxRegistry.countOwnedBy(scope.id()), "iteration " + iteration + ": registry entry leaked");
+            assertEquals(0, sfxRegistry.inFlightCount(scope.id()), "iteration " + iteration + ": load token leaked");
+            assertEquals(0, sfxDispatcher.activePlaybacks(), "iteration " + iteration + ": active playback leaked");
+        }
+        sfxRegistry.unregister(sharedPlay, ScopeId.RUNTIME);
     }
 }

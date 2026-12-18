@@ -7,11 +7,11 @@
     <parent>
         <groupId>me.stella</groupId>
         <artifactId>eidos-parent</artifactId>
-        <version>2026.49.0</version>
+        <version>2026.12</version>
     </parent>
 
     <artifactId>eidos-cook-nms</artifactId>
-    <packaging>pom</packaging>
+    <packaging>jar</packaging>
     <name>Eidos :: cook-nms</name>
 
     <properties>
@@ -27,18 +27,24 @@
                 <executions>
                     <execution>
                         <id>cook-nms</id>
-                        <phase>generate-resources</phase>
+                        <phase>process-classes</phase>
                         <goals>
-                            <goal>exec</goal>
+                            <goal>java</goal>
                         </goals>
                         <configuration>
                             <skip>${cook.skip}</skip>
-                            <executable>java</executable>
-                            <workingDirectory>${project.basedir}</workingDirectory>
+                            <mainClass>me.stella.eidos.cook.nms.cli.CookNmsMain</mainClass>
+                            <systemProperties>
+                                <systemProperty>
+                                    <key>cook.dir</key>
+                                    <value>${project.basedir}</value>
+                                </systemProperty>
+                                <systemProperty>
+                                    <key>cook.force</key>
+                                    <value>${cook.force}</value>
+                                </systemProperty>
+                            </systemProperties>
                             <arguments>
-                                <argument>-Dcook.dir=${project.basedir}</argument>
-                                <argument>-Dcook.force=${cook.force}</argument>
-                                <argument>${project.basedir}/Cook.java</argument>
                                 <argument>${maven.multiModuleProjectDirectory}/libs/dist-server</argument>
                                 <argument>${maven.multiModuleProjectDirectory}/libs/nms</argument>
                             </arguments>

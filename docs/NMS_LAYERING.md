@@ -120,9 +120,10 @@ failed, when `_classpath.jar` is absent, so the normal offline build passes on a
 
 To assemble `test-libs-<version>`:
 
-1. Run `Cook.java` with `-Dcook.testlibs=true` against the Paperclip/Leaper bundle:
+1. Compile `cook-nms` and run `CookNmsMain` with `-Dcook.testlibs=true` against the Paperclip/Leaper bundle:
    ```powershell
-   java "-Dcook.dir=cook-nms" "-Dcook.testlibs=true" cook-nms/Cook.java libs/dist-server/paper-1.21.11.jar
+   mvn -B -pl cook-nms "-Dcook.skip=true" compile
+   java -cp cook-nms/target/classes "-Dcook.dir=cook-nms" "-Dcook.testlibs=true" me.stella.eidos.cook.nms.cli.CookNmsMain libs/dist-server/paper-1.21.11.jar
    ```
    This unpacks the bundle's `libraries/` tree flat into `cook-nms/nms/test-libs-<version>/` and writes
    `_classpath.jar` with a `META-INF/MANIFEST.MF` `Class-Path:` entry listing every library jar. Move the

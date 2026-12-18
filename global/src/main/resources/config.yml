@@ -33,6 +33,52 @@ effects:
   sound:
     # Global safety cap of aggregated sounds dispatched per 50ms flush tick
     max-per-tick: 500
+  sfx:
+    # Enable synthesized Fourier SFX compilation and playback
+    enabled: true
+    # Subdirectory under plugins/Eidos/ scanned for shared .wav, .ogg, and .mp3 files
+    directory: "sfx"
+    # Global cap on concurrent active SFX playbacks across all callers
+    max-active-playbacks: 128
+    # Maximum synthesized sound packets delivered to one viewer per 50ms tick
+    max-voices-per-viewer-per-tick: 8
+    # Estimated concurrent ringing voices allowed per viewer before lower-salience shedding
+    max-live-voices-per-viewer: 64
+    # Maximum parallel audio decode and FFT compile jobs on the async pool
+    max-concurrent-compilations: 2
+    # Maximum decoded audio clip length in milliseconds
+    max-duration-millis: 30000
+    # Maximum source audio file size in bytes (16 MiB)
+    max-file-bytes: 16777216
+    # Maximum tonal voices emitted per 50ms playback tick
+    max-tonal-voices-per-tick: 4
+    # Maximum percussive or broadband noise voices emitted per 50ms playback tick
+    max-percussive-voices-per-tick: 2
+    # Snap extracted fundamentals to 12-TET semitones
+    quantize-semitones: true
+    # Relative dBFS floor below the clip loudness reference
+    noise-floor-db: -48.0
+    # Sensitivity multiplier for percussive and broadband noise onsets (0 disables)
+    transient-sensitivity: 1.0
+    dictionary:
+      # Enable the version-matched vanilla SFX dictionary compiler (falls back to note-block palette when unavailable)
+      enabled: true
+      # Opt-in sparse download of missing vanilla Ogg assets into plugins/Eidos/sfx/cache/
+      fetch-vanilla-audio: false
+      # Download scheduling when fetch-vanilla-audio is true: lazy (on demand) or eager (background prefetch)
+      fetch-mode: lazy
+      # Base URL for official Minecraft asset object downloads
+      cdn-base-url: "https://resources.download.minecraft.net"
+      # Ranking score penalty applied to vanilla sound events that display client subtitles
+      subtitle-penalty: 0.15
+      # Byte-weighted LRU capacity (MiB) for decoded native PCM waves
+      l1-cache-mb: 32
+      # Byte-weighted LRU capacity (MiB) for pitched 24 kHz STFT band-power atoms
+      l2-cache-mb: 16
+      # Evict dictionary L1/L2 memory caches after this many idle seconds
+      idle-evict-seconds: 60
+      # Client-mirror resampling mode: kaiser_sinc or cubic
+      resample-mode: kaiser_sinc
 
 network:
   # Maximum raw packets per ClientboundBundlePacket chunk (prevents Netty event-loop stalls)

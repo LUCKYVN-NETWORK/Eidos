@@ -1,6 +1,7 @@
 package me.stella.eidos.api;
 
 import me.stella.eidos.data.contract.ComponentLookup;
+import me.stella.eidos.effects.sfx.SfxDispatcher;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Method;
@@ -13,8 +14,9 @@ import static org.junit.jupiter.api.Assertions.*;
 /** The consumer-facing interfaces never expose an untyped owner and hand out no way around scope ownership. */
 class ConsumerApiShapeTest {
 
-    private static final List<Class<?>> CONSUMER_TYPES =
-            List.of(EidosService.class, EidosScope.class, ScopeEntities.class, ComponentLookup.class);
+    private static final List<Class<?>> CONSUMER_TYPES = List.of(
+            EidosService.class, EidosScope.class, ScopeEntities.class, ScopeSfx.class,
+            SfxDispatcher.class, ComponentLookup.class);
 
     @Test
     void noPublicMethodTakesOrReturnsAnUntypedObject() {
@@ -54,6 +56,10 @@ class ConsumerApiShapeTest {
         assertThrows(NoSuchMethodException.class, () -> EidosScope.class.getMethod("track", Object.class));
         assertEquals(ScopeEntities.class,
                 assertDoesNotThrow(() -> EidosScope.class.getMethod("entities")).getReturnType());
+        assertEquals(ScopeSfx.class,
+                assertDoesNotThrow(() -> EidosScope.class.getMethod("sfx")).getReturnType());
+        assertEquals(SfxDispatcher.class,
+                assertDoesNotThrow(() -> EidosService.class.getMethod("sfx")).getReturnType());
     }
 
     @Test

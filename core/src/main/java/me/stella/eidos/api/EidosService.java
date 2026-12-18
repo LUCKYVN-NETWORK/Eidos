@@ -2,6 +2,7 @@ package me.stella.eidos.api;
 
 import me.stella.eidos.data.contract.ComponentLookup;
 import me.stella.eidos.effects.particle.ParticleDispatcher;
+import me.stella.eidos.effects.sfx.SfxDispatcher;
 import me.stella.eidos.effects.sound.SoundDispatcher;
 import me.stella.eidos.platform.bridge.PlatformBridge;
 import me.stella.eidos.platform.bridge.PlatformCapabilities;
@@ -32,6 +33,16 @@ public interface EidosService {
      * @return the shared dispatcher
      */
     SoundDispatcher sounds();
+
+    /**
+     * Synthesized SFX playback and lookup for compiled audio files.
+     * <p>
+     * Threading: any thread; never blocks. Lifecycle: shared sequences and playbacks started here run until
+     * completion or Eidos shutdown; use {@link EidosScope#sfx()} for plugin-owned SFX.
+     *
+     * @return the shared SFX dispatcher
+     */
+    SfxDispatcher sfx();
 
     /**
      * Particle dispatch to players near a point or to chosen players. Particles dispensed on a thread that has

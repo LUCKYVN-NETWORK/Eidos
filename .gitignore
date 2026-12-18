@@ -11,3 +11,7 @@ libs/nms/test-libs*/
 libs/dist-server/*.jar
 cook-nms/nms/
 cook-nms/instances/
+cook-sfx/cache/
+cook-sfx/.cache/
+cook-sfx/out/
+sfx_lab/

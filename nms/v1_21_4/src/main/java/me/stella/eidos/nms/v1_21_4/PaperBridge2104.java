@@ -2,6 +2,7 @@ package me.stella.eidos.nms.v1_21_4;
 
 import me.stella.eidos.nms.common.bridge.ComposedPlatformBridge;
 import me.stella.eidos.nms.common.contract.VersionBindings;
+import me.stella.eidos.platform.bridge.SoundAssetSource;
 import me.stella.eidos.nms.v1_21_4.codec.ItemNbt2104;
 import me.stella.eidos.nms.v1_21_4.metadata.MetadataBindings2104;
 import me.stella.eidos.nms.v1_21_4.network.Connections2104;
@@ -32,6 +33,7 @@ public final class PaperBridge2104 extends ComposedPlatformBridge {
                 new EffectPackets2104(),
                 new Connections2104(),
                 new ItemNbt2104(),
+                SoundAssetSource.classpath(PaperBridge2104.class, "1.21.4", "sfx/vanilla.esdx", "sfx/vanilla.eswb"),
                 PaperBridge2104::missingBindings
         ));
     }

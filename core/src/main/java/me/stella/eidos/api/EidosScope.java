@@ -15,6 +15,8 @@ import me.stella.eidos.execution.contract.EidosExecutor;
  *     <li>{@link #executor()} tasks: delayed and periodic tasks are cancelled at close, queued tasks are
  *     skipped, and close waits (up to a limit) for running ones;</li>
  *     <li>entities from {@link #entities()}, created there or adopted: despawned for every viewer at close;</li>
+ *     <li>synthesized SFX from {@link #sfx()}: in-flight compilations cancelled, owned sequences unregistered,
+ *     and active playbacks stopped at close;</li>
  *     <li>components from {@link #register} / {@link #registerProvider}: unregistered at close, so the
  *     reloaded plugin can register the same ids again;</li>
  *     <li>{@link #onClose} hooks: run first at close, last registered first.</li>
@@ -58,6 +60,16 @@ public interface EidosScope extends AutoCloseable {
      * @return the entity factory of this scope
      */
     ScopeEntities entities();
+
+    /**
+     * Loads and plays synthesized SFX sequences owned by this scope; see {@link ScopeSfx}.
+     * <p>
+     * Threading: any thread; never blocks. Lifecycle: sequences loaded and playbacks started through this
+     * accessor are cancelled and unregistered when this scope closes.
+     *
+     * @return the SFX service of this scope
+     */
+    ScopeSfx sfx();
 
     /**
      * Registers a component key owned by this scope. Only the definition is stored; see

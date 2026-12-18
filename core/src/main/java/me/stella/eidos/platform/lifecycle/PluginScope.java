@@ -3,10 +3,16 @@ package me.stella.eidos.platform.lifecycle;
 import me.stella.eidos.api.EidosScope;
 import me.stella.eidos.api.ScopeEntities;
 import me.stella.eidos.api.ScopeId;
+import me.stella.eidos.api.ScopeSfx;
 import me.stella.eidos.data.contract.ComponentKey;
 import me.stella.eidos.data.contract.ComponentProvider;
 import me.stella.eidos.data.contract.DataComponent;
 import me.stella.eidos.data.registry.ComponentRegistry;
+import me.stella.eidos.effects.sfx.SfxId;
+import me.stella.eidos.effects.sfx.SfxLoadReport;
+import me.stella.eidos.effects.sfx.SfxRequest;
+import me.stella.eidos.effects.sfx.runtime.PacketSfxDispatcher;
+import me.stella.eidos.effects.sfx.runtime.SfxRegistry;
 import me.stella.eidos.execution.contract.EidosExecutor;
 import me.stella.eidos.execution.contract.EngineExecutor;
 import me.stella.eidos.execution.engine.ScopedExecutor;
@@ -26,10 +32,14 @@ import org.bukkit.entity.ItemDisplay;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.Collection;
 import java.util.Deque;
 import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -63,6 +73,8 @@ public final class PluginScope implements EidosScope {
     private final ScopedExecutor executor;
     private final VirtualEntityManager entities;
     private final ComponentRegistry components;
+    private final @Nullable SfxRegistry sfxRegistry;
+    private final @Nullable PacketSfxDispatcher sfxDispatcher;
     private final Logger logger;
     private final Duration closeWait;
     private final Consumer<PluginScope> onClosed;
@@ -70,16 +82,25 @@ public final class PluginScope implements EidosScope {
     private final Deque<Runnable> hooks = new ArrayDeque<>();
     private final CountDownLatch closedLatch = new CountDownLatch(1);
     private final ScopeEntities scopeEntities = new Entities();
+    private final ScopeSfx scopeSfx = new Sfx();
     private volatile @Nullable Thread closer;
     /** Test seam invoked after owner transfer succeeds and before target openness is checked; always {@code null} in production. */
     volatile @Nullable Runnable transferHook;
 
     PluginScope(String owner, EngineExecutor sharedExecutor, VirtualEntityManager entities, ComponentRegistry components,
                 Logger logger, Duration closeWait, Consumer<PluginScope> onClosed) {
+        this(owner, sharedExecutor, entities, components, null, null, logger, closeWait, onClosed);
+    }
+
+    PluginScope(String owner, EngineExecutor sharedExecutor, VirtualEntityManager entities, ComponentRegistry components,
+                @Nullable SfxRegistry sfxRegistry, @Nullable PacketSfxDispatcher sfxDispatcher,
+                Logger logger, Duration closeWait, Consumer<PluginScope> onClosed) {
         this.id = ScopeId.next(owner);
         this.executor = new ScopedExecutor(sharedExecutor, owner);
         this.entities = Objects.requireNonNull(entities, "entities cannot be null");
         this.components = Objects.requireNonNull(components, "components cannot be null");
+        this.sfxRegistry = sfxRegistry;
+        this.sfxDispatcher = sfxDispatcher;
         this.logger = Objects.requireNonNull(logger, "logger cannot be null");
         this.closeWait = Objects.requireNonNull(closeWait, "closeWait cannot be null");
         this.onClosed = Objects.requireNonNull(onClosed, "onClosed cannot be null");
@@ -103,6 +124,11 @@ public final class PluginScope implements EidosScope {
     @Override
     public ScopeEntities entities() {
         return scopeEntities;
+    }
+
+    @Override
+    public ScopeSfx sfx() {
+        return scopeSfx;
     }
 
     @Override
@@ -178,6 +204,12 @@ public final class PluginScope implements EidosScope {
             if (!executor.close(closeWait)) {
                 logger.warning("Tasks of Eidos scope '" + id.name() + "' were still running " + closeWait.toMillis()
                         + " ms after it closed; they may fail once " + id.name() + " is unloaded");
+            }
+            if (sfxDispatcher != null) {
+                sfxDispatcher.cancelOwnedBy(id);
+            }
+            if (sfxRegistry != null) {
+                sfxRegistry.unregisterOwnedBy(id);
             }
             entities.destroyOwnedBy(id, immediate);
             components.unregisterOwnedBy(id);
@@ -369,9 +401,96 @@ public final class PluginScope implements EidosScope {
             return entities.destroyOwnedBy(id);
         }
 
-    @Override
+        @Override
         public int count() {
             return entities.countOwnedBy(id);
+        }
+    }
+
+    private final class Sfx implements ScopeSfx {
+
+        private void requireOpen() {
+            if (!isOpen()) {
+                throw closed();
+            }
+        }
+
+        private PacketSfxDispatcher requireSfxDispatcher() {
+            if (sfxDispatcher == null) {
+                throw new IllegalStateException("SFX service is not attached to Eidos scope '" + id.name() + "'");
+            }
+            return sfxDispatcher;
+        }
+
+        @Override
+        public SfxId id(String relativePath) {
+            Objects.requireNonNull(relativePath, "relativePath cannot be null");
+            return SfxId.of(id.name(), relativePath);
+        }
+
+        @Override
+        public CompletableFuture<SfxLoadReport> loadDirectory(Path directory) {
+            Objects.requireNonNull(directory, "directory cannot be null");
+            requireOpen();
+            return requireSfxDispatcher().loadDirectory(id, this::isScopeOpen, directory);
+        }
+
+        @Override
+        public CompletableFuture<SfxId> loadFile(Path file) {
+            Objects.requireNonNull(file, "file cannot be null");
+            requireOpen();
+            return requireSfxDispatcher().loadFile(id, this::isScopeOpen, file, null);
+        }
+
+        @Override
+        public CompletableFuture<SfxId> loadFile(Path file, String relativeName) {
+            Objects.requireNonNull(file, "file cannot be null");
+            Objects.requireNonNull(relativeName, "relativeName cannot be null");
+            if (relativeName.isBlank()) {
+                throw new IllegalArgumentException("relativeName cannot be blank");
+            }
+            requireOpen();
+            return requireSfxDispatcher().loadFile(id, this::isScopeOpen, file, relativeName);
+        }
+
+        @Override
+        public boolean unregister(SfxId sfxId) {
+            Objects.requireNonNull(sfxId, "id cannot be null");
+            return sfxRegistry != null && sfxRegistry.unregister(sfxId, id);
+        }
+
+        @Override
+        public int unregisterAll() {
+            return sfxRegistry == null ? 0 : sfxRegistry.unregisterEntriesOwnedBy(id);
+        }
+
+        @Override
+        public int count() {
+            return sfxRegistry == null ? 0 : sfxRegistry.countOwnedBy(id);
+        }
+
+        @Override
+        public void dispense(UUID worldId, double x, double y, double z, SfxRequest request, double range) {
+            requireOpen();
+            requireSfxDispatcher().dispense(id, this::isScopeOpen, worldId, x, y, z, request, range);
+        }
+
+        @Override
+        public CompletableFuture<Integer> dispenseTo(Collection<UUID> players, UUID worldId,
+                                                     double x, double y, double z, SfxRequest request) {
+            requireOpen();
+            return requireSfxDispatcher().dispenseTo(id, this::isScopeOpen, players, worldId, x, y, z, request);
+        }
+
+        @Override
+        public CompletableFuture<Integer> dispenseTo(Collection<UUID> players, SfxRequest request) {
+            requireOpen();
+            return requireSfxDispatcher().dispenseTo(id, this::isScopeOpen, players, request);
+        }
+
+        @Override
+        public boolean isScopeOpen() {
+            return PluginScope.this.isOpen();
         }
     }
 }

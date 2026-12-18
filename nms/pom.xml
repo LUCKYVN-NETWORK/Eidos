@@ -7,7 +7,7 @@
     <parent>
         <groupId>me.stella</groupId>
         <artifactId>eidos-parent</artifactId>
-        <version>2026.49.0</version>
+        <version>2026.12</version>
     </parent>
 
     <artifactId>eidos-nms</artifactId>
@@ -24,7 +24,6 @@
         <dependency>
             <groupId>me.stella</groupId>
             <artifactId>eidos-cook-nms</artifactId>
-            <type>pom</type>
             <scope>provided</scope>
         </dependency>
         <dependency>

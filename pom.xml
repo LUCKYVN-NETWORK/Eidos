@@ -6,7 +6,7 @@
 
     <groupId>me.stella</groupId>
     <artifactId>eidos-parent</artifactId>
-    <version>2026.49.0</version>
+    <version>2026.12</version>
     <packaging>pom</packaging>
 
     <name>Eidos</name>
@@ -22,6 +22,7 @@
     <modules>
         <module>cook-nms</module>
         <module>core</module>
+        <module>cook-sfx</module>
         <module>nms</module>
         <module>global</module>
     </modules>
@@ -30,11 +31,15 @@
         <java.version>21</java.version>
         <maven.compiler.release>${java.version}</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <cook.skip>false</cook.skip>
+        <cook.sfx.skip>${cook.skip}</cook.sfx.skip>
 
         <paper.api.version>1.21.4-R0.1-SNAPSHOT</paper.api.version>
         <annotations.version>26.0.2</annotations.version>
         <junit.version>5.11.4</junit.version>
         <netty.buffer.version>4.1.118.Final</netty.buffer.version>
+        <jlayer.version>1.0.1</jlayer.version>
+        <jorbis.version>0.0.17</jorbis.version>
 
         <eidos.nms.dir>${maven.multiModuleProjectDirectory}/libs/nms</eidos.nms.dir>
         <eidos.nms.1_21_4>${eidos.nms.dir}/leaf-1.21.4.jar</eidos.nms.1_21_4>
@@ -58,7 +63,11 @@
                 <groupId>me.stella</groupId>
                 <artifactId>eidos-cook-nms</artifactId>
                 <version>${project.version}</version>
-                <type>pom</type>
+            </dependency>
+            <dependency>
+                <groupId>me.stella</groupId>
+                <artifactId>eidos-cook-sfx</artifactId>
+                <version>${project.version}</version>
             </dependency>
             <dependency>
                 <groupId>me.stella</groupId>
@@ -104,6 +113,18 @@
                 <artifactId>junit-jupiter</artifactId>
                 <version>${junit.version}</version>
                 <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>javazoom</groupId>
+                <artifactId>jlayer</artifactId>
+                <version>${jlayer.version}</version>
+                <scope>provided</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.jcraft</groupId>
+                <artifactId>jorbis</artifactId>
+                <version>${jorbis.version}</version>
+                <scope>provided</scope>
             </dependency>
         </dependencies>
     </dependencyManagement>

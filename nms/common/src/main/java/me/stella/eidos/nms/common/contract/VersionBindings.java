@@ -1,6 +1,7 @@
 package me.stella.eidos.nms.common.contract;
 
 import me.stella.eidos.platform.bridge.ItemNbtBridge;
+import me.stella.eidos.platform.bridge.SoundAssetSource;
 
 import java.util.List;
 import java.util.Objects;
@@ -24,6 +25,7 @@ public record VersionBindings(
         EffectPackets effects,
         ConnectionAccess connections,
         ItemNbtBridge itemNbt,
+        SoundAssetSource soundAssets,
         Supplier<List<String>> missingBindings
 ) {
     public VersionBindings {
@@ -35,6 +37,24 @@ public record VersionBindings(
         Objects.requireNonNull(effects, "effects");
         Objects.requireNonNull(connections, "connections");
         Objects.requireNonNull(itemNbt, "itemNbt");
+        Objects.requireNonNull(soundAssets, "soundAssets");
         Objects.requireNonNull(missingBindings, "missingBindings");
+    }
+
+    /** Backwards-compatible constructor without an explicit {@link SoundAssetSource}. */
+    public VersionBindings(
+            int protocolKey,
+            String targetVersion,
+            EntityPackets entities,
+            BundleCodec bundles,
+            HudPackets hud,
+            WorldPackets world,
+            EffectPackets effects,
+            ConnectionAccess connections,
+            ItemNbtBridge itemNbt,
+            Supplier<List<String>> missingBindings
+    ) {
+        this(protocolKey, targetVersion, entities, bundles, hud, world, effects,
+                connections, itemNbt, SoundAssetSource.NONE, missingBindings);
     }
 }

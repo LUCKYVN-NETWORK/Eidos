@@ -1,5 +1,6 @@
 package me.stella.eidos.platform.lifecycle;
 
+import me.stella.eidos.effects.sfx.runtime.PacketSfxDispatcher;
 import me.stella.eidos.effects.sound.PacketSoundDispatcher;
 import me.stella.eidos.platform.bridge.ClientProtocolGate;
 import me.stella.eidos.platform.network.ConnectionTrafficShaper;
@@ -40,13 +41,14 @@ public final class BukkitLifecycleBridge implements Listener {
     private final @Nullable ConnectionTrafficShaper trafficShaper;
     private final VirtualEntityManager entityManager;
     private final PacketSoundDispatcher soundDispatcher;
+    private final @Nullable PacketSfxDispatcher sfxDispatcher;
 
     public BukkitLifecycleBridge(PlayerSpatialIndex spatialIndex,
                                  ClientProtocolGate protocolGate,
                                  PacketFrameCoordinator frameCoordinator,
                                  VirtualEntityManager entityManager,
                                  PacketSoundDispatcher soundDispatcher) {
-        this(spatialIndex, protocolGate, frameCoordinator, null, entityManager, soundDispatcher);
+        this(spatialIndex, protocolGate, frameCoordinator, null, entityManager, soundDispatcher, null);
     }
 
     public BukkitLifecycleBridge(PlayerSpatialIndex spatialIndex,
@@ -55,12 +57,23 @@ public final class BukkitLifecycleBridge implements Listener {
                                  @Nullable ConnectionTrafficShaper trafficShaper,
                                  VirtualEntityManager entityManager,
                                  PacketSoundDispatcher soundDispatcher) {
+        this(spatialIndex, protocolGate, frameCoordinator, trafficShaper, entityManager, soundDispatcher, null);
+    }
+
+    public BukkitLifecycleBridge(PlayerSpatialIndex spatialIndex,
+                                 ClientProtocolGate protocolGate,
+                                 PacketFrameCoordinator frameCoordinator,
+                                 @Nullable ConnectionTrafficShaper trafficShaper,
+                                 VirtualEntityManager entityManager,
+                                 PacketSoundDispatcher soundDispatcher,
+                                 @Nullable PacketSfxDispatcher sfxDispatcher) {
         this.spatialIndex = Objects.requireNonNull(spatialIndex, "spatialIndex cannot be null");
         this.protocolGate = Objects.requireNonNull(protocolGate, "protocolGate cannot be null");
         this.frameCoordinator = Objects.requireNonNull(frameCoordinator, "frameCoordinator cannot be null");
         this.trafficShaper = trafficShaper;
         this.entityManager = Objects.requireNonNull(entityManager, "entityManager cannot be null");
         this.soundDispatcher = Objects.requireNonNull(soundDispatcher, "soundDispatcher cannot be null");
+        this.sfxDispatcher = sfxDispatcher;
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -120,6 +133,9 @@ public final class BukkitLifecycleBridge implements Listener {
         spatialIndex.chunks().forget(playerId);
         entityManager.handlePlayerQuit(playerId);
         soundDispatcher.forgetPlayer(playerId);
+        if (sfxDispatcher != null) {
+            sfxDispatcher.forgetPlayer(playerId);
+        }
         frameCoordinator.forgetViewer(playerId);
         if (trafficShaper != null) {
             trafficShaper.forgetViewer(playerId);

@@ -13,6 +13,7 @@ import me.stella.eidos.nms.common.contract.VersionBindings;
 import me.stella.eidos.nms.common.contract.WorldPackets;
 import me.stella.eidos.platform.bridge.ItemNbtBridge;
 import me.stella.eidos.platform.bridge.PlatformBridge;
+import me.stella.eidos.platform.bridge.SoundAssetSource;
 import me.stella.eidos.runtime.entity.VirtualEntityType;
 import me.stella.eidos.runtime.model.ArmorStandState;
 import me.stella.eidos.runtime.model.DisplayAppearance;
@@ -83,6 +84,11 @@ public abstract class ComposedPlatformBridge implements PlatformBridge {
     @Override
     public final String targetVersion() {
         return bindings.targetVersion();
+    }
+
+    @Override
+    public final SoundAssetSource soundAssets() {
+        return bindings.soundAssets();
     }
 
     /**

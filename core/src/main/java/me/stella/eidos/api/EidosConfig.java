@@ -1,5 +1,6 @@
 package me.stella.eidos.api;
 
+import me.stella.eidos.effects.sfx.SfxConfig;
 import me.stella.eidos.effects.sound.PacketSoundDispatcher;
 import me.stella.eidos.execution.contract.ExecutionMode;
 import me.stella.eidos.execution.engine.ResilientExecutionEngine;
@@ -36,6 +37,7 @@ import java.util.Objects;
  * @param trafficShaper                 per-viewer packet budgets
  * @param reloadGuardEnabled            whether Eidos blocks plugin-manager reloads while plugins depend on it
  * @param renderRange                   entity render range in blocks, see above
+ * @param sfx                           synthesized SFX compilation and playback limits
  */
 public record EidosConfig(
         int asyncThreads,
@@ -46,7 +48,8 @@ public record EidosConfig(
         ExecutionMode defaultEffectExecutionMode,
         TrafficShaperConfig trafficShaper,
         boolean reloadGuardEnabled,
-        double renderRange
+        double renderRange,
+        SfxConfig sfx
 ) {
 
     /** Marks the vanilla render range: per entity type, limited by the viewer's send view distance. */
@@ -64,9 +67,25 @@ public record EidosConfig(
         Objects.requireNonNull(defaultEffectExecutionMode, "defaultEffectExecutionMode cannot be null");
         trafficShaper = trafficShaper == null ? TrafficShaperConfig.defaults() : trafficShaper;
         renderRange = Double.isNaN(renderRange) ? renderRange : Math.max(0.0d, renderRange);
+        sfx = sfx == null ? SfxConfig.defaults() : sfx;
     }
 
-    /** Like the canonical constructor with the reload guard enabled and the vanilla render range. */
+    /** Like the canonical constructor with default SFX configuration. */
+    public EidosConfig(int asyncThreads,
+                       int clientViewLimit,
+                       long spatialSnapshotPeriodMillis,
+                       int maxSoundsPerTick,
+                       @Deprecated ExecutionMode defaultEntityExecutionMode,
+                       ExecutionMode defaultEffectExecutionMode,
+                       TrafficShaperConfig trafficShaper,
+                       boolean reloadGuardEnabled,
+                       double renderRange) {
+        this(asyncThreads, clientViewLimit, spatialSnapshotPeriodMillis, maxSoundsPerTick,
+                defaultEntityExecutionMode, defaultEffectExecutionMode, trafficShaper, reloadGuardEnabled,
+                renderRange, SfxConfig.defaults());
+    }
+
+    /** Like the canonical constructor with the reload guard enabled, vanilla render range, and default SFX config. */
     public EidosConfig(int asyncThreads,
                        int clientViewLimit,
                        long spatialSnapshotPeriodMillis,
@@ -75,10 +94,11 @@ public record EidosConfig(
                        ExecutionMode defaultEffectExecutionMode,
                        TrafficShaperConfig trafficShaper) {
         this(asyncThreads, clientViewLimit, spatialSnapshotPeriodMillis, maxSoundsPerTick,
-                defaultEntityExecutionMode, defaultEffectExecutionMode, trafficShaper, true, RENDER_RANGE_VANILLA);
+                defaultEntityExecutionMode, defaultEffectExecutionMode, trafficShaper, true, RENDER_RANGE_VANILLA,
+                SfxConfig.defaults());
     }
 
-    /** Like the canonical constructor with default traffic limits, the reload guard enabled and the vanilla render range. */
+    /** Like the canonical constructor with default traffic limits, reload guard enabled, vanilla render range, and default SFX config. */
     public EidosConfig(int asyncThreads,
                        int clientViewLimit,
                        long spatialSnapshotPeriodMillis,
@@ -86,7 +106,8 @@ public record EidosConfig(
                        @Deprecated ExecutionMode defaultEntityExecutionMode,
                        ExecutionMode defaultEffectExecutionMode) {
         this(asyncThreads, clientViewLimit, spatialSnapshotPeriodMillis, maxSoundsPerTick,
-                defaultEntityExecutionMode, defaultEffectExecutionMode, TrafficShaperConfig.defaults(), true, RENDER_RANGE_VANILLA);
+                defaultEntityExecutionMode, defaultEffectExecutionMode, TrafficShaperConfig.defaults(), true,
+                RENDER_RANGE_VANILLA, SfxConfig.defaults());
     }
 
     /**
@@ -104,7 +125,8 @@ public record EidosConfig(
                 ExecutionMode.VIRTUAL,
                 TrafficShaperConfig.defaults(),
                 true,
-                RENDER_RANGE_VANILLA
+                RENDER_RANGE_VANILLA,
+                SfxConfig.defaults()
         );
     }
 
@@ -130,7 +152,7 @@ public record EidosConfig(
         ExecutionMode effectMode = parseMode(yaml.getString("execution.effect-mode"), ExecutionMode.VIRTUAL);
         return new EidosConfig(asyncThreads, viewLimit, snapshotMs, maxSounds, entityMode, effectMode,
                 TrafficShaperConfig.fromYaml(yaml), yaml.getBoolean("reload-guard.enabled", true),
-                parseRenderRange(yaml.get("virtual-entities.render-range")));
+                parseRenderRange(yaml.get("virtual-entities.render-range")), SfxConfig.fromYaml(yaml));
     }
 
     /**
@@ -187,6 +209,7 @@ public record EidosConfig(
         private TrafficShaperConfig trafficShaper = TrafficShaperConfig.defaults();
         private boolean reloadGuardEnabled = true;
         private double renderRange = RENDER_RANGE_VANILLA;
+        private SfxConfig sfx = SfxConfig.defaults();
 
         /** Size of the {@code ASYNC} pool; clamped to 2..32 on build. */
         public Builder asyncThreads(int asyncThreads) {
@@ -264,12 +287,18 @@ public record EidosConfig(
             return renderRangeVanilla();
         }
 
+        /** Synthesized SFX compilation and playback limits; not null. */
+        public Builder sfx(SfxConfig sfx) {
+            this.sfx = Objects.requireNonNull(sfx, "sfx");
+            return this;
+        }
+
         /** Builds the immutable configuration, clamping out-of-range values. */
         public EidosConfig build() {
             return new EidosConfig(
                     asyncThreads, clientViewLimit, spatialSnapshotPeriodMillis, maxSoundsPerTick,
                     defaultEntityExecutionMode, defaultEffectExecutionMode, trafficShaper, reloadGuardEnabled,
-                    renderRange
+                    renderRange, sfx
             );
         }
     }
