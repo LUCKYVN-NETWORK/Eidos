@@ -222,3 +222,26 @@ Cooked locally from pinned Mojang `1.21.11` assets via `cook-sfx` (`--version 1.
      1. **Pass 1 KNN Crowding by 4,076 Non-Musical Foley/Mob Waves:** At 4,076 waves, top-64 pitch-invariant KNN lets Foley/mob events (`item.honey_bottle.drink` + `entity.player.attack.sweep` on `chord_cmaj_triad`, `entity.hoglin.step` on `drum_kick`, `entity.generic.death` on `sword_impact`, `entity.cod.flop` on `white_noise_burst`) crowd out cleaner `block.note_block.*` / tuned-instrument candidates. Reserving a Pass 1 tonal/instrument candidate quota (or weighting high-`f0Conf`/low-flatness musical instruments ahead of Foley on tonal targets) directly addresses this.
      2. **Multi-Segment Under-Emission on Dynamic Targets:** `rising_chirp_220_to_880` (`1v`, `-17.9 dB`), `magic_sweep` (`1v`, `-17.7 dB`), `sword_impact` (`1v`, `-6.5 dB`), and `ui_chime_arpeggio` (`2v`, missing the `300 ms` `1568 Hz` G6 note) drop subsequent segments because Pass 1/Pass 2 top-K is flooded by mismatched waves that fail Pass 3's acceptance veto.
      3. **Steady-Tone Over-Stacking in Full Bank vs Descriptor-Only:** Full-bank `steady_440hz_2s` emitted `25` voices (`12` flute + `13` cow_bell at `150 ms` intervals, creating `6.67 Hz` sidebands), whereas descriptor-only on the exact same `4,076`-wave catalog emitted `8` pure `block.note_block.flute` voices (`LSD = 20.92 dB`, `tail = 0.0%`, `corr = 0.7711`, `chroma = 1.0000`), pointing to Pass 3 gain/overshoot calibration between short-decay cowbell vs sustained flute STFT atoms.
+
+### 3.7 Instrument & Combat Corpus and Long-Sequence Benchmark (`baseline-corpus144`)
+
+The 11 clips above were mostly laboratory signals. They are replaced by `SfxFixtureCorpus`: 144 clips synthesized in code, 72 instruments (keys, plucked, bowed, winds, brass, mallets, drums) and 72 RPG combat sounds (blades, blunt, ranged, magic, creatures, status). Scores from `iter-01` to `iter-04` use the old clips and cannot be compared with anything below.
+
+- **Soundtrack:** `SfxSoundtrack` renders a 40-second, 500-note loop from `core/src/test/resources/sfx/dungeon_loop.csv`. The default `max-duration-millis` (30 s) silently cuts longer audio, so this run raises it.
+- **Coverage:** share of audible 50 ms source ticks whose rendered level is no more than 12 dB below the source. It makes dropped notes visible, which spectral averages hide.
+- **Output:** tests write to `core/target/sfx-dictionary/`. `-Deidos.sfx.iteration=<name>` writes to `sfx_lab/iterations/<name>-<run>/` instead, enables the real-bank corpus run (minutes), and refuses a folder that already holds grades:
+  `mvn -B -o "-Dcook.skip=true" -pl core test "-Dtest=RealVanillaDictionaryValidationTest" "-Deidos.sfx.iteration=<name>"`
+
+Baseline against the real `1.21.11` bank, before any tuning:
+
+| Set | Full: coverage / LSD / chroma | Descriptor-only: coverage / LSD / chroma |
+|---|---:|---:|
+| Instruments (72 clips + soundtrack) | `0.91 / 18.3 dB / 0.913` | `0.81 / 20.7 dB / 0.853` |
+| Combat (72) | `0.86 / 17.4 dB / 0.899` | `0.81 / 18.4 dB / 0.857` |
+| Soundtrack alone | `0.95 / 13.2 dB / 0.914` | `0.92 / 14.3 dB / 0.890` |
+
+What it shows:
+1. **Descriptor-only mode drops plain high sustained tones entirely:** `flute_g5`, `ocarina_a5` and `oboe_a4` compile to zero voices.
+2. **Percussive and metallic hits are the weakest full-bank clips:** `snare_rimshot` (`0.20`), `skeleton_rattle` (`0.31`), `snare_acoustic` (`0.33`), `bone_crack` (`0.33`) and `sword_clash` (`0.41`). Both snares were built from spit and drip sounds instead of the snare note block.
+3. **Pitched instruments mostly do reach note blocks:** 52 of 58 clips use at least one, so a tonal quota alone would not address the weakest results.
+4. **Long audio costs more per second:** full-bank compilation took about `750 ms` per second of short clips but `1,650–1,720 ms` per second of soundtrack, in two runs on a busy machine (descriptor-only: about `55` and `70 ms`). Re-measure on an idle machine before optimizing.
