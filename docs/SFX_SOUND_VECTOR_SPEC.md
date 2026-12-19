@@ -1,6 +1,6 @@
 # Sound-vector matching: implementation spec
 
-Status: design backed by small offline tests and revised after a Codex review (verdict: go with changes). No engine code has changed. Background and baseline numbers are in [SFX_SYNTHESIS_ROADMAP.md](SFX_SYNTHESIS_ROADMAP.md) section 3.7.
+Status: offline prototypes only, no engine code has changed. Four blind listening rounds are done. The candidates are now good enough to build on. Choosing the right one automatically is not solved, and held instrument notes still fail. Background and baseline numbers are in [SFX_SYNTHESIS_ROADMAP.md](SFX_SYNTHESIS_ROADMAP.md) section 3.7.
 
 ## 1. Problem
 
@@ -8,129 +8,124 @@ Status: design backed by small offline tests and revised after a Codex review (v
 
 | Cause | Where | Evidence |
 |---|---|---|
-| The shortlist compares a 120 ms slice of the target with a summary of each whole vanilla sound | `DictionarySfxCompiler` Pass 1, `pitchInvariantDistance` | 240 pitch-shifted vanilla sounds compiled with the original still in the bank: the engine uses the original 40% of the time. Ranked by Pass 1 distance alone, it lands in the top 64 59% of the time (a proxy: the tonal filters and subtitle adjustment were not applied) |
+| The shortlist compares a 120 ms slice of the target with a summary of each whole vanilla sound | `DictionarySfxCompiler` Pass 1, `pitchInvariantDistance` | 240 pitch-shifted vanilla sounds compiled with the original still in the bank: the engine uses the original 40% of the time |
 | An extra voice has no fixed cost. It only has to pass the conflict, pollution and minimum-gain checks | Pass 3 objective (`netGain`) | Corpus clips average 12 (combat) and 16 (instrument) voices |
-| The final choice sees band power in 50 ms ticks only | `computeTickBandPower` | Pass 2 compares a 10 ms head envelope, but Pass 3 discards the order of events inside a tick |
+| The final choice sees band power in 50 ms ticks only | `computeTickBandPower` | Pass 3 discards the order of events inside a tick |
 
-## 2. Evidence from small cases
+## 2. Listening results
 
-**Judge.** Codex (`gpt-6.3-astra`) listened to the WAV files through its audio input. A spoken test phrase was transcribed correctly first. Labels were shuffled, contained no sound names, and were reshuffled for a second pass. Logs show it opened no file outside the case folders. All clips were level-matched.
+**Judge.** Codex (`gpt-6.3-astra`) listened to the WAV files through its audio input. Labels were shuffled and contained no sound names. A scan of the logs found no file opened outside the case folders. All clips were level-matched. Scores run from 0 to 5.
 
-**Controls.** In 5 cases the true source sound was one of the candidates. It was rated usable 10 times out of 10 and ranked first 8 times out of 10. Both misses were the same case, a wool fall against a wool break, where all candidates scored 3.5 to 4.5. The true-source candidates were half a semitone off the reference by mistake; fix this before reusing the controls.
-
-**Results, 13 clips** (two clips were judged in both rounds; scores 0 to 5):
-
-| Candidate | Mean overall | Clips rated usable in both passes |
-|---|---:|---|
-| Current engine | 1.34 | none |
-| Anchored: closest sound plus up to two layers | 2.33 | `kick_acoustic`, `hammer_ground_slam`, `arrow_hit_wood` |
-
-- Anchored scored higher on 11 of 13 clips. The engine scored higher on `violin_sustain_a4` and `tom_fill`.
-- One sound alone and the anchored version were about equal on the 9 clips of round 1 (2.14 and 2.22). Layers helped the slam and hurt when they added a second recognizable source (`sword_clash`, `hurt_grunt`).
-- **Vector distance predicts the listening score:** Spearman -0.78 over vector-chosen candidates, -0.65 including engine renders. The sample is small (45 attempts, 38 distinct renders, 13 clips), and the candidates were chosen by this same distance.
-
-| Vector distance | Attempts | Mean overall | Usable |
-|---|---:|---:|---:|
-| under 3.5 | 7 | 3.11 | 50% |
-| 3.5 to 4.5 | 11 | 2.32 | 0% |
-| 4.5 to 7 | 4 | 1.06 | 0% |
-| over 7 | 23 | 1.18 | 0% |
-
-**Rejected: blocking creature voices.** Animal voices were the most common complaint, so round 2 blocked 1,191 voice-like sounds. The mean fell from 2.04 to 1.25 over 6 clips. Vanilla often has no better replacement. Do not add a blanket ban.
-
-**The distance cannot choose between the old and new method.** It preferred the anchored render in all 15 comparisons, including the violin and tom fill where the engine sounded better.
-
-**Limits.** One model judged, not people and not in game. Single sounds and layers were picked by the same distance reported above. Level matching hides loudness problems (section 6).
-
-## 3. The vector
-
-Computed from canonical 24 kHz mono. Reference implementation: `vec.py` in `sfx_lab/consultations/listening-01/scripts/` (local, not in git).
-
-1. Trim to 48 samples before the first sample above 3% of peak. Keep at most 440 hops (2.2 s).
-2. STFT: 512-point Hann, 120-sample hop (21 ms window, 5 ms hop).
-3. 32 triangular mel bands, 60 Hz to 11.5 kHz. An empty band takes the nearest bin.
-4. Average power into 12 time pools with hop edges `0 2 4 8 14 22 34 52 80 124 190 290 440`: 10 ms resolution in the attack, 750 ms in the tail. Time past the end of the sound counts as silence.
-5. Convert to dB relative to the loudest cell, floor at -50, add 50. Range 0 to 50.
-6. Append one roughness value per pool: mean absolute change of broadband level between hops in dB, capped at 12, times 4.
-
-Result: 12 x 32 + 12 = **396 values**. Distance is the RMS difference with each squared error weighted by `sqrt(pool length in hops)`, so a cell in the last pool counts 8.7 times as much as one in the first. The unit is roughly dB, so the thresholds in section 2 apply only to this exact definition.
-
-Pitch changes both speed and spectrum, so each vanilla sound is embedded after real resampling at each pitch step. Shifting one vector is not equivalent.
-
-To test before freezing the definition, one change at a time:
-
-- Uniform and attack-heavy weights. The current weights favour the tail.
-- A second, longer FFT for low bands. 512 points gives 47 Hz bins, too coarse for bass and pitch.
-- Floors of -35 and -65 dB.
-- Removing the roughness values. They measure level changes, which is not the same as perceived roughness.
-- Finer late pools. The last one spans 750 ms and hides rhythm.
-
-### Shipping size
-
-Raw storage for 3,587 eligible sounds at 25 pitches is 35 MB. Projection to principal components with 8-bit values, tested on 384 queries (240 shifted vanilla sounds, 144 corpus clips):
-
-| Components x pitches | Size (4,076 sounds) | Closest sound kept in top 64 | Worst rank |
-|---|---:|---:|---:|
-| 16 x 7 | 0.5 MB | 100% | 27 |
-| **32 x 13 (every 2 semitones)** | **1.7 MB** | **100%** | **15** |
-| 64 x 25 | 6.5 MB | 100% | not measured |
-
-A control with mismatched queries found the target in the top 64 2% of the time, as chance predicts. Use 32 x 13.
-
-## 4. Algorithm
-
-1. **Split** the source into events at onsets. Keep overlapping decays, and define how onsets snap to the 50 ms playback grid. Untested: every case so far was treated as one event, and `tom_fill` (several hits) is where that failed.
-2. **Describe** each event on two separate scales: onset structure (single, multiple, none) and tonality (F0 confidence). A pitched drum or a plucked string is both a hit and tonal, so one hit-or-sustained switch is not enough. Only clear single hits use the new path at first. Everything else stays on the current compiler.
-3. **Shortlist** 64 sounds from the compact table.
-4. **Refine:** decode the shortlist, embed at pitch offsets -1, -0.5, 0, +0.5 and +1 semitone, and rank by exact distance plus the pitch term below and the playback costs in section 6. The winner is the anchor.
-5. **Layer:** subtract the anchor from the target in aligned, absolute linear power, `R = max(0, P_target - g^2 * P_anchor)`, and query the compact table with the remainder. Render anchor plus candidate with gains that the client can play, and embed the real mix. At most two layers.
-6. **Report the final distance** as a match-quality hint. Do not use it to choose between the two compilers (section 2).
-
-The prototype for step 5 subtracted peak-normalized power, which is only approximate. Even so, on 22 clips it came close to a brute-force search: the anchor was equally good (mean 6.31 against 6.29), the layered result averaged 5.58 against 5.30, and the worst case was 26% higher.
-
-**Pitch term** (proposed by Codex, constants provisional, untested). When the target F0 confidence is at least 0.6:
-
-`D' = D + 3 * min(1, |1200 * (log2 fC - log2 fT)| / 200)`
-
-`fC` is the candidate F0 after resampling. A candidate without a reliable F0 is charged the full 3. The term is off for unpitched targets. It reuses the F0 and confidence that `WaveDescriptorExtractor` already computes.
-
-**Provisional numbers:** 3.5 as a good match, 7 as a poor one, and the 10% minimum gain per layer come from 13 clips. Only 3 of the 7 attempts under 3.5 were usable in both passes, and `hurt_grunt` sounded worse after its distance improved from 3.04 to 2.57.
-
-## 5. Code changes
-
-| Change | Location |
+| Method | What it does |
 |---|---|
-| `SoundVector`: section 3, sequential `double` math like `WaveDescriptorExtractor`, so the cooker and the server agree | new, `effects.sfx.dictionary` |
-| `SoundVectorTable`: mean, basis, scale, signed 8-bit table, top-K search | new, `effects.sfx.dictionary` |
-| Optional `SVEC` section in `.esdx`, CRC-checked. `EsdxReader` already skips unknown sections, so old servers can read new files; a missing section means current behaviour | `EsdxFormat`, `EsdxReader`, `EsdxWriter`, `EsdxIndex` |
-| Fit the projection and write the table after descriptors are extracted | `VersionCookPipeline` |
-| Treat an index without the section as out of date; the analyzer version alone would not trigger a recook | `VersionCookPipeline.isOutputUpToDate` |
-| Event splitting and steps 2 to 6 in their own class. `DictionarySfxCompiler` is already 1,552 lines | new, called from `DictionarySfxCompiler.compile` |
-| Config switch, included in `compilationOptionsHash()` | `SfxConfig` |
-| Raise `CompiledSfx.ANALYZER_VERSION`. This is separate from `EsdxFormat.ANALYZER_VERSION` and does not affect cooking | `CompiledSfx` |
+| Engine | Current compiler |
+| First prototype | Closest sound by the first distance (section 3), plus up to two layers |
+| Metric pick | New candidates (section 4), first choice of the new distance |
+| Ear pick | The same candidates, at most six per clip. The judge picks one in one session, and a fresh session scores it blind against the other methods |
 
-Descriptor-only mode cannot decode the shortlist, so it stops after step 3 and has no layers. The compact table alone picks the true closest sound 78% of the time.
+**Rounds 1 and 2, 13 clips:** engine 1.34, first prototype 2.33.
 
-Cancellation is currently checked once per tick only. The new candidate loops decode and resample far more per event, so they need their own checks.
+**Rounds 3 and 4.** The engine was not judged again. Each clip was scored in two shuffled passes.
 
-Unchanged: main-thread rules, seed and leaf selection (`pickBestLeafForPitch`), gameplay-denied sounds and the subtitle penalty.
+| Clips | First prototype | Metric pick | Ear pick |
+|---|---:|---:|---:|
+| 18 clips not used for tuning | 1.58 | 2.28 | **3.10** |
+| of these, usable in both passes | 2 | 3 | 8 |
+| All 28 clips, latest round each | 1.57 | 2.17 | 3.06 |
+
+On the 18 untouched clips the ear pick beat the first prototype by 1.51 (95% interval 0.90 to 2.10; better on 15, worse on 3). The metric pick beat it by 0.69 (0.03 to 1.35; better on 11, worse on 4).
+
+| Type, all 28 clips | Clips | First prototype | Metric pick | Ear pick | Usable (ear pick) |
+|---|---:|---:|---:|---:|---:|
+| Pitched and struck (bell, coin, marimba, sword clash) | 5 | 2.00 | 2.30 | 3.90 | 4 |
+| Noisy (hits, swings, hi-hats, breath) | 13 | 2.02 | 2.25 | 3.17 | 5 |
+| Pitched and held or moving (violin, trumpet, charge-up) | 10 | 0.78 | 2.00 | 2.50 | 1 |
+
+**Limits.** One model judged, not people and not in game. The judge that picked is the same model that scored, so the ear-pick score partly measures agreement with itself. Level matching hides loudness problems. The first prototype scored only 1.58 on new clips against 2.33 on its own tuning clips, so small-sample averages move a lot.
+
+## 3. What went wrong
+
+1. **The first distance counted differences nobody can hear.** It worked in dB with a floor at -50. For most picks, 30 to 60% of the cost came from cells that are inaudible in both sounds. `block.bell.use` ranked 599th for the bell-like `sword_clash`. Inside a single clip its agreement with the ear was 0.11 (rank correlation), close to nothing. The earlier figure of -0.78 compared easy clips with hard ones and said little about choosing a sound.
+2. **One sound cannot cover a clip with several hits, a held note or a glide.** Such clips need one source triggered several times, with its pitch following the target.
+3. **Many pitched targets are stacks of overtones.** The `sword_clash` reference has about seven. A note-block bell is nearly a single tone.
+4. **Unrelated layers are heard as separate events. Layers from the same clean family fuse** when they start together and move together. Stacked note blocks took `sword_clash` from 0.5 to 4.5 and `sword_hit_armor` from 2.5 to 4.25.
+5. **The metric does not hear repeated triggering.** Retriggering every 100 to 400 ms turns one strike into an alarm bell and a held note into a flutter. This is the main complaint on every held instrument.
+6. **The metric does not hear texture or source.** It prefers crunchy debris to smooth air for a sword swing, and a shulker box for a grunt.
+
+**Rejected:** blocking creature voices (mean fell from 2.04 to 1.25, vanilla often has nothing better), and tuning the metric further on these ratings. Ten clips with about ten attempts each are too few: adding flutter, overhang and voice terms did not improve agreement on held-out clips (0.36 without them, 0.25 with all).
+
+## 4. Candidates
+
+Reference implementation: `p3.py`, `stack.py`, `rules.py` and `gen3.py` in `sfx_lab/consultations/listening-02/scripts/` (local, not in git).
+
+1. **Describe the target.** Struck means the level peaks in the first 25% of the sound, is at least 4.5 dB down halfway through the decay, and rises less than 4 dB in total after the peak. Tonal means a peaky quarter-tone spectrum (tonality of at least 2).
+2. **Choose trigger plans** on the 50 ms grid: one trigger, one per detected hit, or one every 100, 200 or 400 ms. **Struck and tonal targets get a single trigger only.** Clips with several triggers get a smoothed pitch path.
+3. **Build candidates:**
+   - **Single:** one sound, one trigger.
+   - **Stream:** one sound on a multi-trigger plan, with gains fitted to the target level curve.
+   - **Stack:** up to six clean note-block tones at the target's overtones, sharing every trigger and the pitch path. Tonal targets only. Also try stacks limited to one instrument.
+4. **Keep at most six** of different kinds and sources, ranked by the distance below.
+
+### Distance
+
+Canonical 24 kHz mono, 10 ms hop. Power relative to the peak, minus a floor at -45 dB, raised to 0.3 to approximate loudness. Map A has 44 bands at 1/6 octave (512-point window). Map B has 184 quarter-tone bands (2,048-point window, 4,096-point FFT).
+
+| Part | Definition | Weight |
+|---|---|---:|
+| Envelope | cosine distance of the level curve | 2.0 |
+| Pitch | cosine distance of map B | 1.5 |
+| Flutter | extra level wobble faster than about 6 Hz | 0.8 |
+| Time and bands | cosine distance of map A | 0.7 |
+| Overhang | log ratio of effective lengths | 0.6 |
+| Extra onsets | number of added attacks | 0.5 |
+| Tonality | log ratio of tonality | 0.4 |
+| Attack | cosine distance of the first 100 ms of map A | 0.3 |
+| Spectrum | cosine distance of the summed map B | 0.3 |
+| Creature voice | fixed cost | 0.15 |
+
+The weights were set by judgement after seeing the round 2 ratings. Treat the distance as a **shortlist filter, not a judge**. Over 32 shortlists, its first choice scored 2.38, a random entry 1.91 and the best entry 3.20. It put the best entry first in 9 of 32.
+
+The compact table tested earlier (32 components, 13 pitches, 1.7 MB) used the first distance. Its size and recall figures do not carry over and must be measured again.
+
+## 5. Choosing between candidates
+
+This is the largest remaining loss: 0.8 points on the untouched clips. Two ways forward:
+
+1. **Choose by ear when the sound is authored (recommended first).** Produce the candidates, let a person or an audio model pick, and store the choice with the sound. This is what the ear-pick column measures. It needs a tool that exports previews and a way to pin a choice.
+2. **A better automatic judge.** Needs many more ratings, including from people, before any weight is fitted. Until then the metric pick is the automatic fallback.
 
 ## 6. Open problems
 
-1. **Loudness.** Client gain stops at 1.0. At full gain the chosen sounds were 5.7 to 11.5 dB quieter than the source on 8 of 13 clips. Some layer gains also exceeded 1.0 relative to the anchor, which forces the anchor down. Fit playable gains before ranking, and charge for the remaining loudness error, a tail that outlasts the source, and client attenuation.
-2. **Pitch.** The distance is weak on clear pitch: it prefers a goat scream to a note block for a sustained violin. The pitch term in section 4 is the proposed fix.
-3. **Leading silence.** The vector ignores it but playback does not. Penalize or compensate sounds with a late onset.
-4. **The test clips.** The judge heard `sword_clash` as a bell, `violin_sustain_a4` as a brass horn, `arrow_hit_wood` as an electronic boop, `bow_draw` as a creature or motor, `tom_fill` as electronic bloops and `shadow_curse` as a moo. Tuning against these references would optimize the wrong sounds.
-5. **Compile time** has not been measured. Refinement costs about 320 resample-and-embed operations per event before layering.
+1. **Held instrument notes.** No method tried so far makes violin, trumpet, clarinet or bassoon usable (1.5 to 2.5). Every repeated note-block trigger has its own attack. Still untested: sources with long steady sections, crossfaded overlaps, and slower triggers hidden by staggering two voices. If none works, document held notes as unsupported or recommend a resource pack.
+2. **Glides.** Switching instruments along a long glide is heard as a scale. A noisy creature source was smoother but rattles.
+3. **Loudness.** Client gain stops at 1.0. In rounds 1 and 2 the chosen sounds were 5.7 to 11.5 dB quieter than the source on 8 of 13 clips. All listening was level-matched, so this is unresolved.
+4. **The test clips.** The judge hears many references as something else: `violin_sustain_a4` as a brass horn, `hurt_grunt` as a punch, `slime_squish` as a laser, `bone_crack` as a water drop. Tuning against them optimizes the wrong sounds.
+5. **Compile time.** Building the candidates took 2 to 55 seconds per clip in the Python prototype, with two processes running. Not measured in Java.
+6. **Controls.** The true-source controls of rounds 1 and 2 were half a semitone off the reference. Fix this before reusing them.
 
-## 7. Order of work and gates
+## 7. Code changes
 
-**Main measure: recognition.** The listener names each render before hearing the reference. Similarity to the reference is a second, separate score. Use the blind method of section 2 with corrected controls, report uncertainty per clip, and include people as well as Codex before judging the final result. Stop if a gate fails.
+| Change | Location |
+|---|---|
+| Loudness maps and distance (section 4), sequential `double` math so the cooker and the server agree | new, `effects.sfx.dictionary` |
+| Target description, trigger plans and candidate building in their own classes. `DictionarySfxCompiler` is already 1,552 lines | new, called from `DictionarySfxCompiler.compile` |
+| Candidate export and a pinned choice per sound | new, design needed |
+| Optional compact table section in `.esdx`, CRC-checked. `EsdxReader` already skips unknown sections; a missing section means current behaviour | `EsdxFormat`, `EsdxReader`, `EsdxWriter`, `EsdxIndex`, `VersionCookPipeline` |
+| Treat an index without the section as out of date; the analyzer version alone would not trigger a recook | `VersionCookPipeline.isOutputUpToDate` |
+| Config switch, included in `compilationOptionsHash()` | `SfxConfig` |
+| Raise `CompiledSfx.ANALYZER_VERSION`. This is separate from `EsdxFormat.ANALYZER_VERSION` and does not affect cooking | `CompiledSfx` |
 
-1. **Fix the references.** Have the listener name every corpus reference without seeing its name. Replace the ones it cannot recognize, preferably with independent recordings that are licensed for this use.
-2. **Small pitch and gain test, still outside the engine.** Compare engine, single sound, gain-limited layers and pitch-aware selection on violin A4, flute A4, bass A2, a pitched tom, the slam and the sword. Include distractors off by 50 cents, 200 cents and an octave. Gate: pitched clips improve and hits do not get worse.
-3. **Freeze the vector** after the variants in section 3, then port it to Java. Gate: within 0.1 distance of the reference implementation on the 144 clips, and identical bytes on repeat runs.
-4. **Anchor only, clear single hits only.** Gate: the 240 known-sound test uses the right sound at least 90% of the time (now 40%), and 12 clips not used so far are recognized more often than with the engine.
-5. **Layers.** Gate: recognition improves over the anchor alone, and no clip scores more than 0.5 lower.
-6. **Event splitting and pitched events.** Gate: `tom_fill`, `snare_roll` and the sustained instruments beat the engine.
-7. **Full corpus and soundtrack,** with compile time measured on an idle machine, then a listening check in game.
+Descriptor-only mode cannot decode candidates, so it stays on the current compiler. Cancellation is checked once per tick today; the candidate loops need their own checks.
+
+Unchanged: main-thread rules, seed and leaf selection (`pickBestLeafForPitch`), gameplay-denied sounds and the subtitle penalty.
+
+## 8. Order of work and gates
+
+Stop if a gate fails.
+
+1. **People listen.** Two or three people score the round 3 and 4 clips blind. Gate: they also prefer the ear pick to the first prototype.
+2. **Fix the references** that are not recognized by name, preferably with independent recordings licensed for this use.
+3. **Port candidates for struck and noisy sounds** with a pinned choice. Gate: same candidates as the prototype on the 28 clips, playable gains, and a listening check in game.
+4. **Held notes and glides,** still outside the engine, using the untested ideas in section 6. Gate: at least half of the held instruments are usable in both passes. Otherwise they stay unsupported.
+5. **Automatic choice,** once there are ratings for at least 100 clips. Gate: within 0.3 points of the ear pick on clips not used for fitting.
+6. **Full corpus and soundtrack,** with compile time measured on an idle machine.
