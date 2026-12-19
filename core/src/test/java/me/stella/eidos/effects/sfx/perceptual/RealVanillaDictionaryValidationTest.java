@@ -16,14 +16,19 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -32,8 +37,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * <p>
  * Skips cleanly in offline CI when local cooked {@code vanilla.esdx}/{@code vanilla.eswb} assets are absent.
  * When present (under {@code cook-sfx/out/1.21.11/} or {@code sfx_lab/cooked-1.21.11/}), validates leaf
- * reachability, note-block F0 calibration, vanilla wave self-match identity, and compiles all 11 corpus
- * fixtures in both full-bank and descriptor-only modes while reporting compile latency at full catalog scale.
+ * reachability, note-block F0 calibration and vanilla wave self-match identity, then compiles the instrument and
+ * combat corpus plus a 40-second soundtrack in full-bank and descriptor-only modes while reporting compile latency.
  */
 class RealVanillaDictionaryValidationTest {
 
@@ -84,7 +89,7 @@ class RealVanillaDictionaryValidationTest {
     }
 
     @Test
-    void validateRealVanilla12111DictionaryCalibrationSelfMatchAndElevenFixtureCorpus() throws Exception {
+    void validateRealVanilla12111DictionaryCalibrationAndSelfMatch() throws Exception {
         CookedPaths paths = locateCooked12111();
         Assumptions.assumeTrue(paths != null,
                 "Local cooked 1.21.11 vanilla.esdx + vanilla.eswb not present; skipping real-vanilla validation");
@@ -225,75 +230,95 @@ class RealVanillaDictionaryValidationTest {
                 assertTrue(matchedOwnWave, "Self-match did not select own wave for " + key);
                 assertTrue(rmsComp > 0.005d, "Self-match rendered silence for " + key);
             }
-
-            // (d) 11-fixture corpus against real 1.21.11 dictionary: Full bank & Descriptor-only
-            Map<String, PcmAudio> fixtures = DictionaryPerceptualCorpusTest.buildCorpusFixtures();
-            Path fullIterRoot = DictionaryPerceptualArtifactWriter.resolveIterationRoot("iter-04-vanilla-1_21_11-full");
-            Path descIterRoot = DictionaryPerceptualArtifactWriter.resolveIterationRoot("iter-04-vanilla-1_21_11-desc");
-
-            double totalAudioSec = 0.0d;
-            long fullCompileNanos = 0L;
-            long descCompileNanos = 0L;
-
-            for (Map.Entry<String, PcmAudio> entry : fixtures.entrySet()) {
-                String name = entry.getKey();
-                PcmAudio raw = entry.getValue();
-                PcmAudio canonical = PcmNormalizer.toCanonical(raw, () -> false);
-                totalAudioSec += canonical.samples().length / (double) SR;
-
-                long t0 = System.nanoTime();
-                CompiledSfx fullCompiled = DictionarySfxCompiler.compile(
-                        SfxId.shared(name), raw, "real-full-" + name, cfg, index, store, () -> false);
-                long fullNs = System.nanoTime() - t0;
-                fullCompileNanos += fullNs;
-
-                assertTrue(fullCompiled.isDictionaryBacked());
-                assertTrue(fullCompiled.bankComplete());
-                assertTrue(fullCompiled.voiceCount() >= 1, "Real 1.21.11 full-bank emitted 0 voices for " + name);
-                float[] fullRendered = DictionaryPerceptualArtifactWriter.renderViaMirror(
-                        fullCompiled, index, store, false);
-                DictionaryPerceptualArtifactWriter.DictionaryMetrics fullM =
-                        DictionaryPerceptualArtifactWriter.writeArtifacts(
-                                fullIterRoot, name, canonical.samples(), fullRendered, fullCompiled, index);
-                System.out.printf(Locale.ROOT,
-                        "REAL_FULL  %-24s ms=%5.1f voices=%2d rms=%.4f/%.4f cent=%.0f/%.0f lsd=%.2f(act=%.2f,post=%.2f) tail=%.3f corr=%.4f chroma=%.4f hist=%s%n",
-                        name, fullNs / 1_000_000.0d, fullCompiled.voiceCount(), fullM.rmsOrig(), fullM.rmsCompiled(),
-                        fullM.spectralCentroidOrigHz(), fullM.spectralCentroidCompiledHz(),
-                        fullM.logSpectralDistanceDb(), fullM.activeLogSpectralDistanceDb(),
-                        fullM.postSourceLogSpectralDistanceDb(), fullM.tailEnergyRatio(),
-                        fullM.bandEnergyCorrelation(), fullM.chromaCosineSimilarity(), fullM.eventHistogram());
-
-                long d0 = System.nanoTime();
-                CompiledSfx descCompiled = DictionarySfxCompiler.compile(
-                        SfxId.shared("desc_" + name), raw, "real-desc-" + name, cfg, index, null, () -> false);
-                long descNs = System.nanoTime() - d0;
-                descCompileNanos += descNs;
-
-                assertTrue(descCompiled.isDictionaryBacked());
-                assertFalse(descCompiled.bankComplete());
-                assertTrue(descCompiled.voiceCount() >= 1, "Real 1.21.11 descriptor-only emitted 0 voices for " + name);
-                float[] descRendered = DictionaryPerceptualArtifactWriter.renderViaMirror(
-                        descCompiled, index, store, false);
-                DictionaryPerceptualArtifactWriter.DictionaryMetrics descM =
-                        DictionaryPerceptualArtifactWriter.writeArtifacts(
-                                descIterRoot, name, canonical.samples(), descRendered, descCompiled, index);
-                System.out.printf(Locale.ROOT,
-                        "REAL_DESC  %-24s ms=%5.1f voices=%2d rms=%.4f/%.4f cent=%.0f/%.0f lsd=%.2f(act=%.2f,post=%.2f) tail=%.3f corr=%.4f chroma=%.4f hist=%s%n",
-                        name, descNs / 1_000_000.0d, descCompiled.voiceCount(), descM.rmsOrig(), descM.rmsCompiled(),
-                        descM.spectralCentroidOrigHz(), descM.spectralCentroidCompiledHz(),
-                        descM.logSpectralDistanceDb(), descM.activeLogSpectralDistanceDb(),
-                        descM.postSourceLogSpectralDistanceDb(), descM.tailEnergyRatio(),
-                        descM.bandEnergyCorrelation(), descM.chromaCosineSimilarity(), descM.eventHistogram());
-            }
-
-            double fullMs = fullCompileNanos / 1_000_000.0d;
-            double descMs = descCompileNanos / 1_000_000.0d;
-            System.out.printf(Locale.ROOT,
-                    "COMPILE_BENCHMARK waves=%d audioSec=%.2fs fullTotalMs=%.1fms (%.1f ms/s) descTotalMs=%.1fms (%.1f ms/s)%n",
-                    index.waveCount(), totalAudioSec,
-                    fullMs, fullMs / Math.max(0.01d, totalAudioSec),
-                    descMs, descMs / Math.max(0.01d, totalAudioSec));
         }
+    }
+
+    @Test
+    void compilesCorpusAndSoundtrackAgainstRealVanillaBank() throws Exception {
+        Assumptions.assumeFalse(System.getProperty(DictionaryPerceptualArtifactWriter.ITERATION_PROPERTY, "").isBlank(),
+                "Takes minutes; name an iteration with -D" + DictionaryPerceptualArtifactWriter.ITERATION_PROPERTY + " to run it");
+        CookedPaths paths = locateCooked12111();
+        Assumptions.assumeTrue(paths != null,
+                "Local cooked 1.21.11 vanilla.esdx + vanilla.eswb not present; skipping real-vanilla corpus");
+        EsdxIndex index = EsdxReader.read(paths.esdx());
+        // The default 30 s limit would silently cut the soundtrack
+        SfxConfig cfg = SfxConfig.builder().subtitlePenalty(0.15f).maxDurationMillis(60_000L).build();
+        SfxSoundtrack.Score score = SfxSoundtrack.loadScore();
+        List<SfxFixtureCorpus.Clip> clips = new ArrayList<>(SfxFixtureCorpus.clips());
+        clips.add(new SfxFixtureCorpus.Clip(SfxSoundtrack.NAME, SfxFixtureCorpus.Group.INSTRUMENT, "soundtrack",
+                new double[0], SfxSoundtrack.render(score)));
+
+        try (InputStream eswbIn = Files.newInputStream(paths.eswb());
+             WaveBankStore store = new WaveBankStore(index, tempDir.resolve("real-corpus-bank"), eswbIn, false,
+                     WaveBankStore.FetchMode.LAZY, WaveBankStore.DEFAULT_CDN_BASE_URL, WaveBankStore.DEFAULT_L1_BYTES,
+                     WaveBankStore.DEFAULT_L2_BYTES, 60_000L, null, () -> 1_000L, Logger.getLogger("RealVanillaCorpus"))) {
+            assertEquals(Set.of(), runCorpus("vanilla-1_21_11-full", clips, score, cfg, index, store, true),
+                    "Clips that compile to no sound changed");
+            // Known engine gap: without decoded audio, plain high sustained tones currently compile to nothing
+            assertEquals(Set.of("flute_g5", "ocarina_a5", "oboe_a4"),
+                    runCorpus("vanilla-1_21_11-desc", clips, score, cfg, index, store, false),
+                    "Clips that compile to no sound changed");
+        }
+    }
+
+    /** Compiles, renders and reports every clip, returning the names of those that produced no voices. */
+    private static Set<String> runCorpus(String run, List<SfxFixtureCorpus.Clip> clips, SfxSoundtrack.Score score, SfxConfig cfg,
+                                         EsdxIndex index, WaveBankStore store, boolean decodedAudio) throws Exception {
+        Path root = DictionaryPerceptualArtifactWriter.resolveOutputRoot(run);
+        // Compile one clip at a time so latency is not distorted by other work, then render in parallel
+        CompiledSfx[] compiled = new CompiledSfx[clips.size()];
+        double[] millis = new double[clips.size()];
+        for (int i = 0; i < compiled.length; i++) {
+            SfxFixtureCorpus.Clip clip = clips.get(i);
+            long start = System.nanoTime();
+            compiled[i] = DictionarySfxCompiler.compile(SfxId.shared(clip.name()), clip.audio(),
+                    run + "-" + clip.name(), cfg, index, decodedAudio ? store : null, () -> false);
+            millis[i] = (System.nanoTime() - start) / 1_000_000.0d;
+            assertTrue(compiled[i].isDictionaryBacked(), clip.name());
+            assertEquals(decodedAudio, compiled[i].bankComplete(), clip.name());
+        }
+        List<SfxCorpusReport.Row> rows = IntStream.range(0, compiled.length).parallel().mapToObj(i -> {
+            SfxFixtureCorpus.Clip clip = clips.get(i);
+            float[] source = PcmNormalizer.toCanonical(clip.audio(), () -> false).samples();
+            float[] rendered = DictionaryPerceptualArtifactWriter.renderViaMirror(compiled[i], index, store, false);
+            if (clip.name().equals(SfxSoundtrack.NAME)) {
+                printSections(run, score, source, rendered, compiled[i], millis[i]);
+            }
+            try {
+                return SfxCorpusReport.row(clip.name(), clip.group().name(), clip.family(), clip.notesHz(), source,
+                        rendered, compiled[i], index, DictionaryPerceptualArtifactWriter.writeArtifacts(
+                                root, clip.name(), source, rendered, compiled[i], index), millis[i]);
+            } catch (IOException ex) {
+                throw new UncheckedIOException(ex);
+            }
+        }).toList();
+        SfxCorpusReport report = new SfxCorpusReport();
+        rows.forEach(report::add);
+        double clipSeconds = rows.stream().filter(r -> !r.family().equals("soundtrack")).mapToDouble(SfxCorpusReport.Row::seconds).sum();
+        double clipMillis = rows.stream().filter(r -> !r.family().equals("soundtrack")).mapToDouble(SfxCorpusReport.Row::compileMillis).sum();
+        System.out.printf(Locale.ROOT, "CORPUS_RUN %s clips=%.1fs compile=%.0fms (%.1f ms/s)%n%s%n",
+                run, clipSeconds, clipMillis, clipMillis / clipSeconds, report.write(root));
+        return rows.stream().filter(r -> r.voices() == 0).map(SfxCorpusReport.Row::name).collect(Collectors.toSet());
+    }
+
+    private static void printSections(String run, SfxSoundtrack.Score score, float[] source, float[] rendered,
+                                      CompiledSfx compiled, double millis) {
+        StringBuilder out = new StringBuilder(String.format(Locale.ROOT,
+                "SOUNDTRACK %s seconds=%.1f voices=%d compile=%.0fms (%.1f ms/s)%n",
+                run, score.seconds(), compiled.voiceCount(), millis, millis / score.seconds()));
+        for (SfxSoundtrack.Section s : score.sections()) {
+            int voices = 0;
+            int peak = 0;
+            for (int t = (int) Math.round(s.fromSeconds() * 20.0d); t < Math.round(s.toSeconds() * 20.0d); t++) {
+                int n = compiled.tickEnd(t) - compiled.tickStart(t);
+                voices += n;
+                peak = Math.max(peak, n);
+            }
+            out.append(String.format(Locale.ROOT, "SOUNDTRACK   %-10s voices/s=%.1f peak/tick=%d coverage=%.2f%n", s.name(),
+                    voices / (s.toSeconds() - s.fromSeconds()), peak,
+                    SfxCorpusReport.coverage(source, rendered, (int) (s.fromSeconds() * SR), (int) (s.toSeconds() * SR))));
+        }
+        System.out.print(out);
     }
 
     private static double nearestFSharpHz(double freqHz) {

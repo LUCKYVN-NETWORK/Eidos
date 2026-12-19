@@ -23,15 +23,16 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Stream;
 
 /**
  * Renders dictionary-compiled {@link CompiledSfx} clips through {@link ClientSoundMirror} and exports
  * {@code original.wav}, {@code compiled.wav}, {@code spectrogram.png}, {@code metrics.json}, and
- * {@code events.json} into an iteration folder under {@code sfx_lab/iterations/}.
+ * {@code events.json} per clip under the folder chosen by {@link #resolveOutputRoot}.
  */
 public final class DictionaryPerceptualArtifactWriter {
 
-    public static final String DEFAULT_ITERATION_DIR = "iter-03-p0-fixes";
+    public static final String ITERATION_PROPERTY = "eidos.sfx.iteration";
 
     public static final int SAMPLE_RATE = ClientSoundMirror.DEFAULT_ANALYSIS_SAMPLE_RATE;
     private static final int STFT_SIZE = 1024;
@@ -55,16 +56,28 @@ public final class DictionaryPerceptualArtifactWriter {
     private DictionaryPerceptualArtifactWriter() {
     }
 
-    public static Path resolveIterationRoot() {
-        return resolveIterationRoot(DEFAULT_ITERATION_DIR);
-    }
-
-    public static Path resolveIterationRoot(String iterationName) {
-        Path direct = Path.of("sfx_lab/iterations").resolve(iterationName);
-        if (Files.isDirectory(Path.of("core/src/test"))) {
-            return direct;
+    /**
+     * Output folder for one corpus run: {@code core/target/sfx-dictionary/<run>} by default, or
+     * {@code sfx_lab/iterations/<name>-<run>} when {@value #ITERATION_PROPERTY} names an iteration to keep.
+     *
+     * @throws IllegalStateException if that iteration has already been graded
+     */
+    public static Path resolveOutputRoot(String run) throws IOException {
+        Path repo = Files.isDirectory(Path.of("core/src/test")) ? Path.of("") : Path.of("..");
+        String iteration = System.getProperty(ITERATION_PROPERTY, "").trim();
+        if (iteration.isEmpty()) {
+            return repo.resolve("core/target/sfx-dictionary").resolve(run);
         }
-        return Path.of("../sfx_lab/iterations").resolve(iterationName);
+        Path root = repo.resolve("sfx_lab/iterations").resolve(iteration + "-" + run);
+        if (Files.isDirectory(root)) {
+            try (Stream<Path> files = Files.walk(root, 2)) {
+                if (files.anyMatch(f -> f.getFileName().toString().endsWith("codex_grade.json"))) {
+                    throw new IllegalStateException("Refusing to overwrite graded iteration " + root
+                            + "; choose another -D" + ITERATION_PROPERTY);
+                }
+            }
+        }
+        return root;
     }
 
     /**
@@ -159,13 +172,6 @@ public final class DictionaryPerceptualArtifactWriter {
         }
         ClientSoundMirror.applySoftLimiter(out);
         return out;
-    }
-
-    public static DictionaryMetrics writeArtifacts(String fixtureName,
-                                                   float[] originalCanonical,
-                                                   float[] compiledAudio,
-                                                   CompiledSfx compiled) throws IOException {
-        return writeArtifacts(resolveIterationRoot(), fixtureName, originalCanonical, compiledAudio, compiled, null);
     }
 
     public static DictionaryMetrics writeArtifacts(Path iterRoot,
@@ -472,8 +478,11 @@ public final class DictionaryPerceptualArtifactWriter {
         double activeLsd = activeBins > 0 ? Math.sqrt(sumSqActive / activeBins) : 0.0d;
         double postLsd = postBins > 0 ? Math.sqrt(sumSqPost / postBins) : 0.0d;
         double cov = totalBins * sumXY - sumX * sumY;
-        double denom = Math.sqrt(Math.max(1e-12d, (totalBins * sumXX - sumX * sumX) * (totalBins * sumYY - sumY * sumY)));
-        double corr = denom > 1e-9d ? cov / denom : 0.0d;
+        // A silent render has a constant spectrogram: its variance is rounding noise, not a signal to correlate with
+        double varX = totalBins * sumXX - sumX * sumX;
+        double varY = totalBins * sumYY - sumY * sumY;
+        boolean flat = varX <= 1e-9d * totalBins * sumXX || varY <= 1e-9d * totalBins * sumYY;
+        double corr = flat ? 0.0d : cov / Math.sqrt(varX * varY);
 
         double totalCompEnergy = 0.0d;
         double postCompEnergy = 0.0d;
