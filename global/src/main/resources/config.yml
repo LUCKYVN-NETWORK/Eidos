@@ -34,10 +34,21 @@ effects:
     # Global safety cap of aggregated sounds dispatched per 50ms flush tick
     max-per-tick: 500
   sfx:
+    # EXPERIMENTAL: synthesized Fourier SFX APIs and playback behavior may change in future releases.
     # Enable synthesized Fourier SFX compilation and playback
     enabled: true
     # Subdirectory under plugins/Eidos/ scanned for shared .wav, .ogg, and .mp3 files
     directory: "sfx"
+    # Compressed content-addressed compute cache so unchanged audio is compiled once and reused across restarts
+    cache:
+      enabled: true
+      max-entries: 2048
+      max-mb: 64
+    # Dynamic background loading: scans sfx/ newest-first and queues only keys absent from the registry
+    dynamic-load:
+      enabled: true
+      poll-interval-millis: 2000
+      debounce-millis: 500
     # Global cap on concurrent active SFX playbacks across all callers
     max-active-playbacks: 128
     # Maximum synthesized sound packets delivered to one viewer per 50ms tick

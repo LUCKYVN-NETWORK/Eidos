@@ -1,5 +1,7 @@
 package me.stella.eidos.effects.sfx;
 
+import org.jetbrains.annotations.ApiStatus;
+
 import java.util.Objects;
 
 /**
@@ -11,6 +13,7 @@ import java.util.Objects;
  * @param voiceCount       total synthesized sound events in the sequence
  * @param loudnessOffsetDb clip reference loudness in dBFS used during compilation
  */
+@ApiStatus.Experimental
 public record SfxInfo(
         SfxId id,
         long durationMillis,

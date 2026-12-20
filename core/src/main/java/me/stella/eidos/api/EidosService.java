@@ -10,6 +10,7 @@ import me.stella.eidos.platform.bridge.PlatformVersion;
 import me.stella.eidos.platform.network.PacketFrame;
 import me.stella.eidos.platform.spatial.PlayerLocator;
 import org.bukkit.plugin.Plugin;
+import org.jetbrains.annotations.ApiStatus;
 
 import java.util.UUID;
 
@@ -37,11 +38,14 @@ public interface EidosService {
     /**
      * Synthesized SFX playback and lookup for compiled audio files.
      * <p>
+     * <b>Experimental:</b> synthesized SFX APIs and behavior may change in future releases.
+     * <p>
      * Threading: any thread; never blocks. Lifecycle: shared sequences and playbacks started here run until
      * completion or Eidos shutdown; use {@link EidosScope#sfx()} for plugin-owned SFX.
      *
      * @return the shared SFX dispatcher
      */
+    @ApiStatus.Experimental
     SfxDispatcher sfx();
 
     /**

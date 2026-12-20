@@ -436,6 +436,13 @@ public final class PluginScope implements EidosScope {
         }
 
         @Override
+        public CompletableFuture<SfxLoadReport> loadNew(Path directory) {
+            Objects.requireNonNull(directory, "directory cannot be null");
+            requireOpen();
+            return requireSfxDispatcher().loadNew(id, this::isScopeOpen, directory);
+        }
+
+        @Override
         public CompletableFuture<SfxId> loadFile(Path file) {
             Objects.requireNonNull(file, "file cannot be null");
             requireOpen();

@@ -73,9 +73,33 @@ class ConsumerSurfaceTest {
         Set<String> sfxNames = names(SfxDispatcher.class);
         Set<String> scopeSfxNames = names(ScopeSfx.class);
         for (String internal : new String[]{"tickNow", "shutdown", "cancelOwnedBy", "forgetPlayer",
-                "activePlaybacks", "dispatchedFrames", "dispatchedPackets", "droppedPlaybacks"}) {
+                "activePlaybacks", "dispatchedFrames", "dispatchedPackets", "droppedPlaybacks",
+                "compiledCache", "dictionary"}) {
             assertFalse(sfxNames.contains(internal), internal + " must not be on SfxDispatcher");
             assertFalse(scopeSfxNames.contains(internal), internal + " must not be on ScopeSfx");
+        }
+    }
+
+    @Test
+    void sfxPublicSurfaceIsMarkedExperimental() throws Exception {
+        java.nio.file.Path root = java.nio.file.Path.of("src/main/java");
+        if (!java.nio.file.Files.isDirectory(root)) {
+            root = java.nio.file.Path.of("core/src/main/java");
+        }
+        // @ApiStatus.Experimental has CLASS retention, so verify directly against source files.
+        String[] paths = {
+                "me/stella/eidos/effects/sfx/package-info.java",
+                "me/stella/eidos/effects/sfx/SfxDispatcher.java",
+                "me/stella/eidos/api/ScopeSfx.java",
+                "me/stella/eidos/effects/sfx/SfxId.java",
+                "me/stella/eidos/effects/sfx/SfxInfo.java",
+                "me/stella/eidos/effects/sfx/SfxLoadReport.java",
+                "me/stella/eidos/effects/sfx/SfxRequest.java",
+                "me/stella/eidos/effects/sfx/SfxConfig.java"
+        };
+        for (String rel : paths) {
+            String src = java.nio.file.Files.readString(root.resolve(rel));
+            assertTrue(src.contains("@ApiStatus.Experimental"), rel + " must be marked @ApiStatus.Experimental");
         }
     }
 

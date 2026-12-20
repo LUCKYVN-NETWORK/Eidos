@@ -3,6 +3,7 @@ package me.stella.eidos.effects.sfx;
 import me.stella.eidos.runtime.model.EntityPosition;
 import org.bukkit.Location;
 import org.bukkit.World;
+import org.jetbrains.annotations.ApiStatus;
 
 import java.util.Collection;
 import java.util.Collections;
@@ -33,7 +34,10 @@ import java.util.concurrent.CompletableFuture;
  * Threading: all methods may be called from any thread and never block. Lifecycle: playbacks started here are
  * shared (not bound to a plugin scope) and continue until they finish or Eidos shuts down; use
  * {@link me.stella.eidos.api.ScopeSfx} when playbacks should stop automatically when a plugin disables.
+ * <p>
+ * <b>Experimental:</b> synthesized SFX synthesis and APIs may change in future releases.
  */
+@ApiStatus.Experimental
 public interface SfxDispatcher {
 
     /**
@@ -89,6 +93,20 @@ public interface SfxDispatcher {
      * shut down
      */
     CompletableFuture<SfxLoadReport> reload();
+
+    /**
+     * Asynchronously scans Eidos's shared {@code sfx/} directory ordered by file modification time (newest
+     * first), queues only keys not already present in the internal registry, compiles them off the main thread
+     * (reusing the compressed compute cache when available), and registers each new sequence immediately.
+     * <p>
+     * Threading: any thread; returns immediately and executes I/O and compilation on Eidos's virtual pool.
+     * <p>
+     * Lifecycle: newly registered sequences belong to Eidos's shared runtime and survive plugin reloads; returns
+     * an empty report if disabled or shut down.
+     *
+     * @return a future completing with the load report for newly discovered keys
+     */
+    CompletableFuture<SfxLoadReport> loadNew();
 
     /**
      * Plays the sequence named {@code sfxId} with default options to players within {@code range} blocks of

@@ -8,6 +8,7 @@ import me.stella.eidos.effects.particle.ParticleDispatcher;
 import me.stella.eidos.effects.sfx.SfxDispatcher;
 import me.stella.eidos.effects.sfx.SfxLoadReport;
 import me.stella.eidos.effects.sfx.dictionary.VanillaSoundDictionary;
+import me.stella.eidos.effects.sfx.runtime.CompiledSfxCache;
 import me.stella.eidos.effects.sfx.runtime.PacketSfxDispatcher;
 import me.stella.eidos.effects.sfx.runtime.SfxRegistry;
 import me.stella.eidos.effects.sound.PacketSoundDispatcher;
@@ -127,9 +128,18 @@ public final class EidosRuntime implements EidosService, AutoCloseable {
         VanillaSoundDictionary soundDictionary = new VanillaSoundDictionary(
                 bridge.soundAssets(), sfxCacheDirectory, config.sfx(), executor,
                 System::currentTimeMillis, logger, platformVersion.versionString());
+        Path compiledCacheDir = sfxCacheDirectory != null ? sfxCacheDirectory.resolve("compiled") : null;
+        CompiledSfxCache compiledCache = new CompiledSfxCache(
+                compiledCacheDir,
+                config.sfx().cacheEnabled(),
+                config.sfx().cacheMaxEntries(),
+                config.sfx().cacheMaxBytes(),
+                logger
+        );
         this.sfxDispatcher = new PacketSfxDispatcher(
                 bridge, spatialIndex, executor, trafficShaper, logger,
-                sfxRegistry, config.sfx(), sfxDirectory, soundDictionary, System::currentTimeMillis, false
+                sfxRegistry, config.sfx(), sfxDirectory, soundDictionary, compiledCache,
+                System::currentTimeMillis, false
         );
         this.particleDispatcher = new PacketParticleDispatcher(
                 bridge, spatialIndex, executor, frameCoordinator, trafficShaper,

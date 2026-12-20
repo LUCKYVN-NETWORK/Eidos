@@ -2,6 +2,7 @@ package me.stella.eidos.effects.sfx;
 
 import me.stella.eidos.effects.sound.SoundPriority;
 import org.bukkit.SoundCategory;
+import org.jetbrains.annotations.ApiStatus;
 
 import java.util.Objects;
 
@@ -13,6 +14,7 @@ import java.util.Objects;
  * {@link SoundPriority#IMPORTANT}; customize them with {@link #withCategory}, {@link #withVolume},
  * {@link #withPitchShift}, {@link #withPitchScale}, and {@link #withPriority}.
  */
+@ApiStatus.Experimental
 public final class SfxRequest {
 
     private static final float MIN_PITCH_SHIFT_SEMITONES = -24.0f;

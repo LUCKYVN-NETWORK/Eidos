@@ -6,6 +6,7 @@ import me.stella.eidos.effects.sfx.SfxRequest;
 import me.stella.eidos.runtime.model.EntityPosition;
 import org.bukkit.Location;
 import org.bukkit.World;
+import org.jetbrains.annotations.ApiStatus;
 
 import java.nio.file.Path;
 import java.util.Collection;
@@ -25,7 +26,10 @@ import java.util.concurrent.CompletableFuture;
  * Loading and playback are safe against a concurrent {@link EidosScope#close()}: operations either bind cleanly
  * to the open scope (so close tears them down) or fail with {@link IllegalStateException} / cancellation and
  * leave nothing registered or playing.
+ * <p>
+ * <b>Experimental:</b> synthesized SFX synthesis and APIs may change in future releases.
  */
+@ApiStatus.Experimental
 public interface ScopeSfx {
 
     /**
@@ -54,6 +58,24 @@ public interface ScopeSfx {
      * @throws NullPointerException  if {@code directory} is null
      */
     CompletableFuture<SfxLoadReport> loadDirectory(Path directory);
+
+    /**
+     * Recursively scans {@code directory} ordered by file modification time (newest first), queues only keys
+     * not already present in the internal registry, compiles them asynchronously off the main thread (reusing
+     * the compressed compute cache when available), and registers each new sequence under this scope's
+     * namespace.
+     * <p>
+     * Threading: any thread; returns immediately and executes I/O and compilation on Eidos's virtual pool.
+     * <p>
+     * Lifecycle: owned by this scope; if the scope closes while loading is in flight, pending compilations are
+     * cancelled and no late registrations survive.
+     *
+     * @param directory directory to scan, not null
+     * @return a future completing with the load report for newly discovered keys
+     * @throws IllegalStateException if this scope is already closed
+     * @throws NullPointerException  if {@code directory} is null
+     */
+    CompletableFuture<SfxLoadReport> loadNew(Path directory);
 
     /**
      * Decodes and Fourier-compiles {@code file} asynchronously, registering it under the id derived from its

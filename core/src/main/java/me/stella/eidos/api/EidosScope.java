@@ -4,6 +4,7 @@ import me.stella.eidos.data.contract.ComponentKey;
 import me.stella.eidos.data.contract.ComponentProvider;
 import me.stella.eidos.data.contract.DataComponent;
 import me.stella.eidos.execution.contract.EidosExecutor;
+import org.jetbrains.annotations.ApiStatus;
 
 /**
  * Everything one plugin owns inside a shared Eidos runtime, so it can be torn down together when that plugin
@@ -64,11 +65,14 @@ public interface EidosScope extends AutoCloseable {
     /**
      * Loads and plays synthesized SFX sequences owned by this scope; see {@link ScopeSfx}.
      * <p>
+     * <b>Experimental:</b> synthesized SFX APIs and behavior may change in future releases.
+     * <p>
      * Threading: any thread; never blocks. Lifecycle: sequences loaded and playbacks started through this
      * accessor are cancelled and unregistered when this scope closes.
      *
      * @return the SFX service of this scope
      */
+    @ApiStatus.Experimental
     ScopeSfx sfx();
 
     /**

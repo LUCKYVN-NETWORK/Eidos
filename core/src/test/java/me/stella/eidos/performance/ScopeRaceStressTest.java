@@ -410,4 +410,68 @@ class ScopeRaceStressTest {
         }
         sfxRegistry.unregister(sharedPlay, ScopeId.RUNTIME);
     }
+
+    @Test
+    void sfxLoadNewNeverLeaksEntriesOrTokensAcrossClose() throws Exception {
+        Path sfxDir = tempDir.resolve("race_load_new");
+        Files.createDirectories(sfxDir);
+        try (InputStream in = ScopeRaceStressTest.class.getResourceAsStream("/sfx/impact_click.wav")) {
+            assertNotNull(in);
+            byte[] wav = in.readAllBytes();
+            for (int i = 0; i < 4; i++) {
+                Files.write(sfxDir.resolve("clip_" + i + ".wav"), wav);
+            }
+        }
+
+        for (int iteration = 0; iteration < ITERATIONS; iteration++) {
+            PluginScope scope = scopes.scope("SfxLoadNewRace");
+            AtomicBoolean closeIssued = new AtomicBoolean();
+            AtomicInteger startedOps = new AtomicInteger();
+            Queue<CompletableFuture<?>> inFlightLoads = new ConcurrentLinkedQueue<>();
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<?>> work = new ArrayList<>();
+
+            for (int t = 0; t < THREADS; t++) {
+                work.add(pool.submit(() -> {
+                    start.await();
+                    for (int i = 0; i < 16 && !closeIssued.get(); i++) {
+                        try {
+                            inFlightLoads.add(scope.sfx().loadNew(sfxDir));
+                            startedOps.incrementAndGet();
+                        } catch (IllegalStateException closed) {
+                            return null;
+                        }
+                    }
+                    return null;
+                }));
+            }
+
+            int closeAfter = ThreadLocalRandom.current().nextInt(1, 10);
+            work.add(pool.submit(() -> {
+                start.await();
+                while (startedOps.get() < closeAfter) {
+                    Thread.onSpinWait();
+                }
+                scope.close();
+                closeIssued.set(true);
+                return null;
+            }));
+
+            start.countDown();
+            for (Future<?> f : work) {
+                f.get(30, TimeUnit.SECONDS);
+            }
+            for (CompletableFuture<?> cf : inFlightLoads) {
+                try {
+                    cf.get(10, TimeUnit.SECONDS);
+                } catch (Exception ignored) {
+                }
+            }
+
+            assertFalse(scope.isOpen());
+            assertEquals(0, scope.sfx().count(), "iteration " + iteration + ": scoped SFX entry leaked");
+            assertEquals(0, sfxRegistry.countOwnedBy(scope.id()), "iteration " + iteration + ": registry entry leaked");
+            assertEquals(0, sfxRegistry.inFlightCount(scope.id()), "iteration " + iteration + ": load token leaked");
+        }
+    }
 }

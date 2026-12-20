@@ -3,6 +3,8 @@
  * from {@code EidosService#sfx()}, {@link me.stella.eidos.api.ScopeSfx} from {@code EidosScope#sfx()},
  * {@link me.stella.eidos.effects.sfx.SfxId} identifiers, and immutable {@link me.stella.eidos.effects.sfx.SfxRequest}s.
  * <p>
+ * <b>Status: Experimental.</b> APIs, synthesis quality, and runtime behavior may change in future releases.
+ * <p>
  * Parameters and return values are non-null unless annotated {@code @Nullable}.
  * <p>
  * Audio files ({@code .wav}, {@code .mp3}, {@code .ogg} Vorbis) are decoded and transformed off the main thread
@@ -30,6 +32,12 @@
  * // Play a shared sequence from plugins/Eidos/sfx/ directly to one player.
  * CompletableFuture<Integer> started =
  *         eidos.sfx().dispenseTo(playerId, SfxRequest.of("eidos:ui_chime"));
+ *
+ * // Pick up newly added files without a restart (newest first, skipping already registered ids).
+ * eidos.sfx().loadNew();
  * }</pre>
  */
+@ApiStatus.Experimental
 package me.stella.eidos.effects.sfx;
+
+import org.jetbrains.annotations.ApiStatus;

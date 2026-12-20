@@ -186,7 +186,10 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
     private record CoalescedEntry(List<Object> chunks, int estimatedBytes) {
     }
 
-    private record ScanCandidate(SfxId id, String relativePath, Path file) {
+    private record ScanCandidate(SfxId id, String relativePath, Path file, long lastModifiedMillis, long fileSize) {
+    }
+
+    private record FileStamp(long size, long lastModifiedMillis) {
     }
 
     private record CompileOutcome(
@@ -225,15 +228,21 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
     private final SfxConfig config;
     private final @Nullable Path sharedDirectory;
     private final @Nullable VanillaSoundDictionary dictionary;
+    private final @Nullable CompiledSfxCache compiledCache;
+    private final List<Path> excludedScanDirs;
     private final LongSupplier clockMillis;
     private final Semaphore compilationGate;
 
     private final ConcurrentHashMap<Long, ActivePlayback> activePlaybacks = new ConcurrentHashMap<>();
     private final AtomicLong nextPlaybackId = new AtomicLong(1L);
     private final ConcurrentHashMap<UUID, LiveVoiceTracker> liveVoices = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<SfxId, CompletableFuture<CompileOutcome>> inFlightDynamic = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<SfxId, FileStamp> failedDynamicStamps = new ConcurrentHashMap<>();
     private final AtomicBoolean drainScheduled = new AtomicBoolean(false);
+    private final AtomicBoolean dynamicPollInFlight = new AtomicBoolean(false);
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final AtomicSlot<TaskHandle<?>> fallbackTask = AtomicSlot.empty();
+    private final AtomicSlot<TaskHandle<?>> dynamicPollTask = AtomicSlot.empty();
     private final Object tickLock = new Object();
     private final Object liveVoicesLock = new Object();
 
@@ -298,6 +307,22 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
                                @Nullable VanillaSoundDictionary dictionary,
                                LongSupplier clockMillis,
                                boolean startScheduler) {
+        this(bridge, spatialIndex, executor, trafficShaper, logger, registry, config, sharedDirectory,
+                dictionary, defaultCompiledCache(sharedDirectory, config, logger), clockMillis, startScheduler);
+    }
+
+    public PacketSfxDispatcher(PlatformBridge bridge,
+                               PlayerSpatialIndex spatialIndex,
+                               EngineExecutor executor,
+                               ConnectionTrafficShaper trafficShaper,
+                               Logger logger,
+                               SfxRegistry registry,
+                               SfxConfig config,
+                               @Nullable Path sharedDirectory,
+                               @Nullable VanillaSoundDictionary dictionary,
+                               @Nullable CompiledSfxCache compiledCache,
+                               LongSupplier clockMillis,
+                               boolean startScheduler) {
         this.bridge = Objects.requireNonNull(bridge, "bridge cannot be null");
         this.spatialIndex = Objects.requireNonNull(spatialIndex, "spatialIndex cannot be null");
         this.executor = Objects.requireNonNull(executor, "executor cannot be null");
@@ -307,6 +332,8 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
         this.config = Objects.requireNonNull(config, "config cannot be null");
         this.sharedDirectory = sharedDirectory;
         this.dictionary = dictionary;
+        this.compiledCache = compiledCache;
+        this.excludedScanDirs = buildExcludedDirs(dictionary, compiledCache);
         this.clockMillis = Objects.requireNonNull(clockMillis, "clockMillis cannot be null");
         this.lastIdleCheckMillis = this.clockMillis.getAsLong();
         this.compilationGate = new Semaphore(this.config.maxConcurrentCompilations());
@@ -315,13 +342,57 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
         }
     }
 
+    private static @Nullable CompiledSfxCache defaultCompiledCache(@Nullable Path sharedDirectory,
+                                                                   SfxConfig config,
+                                                                   Logger logger) {
+        if (sharedDirectory == null || !config.cacheEnabled()) {
+            return null;
+        }
+        return new CompiledSfxCache(
+                sharedDirectory.resolve("cache").resolve("compiled"),
+                true,
+                config.cacheMaxEntries(),
+                config.cacheMaxBytes(),
+                logger
+        );
+    }
+
+    private static List<Path> buildExcludedDirs(@Nullable VanillaSoundDictionary dictionary,
+                                                @Nullable CompiledSfxCache compiledCache) {
+        List<Path> excluded = new ArrayList<>(2);
+        if (compiledCache != null && compiledCache.cacheDirectory() != null) {
+            Path dir = compiledCache.cacheDirectory().toAbsolutePath().normalize();
+            excluded.add(dir);
+            Path parent = dir.getParent();
+            if (parent != null && "cache".equals(parent.getFileName() != null ? parent.getFileName().toString() : "")) {
+                excluded.add(parent);
+            }
+        }
+        if (dictionary != null && dictionary.bankStore() != null && dictionary.bankStore().bankPath() != null) {
+            Path bankParent = dictionary.bankStore().bankPath().getParent();
+            if (bankParent != null) {
+                Path norm = bankParent.toAbsolutePath().normalize();
+                if (!excluded.contains(norm)) {
+                    excluded.add(norm);
+                }
+            }
+        }
+        return List.copyOf(excluded);
+    }
+
     /** Engine-only accessor for the active version's lazy vanilla SFX dictionary. */
     @ApiStatus.Internal
     public @Nullable VanillaSoundDictionary dictionary() {
         return dictionary;
     }
 
-    /** Starts the 50 ms fallback scheduler unless tick-aligned drains are already active. */
+    /** Engine-only accessor for the compressed compiled-SFX disk cache. */
+    @ApiStatus.Internal
+    public @Nullable CompiledSfxCache compiledCache() {
+        return compiledCache;
+    }
+
+    /** Starts the 50 ms fallback scheduler and background dynamic directory poller. */
     public void start() {
         if (!running || !config.enabled() || !started.compareAndSet(false, true)) {
             return;
@@ -334,6 +405,37 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
                     this::scheduledFallbackTick
             ));
         }
+        if (config.dynamicLoadEnabled() && sharedDirectory != null) {
+            long interval = config.dynamicLoadPollIntervalMillis();
+            dynamicPollTask.provide(() -> executor.scheduleAtFixedRate(
+                    ExecutionMode.VIRTUAL,
+                    Duration.ofMillis(interval),
+                    Duration.ofMillis(interval),
+                    this::pollDynamicSharedDirectory
+            ));
+        }
+    }
+
+    private void pollDynamicSharedDirectory() {
+        if (!running || !config.enabled() || !config.dynamicLoadEnabled() || sharedDirectory == null) {
+            return;
+        }
+        if (!dynamicPollInFlight.compareAndSet(false, true)) {
+            return;
+        }
+        loadNewInternal(config.dynamicLoadDebounceMillis(), true)
+                .whenComplete((report, ex) -> {
+                    dynamicPollInFlight.set(false);
+                    if (ex != null) {
+                        if (!isCancelledOrRejected(ex) && running) {
+                            logger.log(Level.FINE, "[Eidos] Dynamic SFX scan failed.", ex);
+                        }
+                        return;
+                    }
+                    if (report != null && report.loaded() > 0) {
+                        logger.info("[Eidos] Dynamically loaded " + report.loaded() + " new SFX.");
+                    }
+                });
     }
 
     /** Routes tick advancement through Paper's tick-end callback and cancels any fallback timer. */
@@ -416,14 +518,39 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
         if (!running || !config.enabled() || sharedDirectory == null) {
             return CompletableFuture.completedFuture(SfxLoadReport.empty());
         }
+        failedDynamicStamps.clear();
         SfxRegistry.LoadToken token = registry.beginRuntimeLoad();
-        return scanAndCompileDirectory(SfxId.SHARED_NAMESPACE, sharedDirectory, token, true)
+        return scanAndCompileDirectory(SfxId.SHARED_NAMESPACE, sharedDirectory, token, true, false, 0L, false)
                 .whenComplete((ignored, ex) -> registry.endLoad(token))
                 .exceptionally(ex -> {
                     if (isCancelledOrRejected(ex) || !running || token.isCancelled()) {
                         return SfxLoadReport.empty();
                     }
                     logger.log(Level.WARNING, "[Eidos] Shared SFX reload failed.", ex);
+                    return SfxLoadReport.empty();
+                });
+    }
+
+    @Override
+    public CompletableFuture<SfxLoadReport> loadNew() {
+        if (!running || !config.enabled() || sharedDirectory == null) {
+            return CompletableFuture.completedFuture(SfxLoadReport.empty());
+        }
+        return loadNewInternal(0L, false);
+    }
+
+    private CompletableFuture<SfxLoadReport> loadNewInternal(long debounceMillis, boolean respectFailureBackoff) {
+        if (!running || !config.enabled() || sharedDirectory == null) {
+            return CompletableFuture.completedFuture(SfxLoadReport.empty());
+        }
+        SfxRegistry.LoadToken token = registry.beginLoad(ScopeId.RUNTIME);
+        return scanAndCompileDirectory(SfxId.SHARED_NAMESPACE, sharedDirectory, token, false, true, debounceMillis, respectFailureBackoff)
+                .whenComplete((ignored, ex) -> registry.endLoad(token))
+                .exceptionally(ex -> {
+                    if (isCancelledOrRejected(ex) || !running || token.isCancelled()) {
+                        return SfxLoadReport.empty();
+                    }
+                    logger.log(Level.WARNING, "[Eidos] Dynamic SFX load failed.", ex);
                     return SfxLoadReport.empty();
                 });
     }
@@ -447,7 +574,30 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
             return CompletableFuture.completedFuture(SfxLoadReport.empty());
         }
 
-        return scanAndCompileDirectory(owner.name(), directory, token, false)
+        return scanAndCompileDirectory(owner.name(), directory, token, false, false, 0L, false)
+                .whenComplete((ignored, ex) -> registry.endLoad(token));
+    }
+
+    /** Scope-owned incremental load queueing only keys absent from the registry, newest files first. */
+    public CompletableFuture<SfxLoadReport> loadNew(ScopeId owner,
+                                                    BooleanSupplier scopeOpenCheck,
+                                                    Path directory) {
+        Objects.requireNonNull(owner, "owner cannot be null");
+        Objects.requireNonNull(scopeOpenCheck, "scopeOpenCheck cannot be null");
+        Objects.requireNonNull(directory, "directory cannot be null");
+
+        SfxRegistry.LoadToken token = registry.beginLoad(owner);
+        if (!scopeOpenCheck.getAsBoolean()) {
+            token.cancel();
+            registry.endLoad(token);
+            throw new IllegalStateException("Eidos scope '" + owner.name() + "' is closed");
+        }
+        if (!running || !config.enabled()) {
+            registry.endLoad(token);
+            return CompletableFuture.completedFuture(SfxLoadReport.empty());
+        }
+
+        return scanAndCompileDirectory(owner.name(), directory, token, false, true, 0L, false)
                 .whenComplete((ignored, ex) -> registry.endLoad(token));
     }
 
@@ -497,14 +647,18 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
     private CompletableFuture<SfxLoadReport> scanAndCompileDirectory(String namespace,
                                                                      Path directory,
                                                                      SfxRegistry.LoadToken token,
-                                                                     boolean replaceRuntime) {
+                                                                     boolean replaceRuntime,
+                                                                     boolean onlyMissingFromRegistry,
+                                                                     long debounceMillis,
+                                                                     boolean respectFailureBackoff) {
+        boolean isSharedDynamic = onlyMissingFromRegistry && ScopeId.RUNTIME.equals(token.owner());
         CompletableFuture<List<ScanCandidate>> scanFuture;
         try {
             scanFuture = executor.supply(ExecutionMode.VIRTUAL, () -> {
                 if (!running || token.isCancelled()) {
                     return List.<ScanCandidate>of();
                 }
-                return scanDirectory(namespace, directory);
+                return scanDirectory(namespace, directory, onlyMissingFromRegistry, debounceMillis, respectFailureBackoff);
             });
         } catch (RejectedExecutionException rejected) {
             token.cancel();
@@ -513,7 +667,7 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
 
         return scanFuture.thenCompose(candidates -> {
             if (!running || token.isCancelled()) {
-                if (replaceRuntime) {
+                if (replaceRuntime || isSharedDynamic) {
                     return CompletableFuture.completedFuture(SfxLoadReport.empty());
                 }
                 return CompletableFuture.failedFuture(new CancellationException("SFX directory load cancelled"));
@@ -527,45 +681,97 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
 
             List<CompletableFuture<CompileOutcome>> fileFutures = new ArrayList<>(candidates.size());
             for (ScanCandidate candidate : candidates) {
-                try {
-                    CompletableFuture<CompileOutcome> cf = executor.supply(ExecutionMode.VIRTUAL, () -> {
-                        if (!running || token.isCancelled()) {
-                            return new CompileOutcome(candidate.id(), candidate.relativePath(), null, null, true);
-                        }
-                        try {
-                            CompiledSfx compiled = compileOneFile(candidate.id(), candidate.file(), token);
-                            if (!replaceRuntime) {
-                                if (!running || token.isCancelled() || !registry.publish(token, compiled)) {
-                                    return new CompileOutcome(candidate.id(), candidate.relativePath(), null, null, true);
-                                }
-                            }
-                            return new CompileOutcome(candidate.id(), candidate.relativePath(), compiled, null, false);
-                        } catch (CancellationException cancelled) {
-                            return new CompileOutcome(candidate.id(), candidate.relativePath(), null, null, true);
-                        } catch (Throwable failure) {
-                            String msg = failure.getMessage() != null
-                                    ? failure.getMessage()
-                                    : failure.getClass().getSimpleName();
-                            return new CompileOutcome(candidate.id(), candidate.relativePath(), null, msg, false);
-                        }
-                    }).exceptionally(ex -> {
-                        if (isCancelledOrRejected(ex) || token.isCancelled() || !running) {
-                            return new CompileOutcome(candidate.id(), candidate.relativePath(), null, null, true);
-                        }
-                        Throwable cause = ex instanceof CompletionException && ex.getCause() != null ? ex.getCause() : ex;
-                        String msg = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
-                        return new CompileOutcome(candidate.id(), candidate.relativePath(), null, msg, false);
-                    });
-                    fileFutures.add(cf);
-                } catch (RejectedExecutionException rejected) {
-                    fileFutures.add(CompletableFuture.completedFuture(
-                            new CompileOutcome(candidate.id(), candidate.relativePath(), null, null, true)));
+                if (onlyMissingFromRegistry && registry.has(candidate.id())) {
+                    continue;
                 }
+                CompletableFuture<CompileOutcome> cf = isSharedDynamic
+                        ? submitSharedDynamicCandidate(candidate, token)
+                        : submitCandidate(candidate, token, replaceRuntime, onlyMissingFromRegistry);
+                fileFutures.add(cf);
+            }
+            if (fileFutures.isEmpty()) {
+                return CompletableFuture.completedFuture(SfxLoadReport.empty());
             }
 
             return CompletableFuture.allOf(fileFutures.toArray(CompletableFuture[]::new))
                     .thenApply(ignored -> assembleReport(fileFutures, token, replaceRuntime));
         });
+    }
+
+    private CompletableFuture<CompileOutcome> submitSharedDynamicCandidate(ScanCandidate candidate,
+                                                                           SfxRegistry.LoadToken token) {
+        CompletableFuture<CompileOutcome> placeholder = new CompletableFuture<>();
+        CompletableFuture<CompileOutcome> existing = inFlightDynamic.putIfAbsent(candidate.id(), placeholder);
+        if (existing != null) {
+            // Already compiling on another overlapping scan; skip duplicating work.
+            return CompletableFuture.completedFuture(
+                    new CompileOutcome(candidate.id(), candidate.relativePath(), null, null, true));
+        }
+        CompletableFuture<CompileOutcome> task = submitCandidate(candidate, token, false, true);
+        task.whenComplete((outcome, ex) -> {
+            inFlightDynamic.remove(candidate.id(), placeholder);
+            if (ex != null) {
+                placeholder.completeExceptionally(ex);
+                return;
+            }
+            if (outcome != null) {
+                if (outcome.compiled() != null) {
+                    failedDynamicStamps.remove(candidate.id());
+                } else if (!outcome.cancelled() && outcome.failureMessage() != null) {
+                    failedDynamicStamps.put(candidate.id(), new FileStamp(candidate.fileSize(), candidate.lastModifiedMillis()));
+                }
+            }
+            placeholder.complete(outcome);
+        });
+        return task;
+    }
+
+    private CompletableFuture<CompileOutcome> submitCandidate(ScanCandidate candidate,
+                                                              SfxRegistry.LoadToken token,
+                                                              boolean replaceRuntime,
+                                                              boolean onlyMissingFromRegistry) {
+        try {
+            return executor.supply(ExecutionMode.VIRTUAL, () -> {
+                if (!running || token.isCancelled()) {
+                    return new CompileOutcome(candidate.id(), candidate.relativePath(), null, null, true);
+                }
+                if (onlyMissingFromRegistry && registry.has(candidate.id())) {
+                    return new CompileOutcome(candidate.id(), candidate.relativePath(), null, null, true);
+                }
+                try {
+                    CompiledSfx compiled = compileOneFile(candidate.id(), candidate.file(), token);
+                    if (!replaceRuntime) {
+                        if (!running || token.isCancelled()) {
+                            return new CompileOutcome(candidate.id(), candidate.relativePath(), null, null, true);
+                        }
+                        boolean ok = onlyMissingFromRegistry
+                                ? registry.publishIfAbsent(token, compiled)
+                                : registry.publish(token, compiled);
+                        if (!ok) {
+                            return new CompileOutcome(candidate.id(), candidate.relativePath(), null, null, true);
+                        }
+                    }
+                    return new CompileOutcome(candidate.id(), candidate.relativePath(), compiled, null, false);
+                } catch (CancellationException cancelled) {
+                    return new CompileOutcome(candidate.id(), candidate.relativePath(), null, null, true);
+                } catch (Throwable failure) {
+                    String msg = failure.getMessage() != null
+                            ? failure.getMessage()
+                            : failure.getClass().getSimpleName();
+                    return new CompileOutcome(candidate.id(), candidate.relativePath(), null, msg, false);
+                }
+            }).exceptionally(ex -> {
+                if (isCancelledOrRejected(ex) || token.isCancelled() || !running) {
+                    return new CompileOutcome(candidate.id(), candidate.relativePath(), null, null, true);
+                }
+                Throwable cause = ex instanceof CompletionException && ex.getCause() != null ? ex.getCause() : ex;
+                String msg = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
+                return new CompileOutcome(candidate.id(), candidate.relativePath(), null, msg, false);
+            });
+        } catch (RejectedExecutionException rejected) {
+            return CompletableFuture.completedFuture(
+                    new CompileOutcome(candidate.id(), candidate.relativePath(), null, null, true));
+        }
     }
 
     private SfxLoadReport assembleReport(List<CompletableFuture<CompileOutcome>> fileFutures,
@@ -604,29 +810,49 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
         return new SfxLoadReport(loadedIds.size(), failures.size(), loadedIds, failures);
     }
 
-    private List<ScanCandidate> scanDirectory(String namespace, Path directory) throws IOException {
+    private List<ScanCandidate> scanDirectory(String namespace,
+                                              Path directory,
+                                              boolean onlyMissingFromRegistry,
+                                              long debounceMillis,
+                                              boolean respectFailureBackoff) throws IOException {
         if (!Files.isDirectory(directory)) {
             return List.of();
         }
         Path root = directory.toAbsolutePath().normalize();
+        long nowMillis = clockMillis.getAsLong();
         List<Path> files;
         try (Stream<Path> walk = Files.walk(root)) {
-            files = walk.filter(AudioFileDecoder::isSupportedFile).toList();
+            files = walk
+                    .filter(p -> !isExcludedPath(p))
+                    .filter(AudioFileDecoder::isSupportedFile)
+                    .toList();
         }
         if (files.isEmpty()) {
             return List.of();
         }
 
-        record RawCandidate(SfxId id, int extPriority, String relativePath, Path file) {
+        record RawCandidate(SfxId id, int extPriority, String relativePath, Path file,
+                            long lastModifiedMillis, long fileSize) {
         }
         List<RawCandidate> raw = new ArrayList<>(files.size());
         for (Path file : files) {
             Path normFile = file.toAbsolutePath().normalize();
             String rel = root.relativize(normFile).toString().replace('\\', '/');
             SfxId id = SfxId.fromRelativePath(namespace, root, normFile);
-            raw.add(new RawCandidate(id, AudioFileDecoder.extensionPriority(normFile), rel, normFile));
+            long mtime = 0L;
+            long size = 0L;
+            try {
+                mtime = Files.getLastModifiedTime(normFile).toMillis();
+            } catch (IOException ignored) {
+            }
+            try {
+                size = Files.size(normFile);
+            } catch (IOException ignored) {
+            }
+            raw.add(new RawCandidate(id, AudioFileDecoder.extensionPriority(normFile), rel, normFile, mtime, size));
         }
 
+        // Deduplicate colliding ids deterministically (.wav > .ogg > .mp3).
         raw.sort(Comparator.comparing(RawCandidate::id)
                 .thenComparingInt(RawCandidate::extPriority)
                 .thenComparing(RawCandidate::relativePath));
@@ -636,42 +862,106 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
         for (RawCandidate candidate : raw) {
             String prev = chosen.putIfAbsent(candidate.id(), candidate.relativePath());
             if (prev != null) {
-                logger.warning("[Eidos] SFX id collision for '" + candidate.id() + "': keeping '"
-                        + prev + "' and skipping '" + candidate.relativePath() + "'.");
+                if (!onlyMissingFromRegistry) {
+                    logger.warning("[Eidos] SFX id collision for '" + candidate.id() + "': keeping '"
+                            + prev + "' and skipping '" + candidate.relativePath() + "'.");
+                }
                 continue;
             }
-            deduped.add(new ScanCandidate(candidate.id(), candidate.relativePath(), candidate.file()));
+            if (onlyMissingFromRegistry && registry.has(candidate.id())) {
+                continue;
+            }
+            if (debounceMillis > 0L && candidate.lastModifiedMillis() > 0L
+                    && (nowMillis - candidate.lastModifiedMillis()) < debounceMillis) {
+                continue;
+            }
+            if (respectFailureBackoff) {
+                FileStamp priorFailure = failedDynamicStamps.get(candidate.id());
+                if (priorFailure != null
+                        && priorFailure.size() == candidate.fileSize()
+                        && priorFailure.lastModifiedMillis() == candidate.lastModifiedMillis()) {
+                    continue;
+                }
+            }
+            deduped.add(new ScanCandidate(
+                    candidate.id(), candidate.relativePath(), candidate.file(),
+                    candidate.lastModifiedMillis(), candidate.fileSize()));
         }
+
+        // Queue newest-modified files first, tie-broken deterministically by id and relative path.
+        deduped.sort(Comparator.comparingLong(ScanCandidate::lastModifiedMillis).reversed()
+                .thenComparing(ScanCandidate::id)
+                .thenComparing(ScanCandidate::relativePath));
         return deduped;
     }
 
+    private boolean isExcludedPath(Path path) {
+        if (excludedScanDirs.isEmpty()) {
+            return false;
+        }
+        Path norm = path.toAbsolutePath().normalize();
+        for (Path excluded : excludedScanDirs) {
+            if (norm.startsWith(excluded)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private CompiledSfx compileOneFile(SfxId id, Path file, SfxRegistry.LoadToken token) throws IOException {
-        try {
-            compilationGate.acquire();
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            throw new CancellationException("SFX compilation interrupted");
+        BooleanSupplier cancelled = () -> !running || token.isCancelled();
+        if (cancelled.getAsBoolean()) {
+            throw new CancellationException("SFX compilation cancelled");
+        }
+        if (!Files.isRegularFile(file)) {
+            throw new IOException("Audio file does not exist: " + file);
+        }
+        long size = Files.size(file);
+        if (size <= 0L) {
+            throw new IOException("Audio file is empty: " + file.getFileName());
+        }
+        if (size > config.maxFileBytes()) {
+            throw new IOException("Audio file exceeds maxFileBytes (" + size + " > " + config.maxFileBytes() + ")");
+        }
+        byte[] bytes = Files.readAllBytes(file);
+        if (cancelled.getAsBoolean()) {
+            throw new CancellationException("SFX compilation cancelled");
+        }
+        String sha256 = AudioFileDecoder.sha256Hex(bytes);
+        boolean useDict = dictionary != null && config.dictionaryEnabled() && dictionary.ensureInitialized();
+        EsdxIndex dictIndex = useDict ? dictionary.index() : null;
+        String dictSha = dictIndex != null ? dictIndex.sha256() : "";
+        boolean bankComplete = useDict && dictionary.isBankComplete();
+        String cacheKey = CompiledSfxCache.computeKey(
+                sha256, config.compilationOptionsHash(), dictSha, bankComplete);
+
+        // Cache hit bypasses decoding, FFT/OMP compilation, and the CPU compilation gate.
+        if (compiledCache != null && compiledCache.isEnabled()) {
+            CompiledSfx cached = compiledCache.get(cacheKey, id, SfxInstrumentPalette.vanillaHybrid());
+            if (cached != null) {
+                return cached;
+            }
+        }
+
+        boolean waitedForGate = !compilationGate.tryAcquire();
+        if (waitedForGate) {
+            try {
+                compilationGate.acquire();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new CancellationException("SFX compilation interrupted");
+            }
         }
         try {
-            BooleanSupplier cancelled = () -> !running || token.isCancelled();
             if (cancelled.getAsBoolean()) {
                 throw new CancellationException("SFX compilation cancelled");
             }
-            if (!Files.isRegularFile(file)) {
-                throw new IOException("Audio file does not exist: " + file);
+            if (waitedForGate && compiledCache != null && compiledCache.isEnabled()) {
+                CompiledSfx cached = compiledCache.get(cacheKey, id, SfxInstrumentPalette.vanillaHybrid());
+                if (cached != null) {
+                    return cached;
+                }
             }
-            long size = Files.size(file);
-            if (size <= 0L) {
-                throw new IOException("Audio file is empty: " + file.getFileName());
-            }
-            if (size > config.maxFileBytes()) {
-                throw new IOException("Audio file exceeds maxFileBytes (" + size + " > " + config.maxFileBytes() + ")");
-            }
-            byte[] bytes = Files.readAllBytes(file);
-            if (cancelled.getAsBoolean()) {
-                throw new CancellationException("SFX compilation cancelled");
-            }
-            String sha256 = AudioFileDecoder.sha256Hex(bytes);
             PcmAudio pcm = AudioFileDecoder.decodeBytes(
                     bytes,
                     file.getFileName().toString(),
@@ -679,24 +969,13 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
                     cancelled,
                     logger
             );
-            if (dictionary != null && config.dictionaryEnabled() && dictionary.ensureInitialized()) {
-                return DictionarySfxCompiler.compile(
-                        id,
-                        pcm,
-                        sha256,
-                        config,
-                        dictionary,
-                        cancelled
-                );
+            CompiledSfx compiled = useDict
+                    ? DictionarySfxCompiler.compile(id, pcm, sha256, config, dictionary, cancelled)
+                    : FourierSfxCompiler.compile(id, pcm, sha256, config, SfxInstrumentPalette.vanillaHybrid(), cancelled);
+            if (compiledCache != null && compiledCache.isEnabled() && !cancelled.getAsBoolean()) {
+                compiledCache.put(cacheKey, compiled);
             }
-            return FourierSfxCompiler.compile(
-                    id,
-                    pcm,
-                    sha256,
-                    config,
-                    SfxInstrumentPalette.vanillaHybrid(),
-                    cancelled
-            );
+            return compiled;
         } finally {
             compilationGate.release();
         }
@@ -1429,6 +1708,9 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
         running = false;
         tickAligned = false;
         fallbackTask.cleanupAndClear(TaskHandle::cancel);
+        dynamicPollTask.cleanupAndClear(TaskHandle::cancel);
+        inFlightDynamic.clear();
+        failedDynamicStamps.clear();
         activePlaybacks.clear();
         synchronized (liveVoicesLock) {
             liveVoices.clear();

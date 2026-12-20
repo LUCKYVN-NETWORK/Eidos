@@ -1,5 +1,7 @@
 package me.stella.eidos.effects.sfx;
 
+import org.jetbrains.annotations.ApiStatus;
+
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Objects;
@@ -15,6 +17,7 @@ import java.util.Objects;
  * @param namespace lowercase namespace matching {@code [a-z0-9_.-]+}
  * @param path      lowercase slash-separated path matching {@code [a-z0-9_./-]+}
  */
+@ApiStatus.Experimental
 public record SfxId(String namespace, String path) implements Comparable<SfxId> {
 
     /** Namespace reserved for sequences loaded from Eidos's shared directory. */

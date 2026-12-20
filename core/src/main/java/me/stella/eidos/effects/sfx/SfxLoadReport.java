@@ -1,5 +1,7 @@
 package me.stella.eidos.effects.sfx;
 
+import org.jetbrains.annotations.ApiStatus;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -12,6 +14,7 @@ import java.util.Objects;
  * @param loadedIds identifiers registered by this load operation, in deterministic order
  * @param failures  relative file paths mapped to failure descriptions
  */
+@ApiStatus.Experimental
 public record SfxLoadReport(
         int loaded,
         int failed,

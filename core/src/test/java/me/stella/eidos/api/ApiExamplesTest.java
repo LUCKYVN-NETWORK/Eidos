@@ -356,6 +356,7 @@ class ApiExamplesTest {
         EidosScope scope = eidos.scope(plugin);
 
         // Load audio files asynchronously into this plugin's namespace (auto-unregistered on disable).
+        // Call eidos.sfx().loadNew() or scope.sfx().loadNew(sfxDir) to pick up newly added files at runtime.
         return scope.sfx().loadDirectory(sfxDir).thenCompose(report -> {
             SfxId slashId = scope.sfx().id("sword_slash");
             if (eidos.sfx().has(slashId)) {

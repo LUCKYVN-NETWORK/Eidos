@@ -137,6 +137,37 @@ public final class SfxRegistry {
         return true;
     }
 
+    /**
+     * Publishes {@code compiled} under {@code token}'s owner only when its id is not already registered,
+     * using claim-then-check ordering against concurrent cancellation.
+     *
+     * @return {@code true} if the sequence was newly published under {@code token}
+     */
+    public boolean publishIfAbsent(LoadToken token, CompiledSfx compiled) {
+        Objects.requireNonNull(token, "token cannot be null");
+        Objects.requireNonNull(compiled, "compiled cannot be null");
+        if (token.isCancelled()) {
+            return false;
+        }
+        RegisteredSfx candidate = new RegisteredSfx(token.owner(), compiled, token.generation());
+        RegisteredSfx[] published = {null};
+        entries.compute(compiled.id(), (id, existing) -> {
+            if (existing != null || token.isCancelled()) {
+                return existing;
+            }
+            published[0] = candidate;
+            return candidate;
+        });
+        if (published[0] == null) {
+            return false;
+        }
+        if (token.isCancelled()) {
+            entries.remove(compiled.id(), candidate);
+            return false;
+        }
+        return true;
+    }
+
     /** Unregisters {@code id} only if it is currently owned by {@code owner}. */
     public boolean unregister(SfxId id, ScopeId owner) {
         Objects.requireNonNull(id, "id cannot be null");

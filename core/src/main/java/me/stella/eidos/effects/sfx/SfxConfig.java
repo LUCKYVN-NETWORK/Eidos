@@ -4,6 +4,7 @@ import me.stella.eidos.effects.sfx.dictionary.ClientSoundMirror;
 import me.stella.eidos.effects.sfx.dictionary.WaveBankStore;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
+import org.jetbrains.annotations.ApiStatus;
 
 import java.util.Locale;
 import java.util.Objects;
@@ -13,7 +14,10 @@ import java.util.Objects;
  * <p>
  * Out-of-range values are clamped so misconfigured files degrade safely rather than exhausting memory or
  * saturating client OpenAL voices.
+ * <p>
+ * <b>Experimental:</b> synthesized SFX options and defaults may change in future releases.
  */
+@ApiStatus.Experimental
 public final class SfxConfig {
 
     public static final boolean DEFAULT_ENABLED = true;
@@ -40,6 +44,13 @@ public final class SfxConfig {
     public static final int DEFAULT_IDLE_EVICT_SECONDS = 60;
     public static final ClientSoundMirror.ResampleMode DEFAULT_RESAMPLE_MODE = ClientSoundMirror.ResampleMode.KAISER_SINC;
 
+    public static final boolean DEFAULT_CACHE_ENABLED = true;
+    public static final int DEFAULT_CACHE_MAX_ENTRIES = 2048;
+    public static final int DEFAULT_CACHE_MAX_MB = 64;
+    public static final boolean DEFAULT_DYNAMIC_LOAD_ENABLED = true;
+    public static final long DEFAULT_DYNAMIC_LOAD_POLL_INTERVAL_MILLIS = 2_000L;
+    public static final long DEFAULT_DYNAMIC_LOAD_DEBOUNCE_MILLIS = 500L;
+
     private final boolean enabled;
     private final String directory;
     private final int maxActivePlaybacks;
@@ -63,6 +74,13 @@ public final class SfxConfig {
     private final int l2CacheMb;
     private final int idleEvictSeconds;
     private final ClientSoundMirror.ResampleMode resampleMode;
+
+    private final boolean cacheEnabled;
+    private final int cacheMaxEntries;
+    private final int cacheMaxMb;
+    private final boolean dynamicLoadEnabled;
+    private final long dynamicLoadPollIntervalMillis;
+    private final long dynamicLoadDebounceMillis;
 
     private SfxConfig(Builder builder) {
         this.enabled = builder.enabled;
@@ -93,6 +111,13 @@ public final class SfxConfig {
         this.l2CacheMb = clamp(builder.l2CacheMb, 0, 512);
         this.idleEvictSeconds = clamp(builder.idleEvictSeconds, 5, 3600);
         this.resampleMode = Objects.requireNonNull(builder.resampleMode, "resampleMode");
+
+        this.cacheEnabled = builder.cacheEnabled;
+        this.cacheMaxEntries = clamp(builder.cacheMaxEntries, 16, 100_000);
+        this.cacheMaxMb = clamp(builder.cacheMaxMb, 1, 2048);
+        this.dynamicLoadEnabled = builder.dynamicLoadEnabled;
+        this.dynamicLoadPollIntervalMillis = Math.max(250L, Math.min(300_000L, builder.dynamicLoadPollIntervalMillis));
+        this.dynamicLoadDebounceMillis = Math.max(0L, Math.min(30_000L, builder.dynamicLoadDebounceMillis));
     }
 
     private static int clamp(int value, int min, int max) {
@@ -149,6 +174,20 @@ public final class SfxConfig {
                     .l2CacheMb(dict.getInt("l2-cache-mb", DEFAULT_L2_CACHE_MB))
                     .idleEvictSeconds(dict.getInt("idle-evict-seconds", DEFAULT_IDLE_EVICT_SECONDS))
                     .resampleMode(parseResampleMode(dict.getString("resample-mode")));
+        }
+
+        ConfigurationSection cache = section.getConfigurationSection("cache");
+        if (cache != null) {
+            b.cacheEnabled(cache.getBoolean("enabled", DEFAULT_CACHE_ENABLED))
+                    .cacheMaxEntries(cache.getInt("max-entries", DEFAULT_CACHE_MAX_ENTRIES))
+                    .cacheMaxMb(cache.getInt("max-mb", DEFAULT_CACHE_MAX_MB));
+        }
+
+        ConfigurationSection dynamicLoad = section.getConfigurationSection("dynamic-load");
+        if (dynamicLoad != null) {
+            b.dynamicLoadEnabled(dynamicLoad.getBoolean("enabled", DEFAULT_DYNAMIC_LOAD_ENABLED))
+                    .dynamicLoadPollIntervalMillis(dynamicLoad.getLong("poll-interval-millis", DEFAULT_DYNAMIC_LOAD_POLL_INTERVAL_MILLIS))
+                    .dynamicLoadDebounceMillis(dynamicLoad.getLong("debounce-millis", DEFAULT_DYNAMIC_LOAD_DEBOUNCE_MILLIS));
         }
         return b.build();
     }
@@ -285,6 +324,36 @@ public final class SfxConfig {
         return resampleMode;
     }
 
+    /** @return whether compiled SFX sequences are persisted in the compressed disk cache */
+    public boolean cacheEnabled() {
+        return cacheEnabled;
+    }
+
+    /** @return maximum number of entries retained in the compiled SFX disk cache */
+    public int cacheMaxEntries() {
+        return cacheMaxEntries;
+    }
+
+    /** @return maximum disk budget in bytes for the compiled SFX cache */
+    public long cacheMaxBytes() {
+        return (long) cacheMaxMb * 1024L * 1024L;
+    }
+
+    /** @return whether background polling automatically compiles and registers new shared audio files */
+    public boolean dynamicLoadEnabled() {
+        return dynamicLoadEnabled;
+    }
+
+    /** @return interval between background scans of the shared SFX folder in milliseconds */
+    public long dynamicLoadPollIntervalMillis() {
+        return dynamicLoadPollIntervalMillis;
+    }
+
+    /** @return minimum quiet age in milliseconds before a newly written file is picked up by background polling */
+    public long dynamicLoadDebounceMillis() {
+        return dynamicLoadDebounceMillis;
+    }
+
     /**
      * Fingerprint of compilation-affecting parameters, used to track compiler compatibility.
      *
@@ -332,6 +401,12 @@ public final class SfxConfig {
                 && l2CacheMb == that.l2CacheMb
                 && idleEvictSeconds == that.idleEvictSeconds
                 && resampleMode == that.resampleMode
+                && cacheEnabled == that.cacheEnabled
+                && cacheMaxEntries == that.cacheMaxEntries
+                && cacheMaxMb == that.cacheMaxMb
+                && dynamicLoadEnabled == that.dynamicLoadEnabled
+                && dynamicLoadPollIntervalMillis == that.dynamicLoadPollIntervalMillis
+                && dynamicLoadDebounceMillis == that.dynamicLoadDebounceMillis
                 && directory.equals(that.directory)
                 && dictionaryCdnBaseUrl.equals(that.dictionaryCdnBaseUrl);
     }
@@ -343,7 +418,8 @@ public final class SfxConfig {
                 maxFileBytes, maxTonalVoicesPerTick, maxPercussiveVoicesPerTick, quantizeSemitones,
                 noiseFloorDb, transientSensitivity, dictionaryEnabled, fetchVanillaAudio,
                 dictionaryFetchMode, dictionaryCdnBaseUrl, subtitlePenalty, l1CacheMb, l2CacheMb,
-                idleEvictSeconds, resampleMode);
+                idleEvictSeconds, resampleMode, cacheEnabled, cacheMaxEntries, cacheMaxMb,
+                dynamicLoadEnabled, dynamicLoadPollIntervalMillis, dynamicLoadDebounceMillis);
     }
 
     /** Mutable builder for {@link SfxConfig}. */
@@ -371,6 +447,13 @@ public final class SfxConfig {
         private int l2CacheMb = DEFAULT_L2_CACHE_MB;
         private int idleEvictSeconds = DEFAULT_IDLE_EVICT_SECONDS;
         private ClientSoundMirror.ResampleMode resampleMode = DEFAULT_RESAMPLE_MODE;
+
+        private boolean cacheEnabled = DEFAULT_CACHE_ENABLED;
+        private int cacheMaxEntries = DEFAULT_CACHE_MAX_ENTRIES;
+        private int cacheMaxMb = DEFAULT_CACHE_MAX_MB;
+        private boolean dynamicLoadEnabled = DEFAULT_DYNAMIC_LOAD_ENABLED;
+        private long dynamicLoadPollIntervalMillis = DEFAULT_DYNAMIC_LOAD_POLL_INTERVAL_MILLIS;
+        private long dynamicLoadDebounceMillis = DEFAULT_DYNAMIC_LOAD_DEBOUNCE_MILLIS;
 
         private Builder() {
         }
@@ -482,6 +565,36 @@ public final class SfxConfig {
 
         public Builder resampleMode(ClientSoundMirror.ResampleMode resampleMode) {
             this.resampleMode = Objects.requireNonNull(resampleMode, "resampleMode cannot be null");
+            return this;
+        }
+
+        public Builder cacheEnabled(boolean cacheEnabled) {
+            this.cacheEnabled = cacheEnabled;
+            return this;
+        }
+
+        public Builder cacheMaxEntries(int cacheMaxEntries) {
+            this.cacheMaxEntries = cacheMaxEntries;
+            return this;
+        }
+
+        public Builder cacheMaxMb(int cacheMaxMb) {
+            this.cacheMaxMb = cacheMaxMb;
+            return this;
+        }
+
+        public Builder dynamicLoadEnabled(boolean dynamicLoadEnabled) {
+            this.dynamicLoadEnabled = dynamicLoadEnabled;
+            return this;
+        }
+
+        public Builder dynamicLoadPollIntervalMillis(long dynamicLoadPollIntervalMillis) {
+            this.dynamicLoadPollIntervalMillis = dynamicLoadPollIntervalMillis;
+            return this;
+        }
+
+        public Builder dynamicLoadDebounceMillis(long dynamicLoadDebounceMillis) {
+            this.dynamicLoadDebounceMillis = dynamicLoadDebounceMillis;
             return this;
         }
 
