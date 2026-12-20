@@ -3,6 +3,7 @@
 An `EidosScope` is a container for everything your plugin creates inside Eidos:
 * tasks scheduled on `scope.executor()`
 * virtual entities created with `scope.entities()`
+* synthesized SFX loaded and played with `scope.sfx()` *(experimental)*
 * component keys and providers registered with `scope.register(...)` / `scope.registerProvider(...)`
 * your own cleanup callbacks added with `scope.onClose(...)`
 
@@ -31,8 +32,9 @@ Eidos listens for Bukkit's `PluginDisableEvent`, which fires **right before** yo
 
 1. **Your `onClose` hooks run first** (most recently added runs first). While hooks are running, your executor still accepts tasks if a hook needs one.
 2. **Your scope's executor stops:** delayed and repeating tasks are cancelled, queued tasks are skipped, and Eidos waits briefly (up to 2 seconds) for any currently running task to finish.
-3. **Your scope's virtual entities are destroyed:** Eidos sends one grouped remove packet per affected player.
-4. **Your registered components are unregistered:** so if your plugin is reloaded, it can register the same component IDs again without a conflict.
+3. **Your scope's synthesized SFX stop:** in-flight compilations are cancelled, owned sequences are unregistered, and active playbacks stop emitting further frames.
+4. **Your scope's virtual entities are destroyed:** Eidos sends one grouped remove packet per affected player.
+5. **Your registered components are unregistered:** so if your plugin is reloaded, it can register the same component IDs again without a conflict.
 
 ### Important rule about `onDisable()`
 
@@ -51,6 +53,9 @@ Eidos listens for Bukkit's `PluginDisableEvent`, which fires **right before** yo
 | `scope.entities().destroyAll()` | Destroys all entities owned by this scope while **keeping the scope open** so you can create new ones. |
 | `scope.entities().transfer(entity, targetScope)` | Hands ownership of an entity to another plugin's scope. Closing the old scope will leave it alone; closing the new scope will destroy it. |
 | `scope.entities().adopt(entity)` | Claims an entity owned by Eidos itself (`ScopeId.RUNTIME`) for your scope. |
+| `scope.sfx().loadDirectory(dir)` | Loads all supported audio files in `dir` asynchronously into this scope's namespace (experimental). |
+| `scope.sfx().loadNew(dir)` | Scans `dir` newest-first and compiles only keys not already registered (experimental). |
+| `scope.sfx().count()` | Returns how many synthesized SFX sequences this scope currently owns. |
 
 Example of handing an entity over to another plugin:
 

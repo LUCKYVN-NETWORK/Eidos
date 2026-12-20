@@ -7,7 +7,7 @@
 **Eidos** is the shared toolkit behind LuckyVN's Paper and Leaf plugins. It gives every plugin one simple way to show fake (packet-only) entities, play sounds and particles without touching the main server thread, run tasks on the right thread, and keep player connections smooth during busy scenes.
 
 > [!IMPORTANT]
-> **Eidos is in beta.** The public API and configuration are stabilizing, though small adjustments may land before a stable release. Test updates on a test server before rolling them out to players.
+> **Eidos `2026.12` is in beta.** The public API and configuration are stabilizing, though small adjustments may land before a stable release. Test updates on a test server before rolling them out to players.
 
 ## Requirements at a Glance
 
@@ -29,6 +29,7 @@ These pages start simple and build up gradually. Read them in order if you are n
 | **Start** | [Scopes & Reloading](Scopes-and-Reloading) | How Eidos tracks what your plugin owns and cleans it up automatically on reload |
 | **Everyday** | [Virtual Entities](Virtual-Entities) | Armor stands, text/block/item displays, and dropped items without server tick cost |
 | **Everyday** | [Sounds & Particles](Sounds-and-Particles) | Play area and player-targeted effects safely from any thread |
+| **Experimental** | [Synthesized SFX](Synthesized-SFX) | Compile `.wav`, `.ogg`, and `.mp3` files into vanilla sound sequences with dynamic loading and `.esfx` caching |
 | **Everyday** | [Running Tasks & Lanes](Running-Tasks-and-Lanes) | Run work on the main thread, worker pool, or virtual threads and hop cleanly between them |
 | **Everyday** | [Player Positions & Components](Player-Positions-and-Components) | Look up where players are from any thread, and register shared component keys |
 | **Deeper** | [Packet Frames & Performance](Packet-Frames-and-Performance) | Group entity updates and particles into one send per player, and avoid common bottlenecks |

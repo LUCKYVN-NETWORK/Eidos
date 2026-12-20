@@ -66,7 +66,7 @@ eidos.particles().dispenseTo(playerId, beacon);
 ```
 
 ### Particles with data and batches
-* For particles that require data (such as `REDSTONE` dust options or `BLOCK` data), attach it with `.withData(data)`.
+* For particles that require data (such as `DUST` (`Particle.DustOptions`) or `BLOCK` (`BlockData`)), attach it with `.withData(data)`.
 * To send several particle bursts together as one unit per player, use `dispenseBatch(location, listOfRequests, range)` or `dispenseTo(players, listOfPositionedParticles)` with `PositionedParticle.at(location, request)`.
 
 ---
@@ -82,3 +82,6 @@ eidos.particles().dispenseTo(playerId, beacon);
   * Non-`CRITICAL` area sounds have a 50 ms per-sound cooldown and a ~20 sounds/second per-player budget; listeners farther than 80% of `range` hear `IMPORTANT` sounds as `AMBIENT`.
   * Targeted `dispenseTo` sounds bypass merging, cooldowns, and the 50 ms flush — they send right away on `execution.effect-mode`.
 * **How particles join frames:** If you call `eidos.particles()` while a [PacketFrame](Packet-Frames-and-Performance) is open on the same thread, those particles are bundled with the frame's entity updates when the frame closes. Otherwise they flush every 50 ms.
+
+> [!TIP]
+> Want to play custom `.wav`, `.ogg`, or `.mp3` files using vanilla sounds (no resource pack)? See the experimental [Synthesized SFX](Synthesized-SFX) guide.

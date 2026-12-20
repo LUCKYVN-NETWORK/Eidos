@@ -6,6 +6,7 @@
 ### Everyday Features
 * [Virtual Entities](Virtual-Entities)
 * [Sounds & Particles](Sounds-and-Particles)
+* [Synthesized SFX (Experimental)](Synthesized-SFX)
 * [Running Tasks & Lanes](Running-Tasks-and-Lanes)
 * [Player Positions & Components](Player-Positions-and-Components)
 

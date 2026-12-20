@@ -9,7 +9,7 @@
     <a href="https://adoptium.net/"><img src="https://img.shields.io/badge/Java-21%2B-6366f1?style=for-the-badge&logo=openjdk&logoColor=white" alt="Java 21+" /></a>
     <a href="https://maven.apache.org/"><img src="https://img.shields.io/badge/Maven-3.9%2B-c71a36?style=for-the-badge&logo=maven&logoColor=white" alt="Maven 3.9+" /></a>
     <a href="https://papermc.io/"><img src="https://img.shields.io/badge/Platform-Paper%20%7C%20Leaf-16a34a?style=for-the-badge" alt="Platform Paper | Leaf" /></a>
-    <img src="https://img.shields.io/badge/Status-Beta-0ea5e9?style=for-the-badge" alt="Status: Beta" />
+    <img src="https://img.shields.io/badge/Version-2026.12%20Beta-0ea5e9?style=for-the-badge" alt="Version 2026.12 Beta" />
   </p>
 
   <p>
@@ -50,7 +50,7 @@
   <tr>
     <td width="50%" valign="top">
       <h3>&#128266; Sounds &amp; Particles</h3>
-      <p>Sounds and particles are sent as packets from any thread. Particles sent together with entity updates can share one bundle per player, so a busy scene costs each connection a single send. Sound spam is capped and spread out: distant and ambient sounds are the first to give way when things get busy, and critical sounds always get through.</p>
+      <p>Sounds and particles are sent as packets from any thread. Particles sent together with entity updates can share one bundle per player, so a busy scene costs each connection a single send. Sound spam is capped and spread out: distant and ambient sounds are the first to give way when things get busy, and critical sounds always get through. An experimental synthesized SFX module also compiles <code>.wav</code>, <code>.ogg</code>, and <code>.mp3</code> files into vanilla sound sequences at runtime with dynamic loading and a compressed <code>.esfx</code> compute cache.</p>
     </td>
     <td width="50%" valign="top">
       <h3>&#128246; Gentle on Connections</h3>
@@ -79,18 +79,18 @@ You need JDK 21+, Maven 3.9+, and the Mojang-mapped Paper/Leaf server jars for 1
 mvn -B -Dcook.skip=true clean test package
 ```
 
-This runs the 445-test offline suite across `core`, `nms/common`, `nms/v1_21_4`, and `nms/v1_21_11`, and produces the plugin at **`global/target/Eidos.jar`**. Drop `-Dcook.skip=true` to extract the server jars first (or add `-Dcook.testlibs=true` to unpack per-version server test libraries from `libs/dist-server/`), and pass `-Deidos.nms.1_21_4=...` or `-Deidos.nms.1_21_11=...` to use jars stored elsewhere.
+This runs the 447-test offline suite across `core`, `nms/common`, `nms/v1_21_4`, and `nms/v1_21_11`, and produces the plugin at **`global/target/Eidos.jar`**. Drop `-Dcook.skip=true` to extract the server jars first (or add `-Dcook.testlibs=true` to unpack per-version server test libraries from `libs/dist-server/`), and pass `-Deidos.nms.1_21_4=...` or `-Deidos.nms.1_21_11=...` to use jars stored elsewhere.
 
 ### Verified Compatibility
 
-Both **Paper `1.21.4`** and **Leaf `1.21.11`** are verified by the automated test suite (`445` tests across core, common, and both version adapters) and live multi-bot server runs (all 5 virtual entity types, `PacketFrame` + particles + sounds, PlugMan reload & guard, and 20-bot / 200-entity movement, teleport, and metadata churn — with zero kicks, zero errors, and zero leaked viewer state on disconnect).
+Both **Paper `1.21.4`** and **Leaf `1.21.11`** are verified by the automated test suite (`447` tests across core, common, and both version adapters) and live multi-bot server runs (all 5 virtual entity types, `PacketFrame` + particles + sounds, PlugMan reload & guard, and 20-bot / 200-entity movement, teleport, and metadata churn — with zero kicks, zero errors, and zero leaked viewer state on disconnect).
 
 ---
 
 ## Using Eidos in a Plugin
 
 > [!TIP]
-> New to Eidos? Read the [Eidos Wiki](https://github.com/LUCKYVN-NETWORK/Eidos/wiki) for beginner-friendly tutorials covering scopes, virtual entities, sounds, particles, task lanes, and server setup.
+> New to Eidos? Read the [Eidos Wiki](https://github.com/LUCKYVN-NETWORK/Eidos/wiki) for beginner-friendly tutorials covering scopes, virtual entities, sounds, particles, [synthesized SFX (experimental)](https://github.com/LUCKYVN-NETWORK/Eidos/wiki/Synthesized-SFX), task lanes, and server setup.
 
 ### As a shared plugin (recommended)
 
@@ -186,6 +186,16 @@ CompletableFuture<Integer> heard = eidos.sounds().dispenseTo(
 // 6. Transfer ownership to another plugin, or clear this scope's entities without closing it
 scope.entities().transfer(label, eidos.scope(otherPlugin));
 scope.entities().destroyAll();
+
+// 7. Experimental: load and play synthesized SFX (.wav, .ogg Vorbis, .mp3) with dynamic runtime loading
+//    and compressed .esfx caching.
+scope.sfx().loadNew(sfxDir).thenAccept(report -> {
+    SfxId slashId = scope.sfx().id("combat/sword_slash");
+    if (eidos.sfx().has(slashId)) {
+        scope.sfx().dispenseTo(playerId, SfxRequest.of(slashId).withVolume(0.9f));
+    }
+});
+eidos.sfx().loadNew();   // Shared plugins/Eidos/sfx/: scans newest-first, skips registered ids
 ```
 
 Null arguments throw `NullPointerException`, display-specific setters (`setText`, `setTextAppearance`, `setBlock`, `setItem`) require the matching display type (`IllegalStateException` otherwise), `setTeleportDuration` clamps to `0..59` ticks, malformed `blockData` falls back safely without crashing packet construction, unloaded worlds, offline players, null collection entries, or non-positive/`NaN` ranges are skipped silently, and `dispenseTo` futures return the number of players handed to delivery (not a delivery receipt under congestion).
@@ -210,6 +220,9 @@ The settings most servers change, from [config.yml](global/src/main/resources/co
 | `execution.async-threads` | `0` | Size of the worker pool. `0` picks it from the number of CPU cores; a number is kept between 2 and 32. |
 | `execution.effect-mode` | `VIRTUAL` | Which threads build and send sounds and particles: `SYNC`, `ASYNC` or `VIRTUAL`. |
 | `effects.sound.max-per-tick` | `500` | Most sounds sent per 50 ms across the server; quieter ones are dropped first beyond it. |
+| `effects.sfx.enabled` | `true` | Enables experimental synthesized SFX compilation and playback (`.wav`, `.ogg`, `.mp3`). |
+| `effects.sfx.cache.enabled` | `true` | Stores compiled SFX in compressed `.esfx` files under `plugins/Eidos/sfx/cache/compiled/`. |
+| `effects.sfx.dynamic-load.enabled` | `true` | Automatically polls `plugins/Eidos/sfx/` newest-first for new files at runtime without restarting. |
 | `network.max-bytes-per-viewer-per-tick` | `24576` | Bandwidth budget per player per tick, in bytes. |
 | `network.max-cosmetic-packets-per-viewer-per-tick` | `48` | Most particle and ambient-sound packets one player receives per tick. |
 | `network.max-bundle-packets` | `128` | Largest number of packets in one bundle; bigger bursts are split and paced. |

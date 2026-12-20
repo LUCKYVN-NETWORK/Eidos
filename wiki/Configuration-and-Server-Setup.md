@@ -41,6 +41,20 @@ These defaults work well for most Paper/Leaf servers, and only need tuning on ve
 
 ---
 
+## Synthesized SFX *(Experimental)*
+
+Eidos can compile `.wav`, `.ogg` (Vorbis), and `.mp3` files into vanilla sound sequences with dynamic runtime loading and a compressed `.esfx` disk cache. See [Synthesized SFX](Synthesized-SFX) for the full configuration reference and developer guide.
+
+| Setting | Default | What it controls |
+|---|---|---|
+| `effects.sfx.enabled` | `true` | Enables synthesized SFX loading and playback. |
+| `effects.sfx.directory` | `"sfx"` | Folder under `plugins/Eidos/` scanned for shared audio files. |
+| `effects.sfx.cache.enabled` | `true` | Stores compiled sequences in compressed `.esfx` files so unchanged audio compiles once. |
+| `effects.sfx.dynamic-load.enabled` | `true` | Automatically polls the shared folder newest-first for new files at runtime (no restart required). |
+| `effects.sfx.dictionary.enabled` | `true` | Uses the version-matched vanilla SFX dictionary (falls back to the note-block palette when unavailable). |
+
+---
+
 ## Upgrading an Existing Server
 
 * **Eidos never overwrites an existing `config.yml`** on startup.
