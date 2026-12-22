@@ -2,28 +2,34 @@
 
 **Eidos** is the shared Java 21 infrastructure library and Paper/Leaf plugin for the LuckyVN Minecraft network (`1.21.4` – `1.21.11+`).
 
+New here? [README.md](README.md) in this folder says which document answers what, and what is still open.
+
+| Section | Read it for |
+|---|---|
+| [1](#1-origin--key-decisions) | Why Eidos exists and the decisions everything else relies on |
+| [2](#2-module--package-structure) | Where code lives |
+| [3](#3-execution--concurrency-model) | Lanes, `LaneFlow`, main-thread queue, shutdown settlement |
+| [4](#4-plugin-scopes--reload-guard) | Ownership, close order, plugin reloads |
+| [5](#5-delivery-facts-frames-sounds-particles-hud-visibility) | What is actually sent to clients, and when |
+| [6](#6-entity-visibility--render-budget) | Who sees a virtual entity, and how changes are drained |
+| [7](#7-sfx-engine-experimental) | Turning audio files into vanilla sound sequences |
+| [8](#8-integration-instructions) | Using Eidos from a plugin |
+| [9](#9-known-limitations--compatibility-constraints) | Supported platforms |
+| [10](#10-component-based-data-layer) | What the data layer does and does not do yet |
+
 ---
 
-## 1. Phase 1 Audit Synthesis (Reference Repositories)
+## 1. Origin & Key Decisions
 
-Eidos consolidates and hardens systems previously duplicated across five sibling repositories:
+Eidos replaces systems that were duplicated across five sibling projects: **Folle** and **Creer**/**Sulfur** (Leaf, single module: three-lane scheduler, virtual armor stands and displays, sound and particle dispatchers, component storage), **Capybara** (multi-version `nms/v*` modules, `cook-nms`) and **EntityDisplay** (`core` without NMS, opaque packets, tick-scoped bundles). When a design here looks unusual, those are the implementations it was measured against.
 
-| Repository | Target & Build | Relevant Systems & Patterns |
-|---|---|---|
-| **Folle** | Leaf 1.21.4, single-module Maven | `ResilientScheduler` (3-lane), `PacketDistributor`, `PlayerPositionIndex`, `VirtualArmorStand` (1/4096 relative moves, pinned + view-capped culling), `FolleSoundDispatcher` / `FolleParticleProducer`, AST-patching component YAML store |
-| **Sulfur** | Leaf 1.21.11, single-module Maven | `VirtualArmorStand`, `VirtualDisplayEntity` (dirty coalescing + per-viewer hashes), `VirtualSoundDispatcher` / `VirtualParticleProducer`, `SulfurDataComponent` (`heavy` vs light partial hydration) |
-| **Creer** | Leaf 1.21.11, single-module Maven | `VirtualArmorStand`, `VirtualDisplayEntity`, `VirtualItem`, `CreerDataComponent`, atomic guild persistence |
-| **Capybara** | Paper/Folia 1.21.4 / 1.21.8 / 1.21.11, multi-module Maven | `cook-nms` Paperclip extractor, multi-version `nms/v*` modules, Folia-aware scheduling, isolated thread pools |
-| **EntityDisplay** | Paper/Leaf 1.21.4 / 1.21.11, multi-module Maven | `core` (zero NMS) ↔ `nms/v*` via opaque `Object` packets/handles, `PacketFrames` tick-scoped `ClientboundBundlePacket` coalescing, `ClientProtocolSupport` |
-
-### Key Improvements Over Reference Implementations
-1. **Version-Neutral `nms/common` (`ComposedPlatformBridge`)**: Packet sequencing, diffing and budgets are shared; packet construction lives in per-version facets compiled against each server jar (see `NMS_LAYERING.md`).
-2. **Range-Bounded Binding (`PlatformBridgeLoader`)**: Each bridge declares the server version keys it accepts (`1.21.4` exactly; `1.21.11` and later hotfixes); candidates are tried newest first after `verifyCompatibility()`, and servers outside every range fail at enable with the supported keys listed.
-3. **Chunk-Bucketed `PlayerSpatialIndex`**: Replaces `O(N)` full-player scans with 16x16 chunk-grid buckets (`O(local)`) and synchronizes snapshot updates so `seedPlayer`/`removePlayer` never race with periodic `SYNC` refreshes.
-4. **Collision-Free Entity IDs**: `VirtualEntityIdAllocator` delegates to NMS `Entity.ENTITY_COUNTER` via `PlatformBridge.nextEntityId()`.
-5. **Zero-Leak UUID Viewer Tracking**: All viewer sets store `UUID`s (never `Player` references) and `BukkitLifecycleBridge` cleans up entities, sound budgets, protocol gates, and pipelines on quit/world-change/respawn. Quit removes the player from the spatial index first, and `PacketFrameCoordinator.pipelineFor` only creates pipelines for viewers the index knows, so work still in flight at quit cannot recreate a departed viewer's pipeline.
-6. **Coalesced Render Budgets**: `setPosition`, `addViewer` and the other visibility changes only mark the affected viewers dirty. One drainer on `ASYNC` (no per-player timers) handles them: changes made on the main thread are drained once when the tick ends, so a loop within one tick is never split across drains, and requests from other threads start at most once per 50 ms. Each drain makes one pass inside one `PacketFrame`: it sends the removes owed to each viewer as one packet naming all ids, settles queued despawns, flushes changed entities, then re-ranks each dirty viewer, so ranking and packet building stay off the main thread and each viewer gets at most one bundle per drain. Shutdown sends owed and in-flight removes synchronously. Frames deliver in the order they close, which can differ from the order entity updates were built when several threads record, so each move and metadata update is stamped per viewer and checked on the viewer's pipeline at delivery: a stale update is dropped, a delta that lost its predecessor is replaced by an absolute position, an update from before a respawn is dropped and dropped metadata is sent again in full. A despawn that loses its race to a re-add keeps the entity on the client. Visibility follows vanilla entity tracking: an unpinned entity is shown to a viewer when it is within the entity's range horizontally and the viewer's client holds the chunk it is in, and it is removed the moment either stops holding (no exit margin). The range (`virtual-entities.render-range`, default `vanilla`) is the entity type's `entity-tracking-range` from `spigot.yml` (armor stand `other` 64, item `misc` 96, displays `display` 128; per world, then `world-settings.default`, then these defaults), at most the viewer's send view distance x 16 blocks, which is read with the player's position on the main thread. A number overrides it for every entity without the send-distance limit and `0` is unlimited (both non-vanilla); `VirtualEntity.setRenderRange` overrides the type range per entity and stays limited by the send distance. Pinned entities ignore range and chunk. The chunks a client holds come from Paper's `PlayerChunkLoadEvent` and `PlayerChunkUnloadEvent` (main thread: a concurrent set update and a dirty mark), are kept per viewer for one world, and are dropped on quit and world change; players online when Eidos starts are seeded with `Player#isChunkSent` over the chunks within their send view distance, and a viewer with no chunk information is never gated, so missed events hide nothing. `virtual-entities.client-view-limit` (default `0`: no cap) is the only non-vanilla filter left on by choice: with a positive value the nearest entities win, and an entity already desired for a viewer ranks at `0.826 x` its squared distance (about a 10% distance margin) so entities near the cutoff do not flip in and out; the cap hides entities that are in range. The spatial snapshot refreshes every 100 ms, and after each refresh, off the main thread, every viewer that is in another world or 2 blocks horizontally from where it was last ranked is marked dirty (compared with the last ranking, so a slow walk adds up); `setPositionFast` marks an entity's viewers once it is 2 blocks from its last-ranked position. A viewer is also re-ranked when it changes chunk or world and on a same-world teleport (seeded with the destination), so walking past still entities keeps the nearest set. Spawns re-check, after claiming the viewer, that the viewer is still logical and the entity not destroyed, so a concurrent remove, quit or destroy never leaves an entity on the client. Measured on Paper 1.21.4 with 20 clients and 200 orbiting entities: main-thread move cost per tick 213 ms to 0.69 ms (p50), MSPT 217 ms to 2.2 ms; still entities send 0 packets (`EntityBudgetBenchmarkTest`, `RenderBudgetStressTest`).
-7. **Bug Fixes**: Implements `createSoundPacketByKey` (`ResourceLocation` on `1.21.4`/`1.21.8`, `Identifier` on `1.21.11`), releases Netty buffers in `createPassengersPacket` (`try/finally { buf.release(); }`), bounds NMS caches (`1024`), uses atomic CAS in `AtomicSlot`, and emits `paperweight-mappings-namespace: mojang` in `MANIFEST.MF`.
+1. **Version-neutral `nms/common` (`ComposedPlatformBridge`)**: packet sequencing, diffing and budgets are shared; packet construction lives in per-version facets compiled against each server jar (see [NMS_LAYERING.md](NMS_LAYERING.md)).
+2. **Range-bounded binding (`PlatformBridgeLoader`)**: each bridge declares the server version keys it accepts (`1.21.4` exactly; `1.21.11` and later hotfixes); candidates are tried newest first after `verifyCompatibility()`, and servers outside every range fail at enable with the supported keys listed.
+3. **Chunk-bucketed `PlayerSpatialIndex`**: 16x16 chunk-grid buckets (`O(local)`) replace full-player scans, and snapshot updates are synchronized so `seedPlayer`/`removePlayer` never race with periodic `SYNC` refreshes.
+4. **Collision-free entity ids**: `VirtualEntityIdAllocator` delegates to NMS `Entity.ENTITY_COUNTER` via `PlatformBridge.nextEntityId()`.
+5. **UUID viewer tracking**: viewer sets store `UUID`s, never `Player` references, and `BukkitLifecycleBridge` cleans up entities, sound and SFX state, protocol gates and pipelines on quit, world change and respawn. Quit removes the player from the spatial index first, and `PacketFrameCoordinator.pipelineFor` only creates pipelines for viewers the index knows, so work still in flight at quit cannot recreate a departed viewer's pipeline.
+6. **Render budgets off the main thread**: visibility changes only mark viewers dirty and one shared drainer does the work (section 6).
+7. **Bounded native resources**: Netty buffers are released in `try/finally`, NMS caches are capped at `1024` entries, and `MANIFEST.MF` carries `paperweight-mappings-namespace: mojang`.
 
 ---
 
@@ -32,13 +38,15 @@ Eidos consolidates and hardens systems previously duplicated across five sibling
 ```text
 Eidos/
 ├── cook-nms/                  # Optional Paperclip/Leaper Mojang-mapped jar extractor
+├── cook-sfx/                  # Optional builder of the vanilla sound dictionary (vanilla.esdx); not shipped
 ├── core/                      # Zero-NMS, offline-testable engine & public APIs
 │   └── me.stella.eidos/
-│       ├── api/               # EidosService, EidosScope, ScopeEntities, ScopeId, EidosRuntime, EidosConfig
+│       ├── api/               # EidosService, EidosScope, ScopeEntities, ScopeSfx, ScopeId, EidosRuntime, EidosConfig
 │       ├── execution/{contract,engine,flow,primitive}
 │       ├── platform/{bridge,network,spatial,lifecycle}
 │       ├── runtime/{entity,model,tracking}
 │       ├── effects/{sound,particle,hud}
+│       ├── effects/sfx/       # SfxDispatcher, SfxRequest, SfxId, SfxConfig + {codec,dsp,dictionary,runtime}
 │       └── data/{contract,registry}
 ├── nms/
 │   ├── common/                # contract + compose + ComposedPlatformBridge (version-neutral; see NMS_LAYERING.md)
@@ -81,7 +89,7 @@ Eidos/
 
 ---
 
-## 3a. Plugin Scopes & Reload Guard
+## 4. Plugin Scopes & Reload Guard
 
 Paper disables a plugin as `PluginDisableEvent` → the plugin's `onDisable` → its class loader closes → its tasks are cancelled and listeners unregistered. Anything still running after `onDisable` returns fails ("zip file closed"). PlugManX `reload` is unload + load with a fresh class loader and does not reload dependents; `disable` then `enable`, and `restart`, cannot work because a disabled plugin cannot be re-enabled from its closed jar.
 
@@ -91,7 +99,7 @@ Paper disables a plugin as `PluginDisableEvent` → the plugin's `onDisable` →
 - **Ownership moves**: `adopt(entity)` takes an entity owned by `ScopeId.RUNTIME`; `transfer(entity, targetScope)` hands one this scope owns to another scope (for example another plugin's). Both are single compare-and-set owner changes (`transferOwner(from, to)`) and are the only ways ownership moves. Each uses claim-then-check: the owner changes first, then the target's state is checked; if the target was already closing, the claim is undone (and the entity destroyed if the source scope closed meanwhile), so an entity is owned by exactly one scope or destroyed, never by nobody.
 - **Scoped executor**: `ScopedExecutor` is a revocable view of the shared `EngineExecutor`; plugins see it as an `EidosExecutor`. It tracks its own scheduled handles and running-task count. `close(wait)` refuses new work, cancels delayed and periodic tasks, skips queued tasks that have not started (statuses fail with `RejectedExecutionException`), and waits for running ones. After close, `submit`/`schedule*` return an already-failed handle and `execute` throws `RejectedExecutionException`. The shared executor and other plugins' work are unaffected.
 - **Executor split**: `EidosExecutor` is the consumer contract (lanes, `submit`/`schedule*`, `start`/`fire`/`startAfter`, `switchLane`, `metrics`). `EngineExecutor` (`@ApiStatus.Internal`) adds `close`, `markShuttingDown`, `isClosed`, `reportUnhandled`, `tryExecute`; only the engine and the dispatchers hold it, while `ScopedExecutor` implements `EidosExecutor` directly with a private internal bridge for `LaneFlow` (`ConsumerSurfaceTest` verifies that neither `EidosExecutor` nor `ScopedExecutor` exposes `EngineExecutor` or `AutoCloseable`). `LaneFlow.startOn/fireOn/startAfter` are `@ApiStatus.Internal`; plugins use the `EidosExecutor` methods.
-- **Close order**: hooks, then executor, then entities, then components.
+- **Close order**: hooks, then executor, then SFX playbacks and sequences, then entities, then components.
   - Hooks (`onClose`, last registered first, failures logged and isolated) run first while the scope's executor still accepts work, so a hook may cancel or flush its own tasks. Hooks added after close started run at once on the caller.
   - The executor closes next so no task of the plugin can create entities or components after they are swept; the wait is 2 s and a warning is logged if tasks outlive it.
   - Entities despawn after that (one batched remove packet per viewer), then components unregister so the reloaded plugin can register the same ids.
@@ -109,7 +117,7 @@ Paper disables a plugin as `PluginDisableEvent` → the plugin's `onDisable` →
 
 ---
 
-## 3b. Delivery Facts (Frames, Sounds, Particles, HUD, Visibility)
+## 5. Delivery Facts (Frames, Sounds, Particles, HUD, Visibility)
 
 What Eidos actually sends, and when. These are the facts the public Javadoc and README rely on.
 
@@ -126,7 +134,116 @@ What Eidos actually sends, and when. These are the facts the public Javadoc and 
 
 ---
 
-## 4. Integration Instructions
+## 6. Entity Visibility & Render Budget
+
+**Rule.** Visibility follows vanilla entity tracking. An unpinned entity is shown to a viewer when it is within the entity's range horizontally **and** the viewer's client holds the chunk it is in. It is removed the moment either stops holding (no exit margin). Pinned entities ignore range and chunk.
+
+**Range.** `virtual-entities.render-range` (default `vanilla`) uses the entity type's `entity-tracking-range` from `spigot.yml` (armor stand `other` 64, item `misc` 96, displays `display` 128; per world, then `world-settings.default`, then these defaults), at most the viewer's send view distance x 16 blocks, which is read with the player's position on the main thread. A number overrides it for every entity without the send-distance limit and `0` is unlimited (both non-vanilla). `VirtualEntity.setRenderRange` overrides the type range per entity and stays limited by the send distance.
+
+**Chunks a client holds.** They come from Paper's `PlayerChunkLoadEvent` and `PlayerChunkUnloadEvent` (main thread: a concurrent set update and a dirty mark), are kept per viewer for one world, and are dropped on quit and world change. Players online when Eidos starts are seeded with `Player#isChunkSent` over the chunks within their send view distance. A viewer with no chunk information is never gated, so missed events hide nothing.
+
+**Optional cap.** `virtual-entities.client-view-limit` (default `0`: no cap) is non-vanilla: with a positive value the nearest entities win and entities in range can be hidden. An entity already desired for a viewer ranks at `0.826 x` its squared distance (about a 10% distance margin) so entities near the cutoff do not flip in and out.
+
+**Draining.**
+- `setPosition`, `addViewer` and the other visibility changes only mark the affected viewers dirty. One drainer on `ASYNC` (no per-player timers) handles them. Changes made on the main thread are drained once when the tick ends, so a loop within one tick is never split across drains; requests from other threads start at most once per 50 ms.
+- Each drain makes one pass inside one `PacketFrame`: it sends the removes owed to each viewer as one packet naming all ids, settles queued despawns, flushes changed entities, then re-ranks each dirty viewer. Each viewer gets at most one bundle per drain. Shutdown sends owed and in-flight removes synchronously.
+- The spatial snapshot refreshes every 100 ms. After each refresh, off the main thread, every viewer in another world or 2 blocks horizontally from where it was last ranked is marked dirty (compared with the last ranking, so a slow walk adds up). `setPositionFast` marks an entity's viewers once it is 2 blocks from its last-ranked position. A viewer is also re-ranked when it changes chunk or world and on a same-world teleport (seeded with the destination).
+
+**Ordering.** Frames deliver in the order they close, which can differ from the order entity updates were built when several threads record. Each move and metadata update is therefore stamped per viewer and checked on the viewer's pipeline at delivery:
+- a stale update is dropped, and a delta that lost its predecessor is replaced by an absolute position;
+- an update from before a respawn is dropped, and dropped metadata is sent again in full;
+- a despawn that loses its race to a re-add keeps the entity on the client;
+- spawns re-check, after claiming the viewer, that the viewer is still logical and the entity not destroyed, so a concurrent remove, quit or destroy never leaves an entity on the client.
+
+**Measured** on Paper 1.21.4 with 20 clients and 200 orbiting entities: main-thread move cost per tick 213 ms to 0.69 ms (p50), MSPT 217 ms to 2.2 ms; still entities send 0 packets (`EntityBudgetBenchmarkTest`, `RenderBudgetStressTest`).
+
+---
+
+## 7. SFX Engine (Experimental)
+
+`me.stella.eidos.effects.sfx` compiles a `.wav`, `.mp3` or Ogg Vorbis file into a sequence of vanilla sound events and plays it without a resource pack. What sounds good, what does not and which ideas were rejected is in [SFX_RESEARCH.md](SFX_RESEARCH.md); usage and all config keys are in the wiki page *Synthesized SFX*. This section covers how the shipped code works.
+
+### 7.1 Constraints everything follows from
+
+- The client clamps pitch to `[0.5, 2.0]`, and pitch is resampling speed: twice the pitch is half the duration.
+- Gain stops at `1.0`. Larger values only extend the audible radius (`16 * max(1, volume)` blocks for note blocks).
+- Sounds start on 50 ms ticks. A started sound cannot be stopped, faded or bent, so a held or gliding tone has to be retriggered, and each retrigger has its own attack.
+- The client has about 247 sound sources, shared with everything else it plays.
+
+### 7.2 Flow
+
+```text
+load:  file -> size check -> SHA-256 -> .esfx cache hit? ----------------------------+
+                                          | miss                                      |
+                                          v                                           v
+               CPU gate -> decode -> 24 kHz mono -> DictionarySfxCompiler --> CompiledSfx -> SfxRegistry
+                                                    or FourierSfxCompiler       (also written to the cache)
+
+play:  dispense/dispenseTo -> ActivePlayback -> 50 ms cursor -> voices per viewer -> shed -> coalesce -> 1 bundle
+```
+
+| Package | Main classes | Responsibility |
+|---|---|---|
+| root | `SfxDispatcher`, `SfxRequest`, `SfxId`, `SfxInfo`, `SfxLoadReport`, `SfxConfig` | Consumer API and clamped config. `SfxRequest` and `SfxConfig` are final classes, not records, so options can be added compatibly |
+| `codec` | `AudioFileDecoder`, `PcmNormalizer` | Detect the container by its bytes, decode, normalize. MP3 and Vorbis libraries are optional; without them only WAV loads. Opus is rejected |
+| `dsp` | `FourierSfxCompiler`, `SfxInstrumentPalette`, `CompiledSfx` | Note-block compiler and the compiled form (parallel primitive arrays with per-tick offsets) |
+| `dictionary` | `DictionarySfxCompiler`, `VanillaSoundDictionary`, `EsdxIndex`, `WaveBankStore`, `ClientSoundMirror`, `GameplaySignalFilter` | Match against the vanilla sound catalog |
+| `runtime` | `PacketSfxDispatcher`, `SfxRegistry`, `CompiledSfxCache` | Loading, ownership, playback, disk cache |
+
+### 7.3 Loading and ownership
+
+- **Two entry points.** `eidos.sfx()` serves the shared folder (`plugins/Eidos/sfx/`, namespace `eidos:`, owner `ScopeId.RUNTIME`). `scope.sfx()` (`ScopeSfx`) loads under the plugin's namespace and is owned by that scope.
+- **Threads.** Scanning, file reads and compilation run on `VIRTUAL`; at most `max-concurrent-compilations` (2) decode and compile at once behind a semaphore. Nothing runs on the main thread or on the plugin's own `scope.executor()`, so a slow decode cannot hold up a plugin's close.
+- **Cancellation.** Every load holds an `SfxRegistry.LoadToken`. Publishing claims the id first and checks the token after, then undoes the claim if it was cancelled, the same rule scopes use for entities. Decode and analysis loops poll the token.
+- **`reload()`** replaces all shared entries at once and cancels an earlier reload. **`loadNew()`** and the shared poller (2 s) compile only ids that are not registered, newest file first, publishing each as it finishes. The poller skips files younger than the debounce and files that failed and have not changed.
+- **Scope close** stops the scope's playbacks and unregisters its sequences after its executor closed and before its entities are destroyed. Sounds already started on a client finish on their own.
+
+### 7.4 Compilers
+
+`PcmNormalizer` produces 24 kHz mono: it keeps the louder channel when left and right cancel out, removes DC below 20 Hz and resamples with a windowed sinc. Both compilers analyse 10 ms hops, five to a tick.
+
+**`DictionarySfxCompiler`** is used when a dictionary for the exact server version loads. For each tick with enough unexplained energy it takes a 120 ms target segment and runs three passes:
+1. Rank all eligible sounds by a pitch-independent descriptor and keep 64.
+2. Solve the pitch for each and correlate spectrum and attack envelope; keep 18.
+3. Pick voices greedily (non-negative matching pursuit on 64-band power), subtracting each voice's whole decay from the ticks after it and penalizing overshoot and tails beyond the end of the clip.
+
+Never used: stereo sounds, and gameplay cues matched by `GameplaySignalFilter` (creeper, TNT, warden, wither, totem and similar). Sounds with a subtitle cost extra. `ClientSoundMirror` reproduces how the client resolves an event to a file, so each voice carries a seed that selects the intended variant. It also follows the volume rule of each version, which changed in 1.21.9 (`gainModel` in `cook-sfx/versions.properties`).
+
+**`FourierSfxCompiler`** is the fallback and needs no assets. Three FFT branches share the hop grid: 512 points for attacks, 2,048 for 185–3,050 Hz, and 2,048 on audio decimated to 6 kHz for 44–185 Hz. It picks fundamentals by harmonic salience, subtracts their overtones, tracks voices so a held note is refreshed only after it has decayed, and maps the result to six tonal and three percussive note-block instruments.
+
+### 7.5 Dictionary files
+
+| File | Content | Where it lives |
+|---|---|---|
+| `vanilla.esdx` | Descriptors only, 404 bytes per sound. For 1.21.11: 1,746 events, 7,060 variants, 4,076 sounds, 2.1 MB. The original audio cannot be rebuilt from it | Built by `cook-sfx` into `cook-sfx/out/<version>/` (git-ignored) and packed into the matching NMS module |
+| `*.eswb` + `.eswb.bits` | The original Ogg files (52 MB) and a bitmap of which are present | Server disk only, when `dictionary.fetch-vanilla-audio` is on. Never in the jar; the CI jar check fails on `.ogg` or `.eswb` |
+| `*.esfx` | One compiled sequence, zlib-compressed with a CRC-32 | `plugins/Eidos/sfx/cache/compiled/` |
+
+- **Building it:** `mvn -pl cook-sfx -am process-classes "-Dcook.sfx.skip=false"` (add `"-Dcook.sfx.version=1.21.11"` for one version), then a normal full build. It uses assets from a local launcher or, with `-Dcook.sfx.fetch=true`, Mojang's servers. Asset indexes are pinned by SHA-1 in `cook-sfx/versions.properties`, sounds over 6 s, streamed sounds and music are left out, and repeated builds are byte-identical.
+- **Loading it:** `VanillaSoundDictionary` opens on the first compilation, never in `onEnable`. A missing, unreadable or wrong-version index falls back to the note-block compiler.
+- **Two quality levels:** without the wave bank (the default) pass 3 works from the stored descriptors; with it, from the decoded sounds. Measured on the 144-clip corpus: about 55 ms of compile time per second of audio without the bank and 750 ms with it, on a busy machine.
+- **Memory:** decoded sounds (32 MB) and pitched analysis results (16 MB) are LRU caches cleared after 60 s idle. The bank is read through a `FileChannel`, never memory-mapped, so Windows can replace the file.
+
+### 7.6 Playback
+
+- One cursor advances all playbacks: `onTickEnd` hops to `ASYNC` on Paper, a 50 ms timer does it elsewhere. It follows the clock, so a playback more than two ticks behind skips to the current tick instead of bursting.
+- **At most one bundle per viewer per tick**, across all playbacks; viewers with the same packets share one coalesced bundle.
+- **Per viewer:** at most 8 voices per tick and about 64 estimated live voices, highest salience first. Congestion halves non-critical voices (yellow), leaves two (red) or none (critical). `CRITICAL` requests skip the congestion and live-voice limits but not the 8 per tick.
+- **Global:** 128 active playbacks; a new one replaces a lower-priority one or is dropped. There is no limit on the total number of launches in a sequence.
+- `dispense` plays at a point for viewers in range, `dispenseTo(players, request)` follows each player, and `dispenseTo` with coordinates plays at a fixed point. The returned count is the number of players the playback started for.
+- A pitch shift that leaves the playable range picks another sound that reaches the note instead of clamping the pitch.
+- `PacketSoundDispatcher` is not reused because its per-sound cooldown and token bucket would drop chord notes.
+
+### 7.7 Known gaps
+
+- **CI and release builds contain no dictionary.** Both run with `cook.skip=true` and `cook-sfx/out/` is not in git, so their jars always use the note-block compiler. A local build includes whichever versions were cooked on that machine.
+- **The cache does not notice a partly filled wave bank.** Its key holds the source hash, compile options, dictionary hash and whether the bank is *complete*. Turning on `fetch-vanilla-audio` therefore keeps serving sequences compiled without audio until every sound is present or `cache/compiled/` is deleted.
+- **Held notes and glides** (violin, trumpet, charge-up) flutter or step. This is a limit of the client more than of the compiler.
+- **Quality on the full catalog is moderate.** The compiler often layers several distant sounds where one close one exists. The better offline prototypes have not been ported.
+
+---
+
+## 8. Integration Instructions
 
 ### Mode A: Standalone Shared Plugin (Recommended for LuckyVN Network)
 1. Add `depend: [Eidos]` to your plugin's `plugin.yml`.
@@ -160,20 +277,20 @@ try (PacketFrame frame = eidos.openPacketFrame()) {   // closed on this same thr
     eidos.particles().dispenseBatch(worldId, x, y, z, particles, 32.0);   // joins too
 }
 ```
-Sounds do not join a frame; see section 3b.
+Sounds do not join a frame; see section 5.
 
 ---
 
-## 5. Known Limitations & Compatibility Constraints
+## 9. Known Limitations & Compatibility Constraints
 
 - **Java 21+** is required (virtual threads, records, pattern matching).
-- **Mojang-mapped Paper/Leaf 1.21.4 – 1.21.11+** is targeted (`paperweight-mappings-namespace: mojang` is set in `MANIFEST.MF`). Spigot-reobfuscated servers are not supported.
+- **Mojang-mapped Paper/Leaf 1.21.4 and 1.21.11 (with later hotfixes)** have bridges; 1.21.5 – 1.21.10 do not, and Eidos refuses to enable there (`paperweight-mappings-namespace: mojang` is set in `MANIFEST.MF`). Spigot-reobfuscated servers are not supported.
 - **Folia**: not supported. `plugin.yml` does not declare `folia-supported`, and Eidos no longer detects the platform; `BukkitSyncDispatcher` and `PlayerSpatialIndex` use `Bukkit.getScheduler()` and `Bukkit.getOnlinePlayers()`, which regionized servers do not allow.
 - **Client Protocol Gate**: Display entities require client protocol `>= 762` (1.19.4+), checked optionally via `ProtocolLib` when installed.
 
 ---
 
-## 6. Component-Based Data Layer
+## 10. Component-Based Data Layer
 
 `me.stella.eidos.data` establishes the foundational contracts (`ComponentKey`, `DataComponent`, `ComponentProvider`, `ComponentLookup`, `ComponentRegistry`, `ThreadPolicy`) without prematurely imposing a heavy ECS framework.
 
