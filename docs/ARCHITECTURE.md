@@ -130,7 +130,7 @@ What Eidos actually sends, and when. These are the facts the public Javadoc and 
 
 ### Mode A: Standalone Shared Plugin (Recommended for LuckyVN Network)
 1. Add `depend: [Eidos]` to your plugin's `plugin.yml`.
-2. Add `me.stella:eidos-core:2026.49.0` as `<scope>provided</scope>` in your `pom.xml`.
+2. Add `me.stella:eidos-core:2026.12` with `<scope>system</scope>` pointing at a local `libs/Eidos.jar` in your `pom.xml` (until published to a remote repository).
 3. Obtain `EidosService` from Bukkit's `ServicesManager` (or `Eidos.service()`):
 
 ```java
