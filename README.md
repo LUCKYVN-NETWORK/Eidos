@@ -30,7 +30,7 @@
 **Eidos** is the common foundation for the plugins on the LuckyVN Minecraft network. Instead of every plugin building its own threading helpers, fake entities, sound throttling and version-specific code, they all share one well-tested library. Eidos runs as a standalone plugin that others depend on, or it can be bundled into a single plugin.
 
 > [!IMPORTANT]
-> **Requirements:** Java 21 or newer, and a Paper or Leaf server on Minecraft 1.21.4 or 1.21.11+. ProtocolLib is optional: when it is installed, Eidos only uses it to check that a client is new enough (1.19.4+) to see display entities.
+> **Requirements:** Java 21 or newer, and a Paper or Leaf server on Minecraft 1.21.4, 1.21.11+ or 26.3+ (26.3 needs Java 25). ProtocolLib is optional: when it is installed, Eidos only uses it to check that a client is new enough (1.19.4+) to see display entities.
 
 ---
 
@@ -73,7 +73,7 @@
 
 ## Building
 
-You need JDK 21+, Maven 3.9+, and the Mojang-mapped Paper/Leaf server jars for 1.21.4 and 1.21.11 in `libs/nms/` (see [libs/nms/README.md](libs/nms/README.md); `cook-nms` can extract them from Paperclip/Leaper bundles placed in `libs/dist-server/`).
+You need JDK 21+, Maven 3.9+, JDK 25+ for the 26.3 module, and the Mojang-mapped Paper/Leaf server jars for 1.21.4, 1.21.11 and 26.3 in `libs/nms/` (see [libs/nms/README.md](libs/nms/README.md); `cook-nms` can extract them from Paperclip/Leaper bundles placed in `libs/dist-server/`).
 
 ```bash
 mvn -B -Dcook.skip=true clean test package

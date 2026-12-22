@@ -62,7 +62,7 @@ Do **not** place `.java` files directly inside flat parent packages (`me.stella.
 - `me.stella.eidos.effects.sfx` and `me.stella.eidos.effects.sfx.{codec,dsp,dictionary,runtime}` — consumer SFX API contracts, audio decoders, Fourier/dictionary SFX compilers, `.esdx`/`.eswb` dictionary & client mirror, and SFX runtime dispatcher
 - `me.stella.eidos.data.{contract,registry}` — component keys, providers, thread policies, registry
 - `me.stella.eidos.nms.common.{contract,compose,bridge}` — version-neutral packet facets, packet sequencing, and `ComposedPlatformBridge` (no server internals; see [docs/NMS_LAYERING.md](docs/NMS_LAYERING.md))
-- `me.stella.eidos.nms.{v1_21_4,v1_21_11}` — thin per-version adapters
+- `me.stella.eidos.nms.{v1_21_4,v1_21_11,v26_3}` — thin per-version adapters
 
 `PackageStructureRuleTest` enforces this rule in CI. Consumer packages (`api`, `execution.contract`, `effects.sound`, `effects.particle`, `runtime.entity`, `runtime.model`, `platform.spatial`, `platform.network`, `data.contract`) each carry a `package-info.java`.
 

@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>me.stella</groupId>
+        <artifactId>eidos-nms</artifactId>
+        <version>2026.12</version>
+    </parent>
+
+    <artifactId>eidos-nms-26.3</artifactId>
+    <name>Eidos :: nms :: 26.3</name>
+
+    <properties>
+        <maven.compiler.release>25</maven.compiler.release>
+        <paper.api.version>26.3.build.277-stable</paper.api.version>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>me.stella</groupId>
+            <artifactId>eidos-nms-common</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>me.stella.eidos.nms</groupId>
+            <artifactId>leaf</artifactId>
+            <version>26.3</version>
+            <scope>system</scope>
+            <systemPath>${eidos.nms.26_3}</systemPath>
+        </dependency>
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-buffer</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.mojang</groupId>
+            <artifactId>datafixerupper</artifactId>
+            <version>9.0.19</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+            <resource>
+                <directory>${maven.multiModuleProjectDirectory}/cook-sfx/out/1.21.11</directory>
+                <targetPath>me/stella/eidos/nms/v1_21_11/sfx</targetPath>
+                <includes>
+                    <include>vanilla.esdx</include>
+                </includes>
+            </resource>
+        </resources>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <argLine>-Dterminal.jline=false -Dterminal.ansi=false -Dorg.jline.terminal.dumb=true -Dlog4j2.disable.jmx=true</argLine>
+                    <!-- Server runtime libraries (Bootstrap needs them); jars live in the git-ignored libs/nms/test-libs-1.21.11. -->
+                    <classpathDependencyExcludes>
+                        <classpathDependencyExclude>io.netty:netty-buffer</classpathDependencyExclude>
+                        <classpathDependencyExclude>io.netty:netty-common</classpathDependencyExclude>
+                        <classpathDependencyExclude>io.papermc.paper:paper-api</classpathDependencyExclude>
+                        <classpathDependencyExclude>org.apache.logging.log4j:log4j-api</classpathDependencyExclude>
+                        <classpathDependencyExclude>com.mojang:datafixerupper</classpathDependencyExclude>
+                        <classpathDependencyExclude>com.google.code.gson:gson</classpathDependencyExclude>
+                        <classpathDependencyExclude>com.google.guava:guava</classpathDependencyExclude>
+                        <classpathDependencyExclude>it.unimi.dsi:fastutil</classpathDependencyExclude>
+                        <classpathDependencyExclude>org.slf4j:slf4j-api</classpathDependencyExclude>
+                        <classpathDependencyExclude>org.joml:joml</classpathDependencyExclude>
+                        <classpathDependencyExclude>org.yaml:snakeyaml</classpathDependencyExclude>
+                        <classpathDependencyExclude>org.apache.commons:commons-lang3</classpathDependencyExclude>
+                    </classpathDependencyExcludes>
+                    <systemPropertyVariables>
+                        <eidos.nms.testlibs>${eidos.nms.dir}/test-libs-1.21.11/_classpath.jar</eidos.nms.testlibs>
+                    </systemPropertyVariables>
+                    <additionalClasspathElements>
+                        <additionalClasspathElement>${eidos.nms.dir}/test-libs-1.21.11/_classpath.jar</additionalClasspathElement>
+                    </additionalClasspathElements>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>
