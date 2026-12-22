@@ -48,7 +48,8 @@ on two of `holy_heal`, `holy_smite` and `guitar_strum_g` without losing on any o
 `revive`: the arpeggio wins and is kept as the recipe. The blind listener had ranked it below every other
 note-based version (19 to 29, against 63 to 85 for the sustained one), because it was asked for closeness to the
 reference. Closeness is therefore not enough to pick a default: an author may prefer a clear musical gesture.
-The other clips have no human verdict yet.
+`holy_heal`, `trumpet_fanfare`, `holy_smite` and `guitar_strum_g` were all judged acceptable, the last two
+in the final harp and flute recipe. Gen 7 still scored higher in the blind sessions on those two.
 
 The recipe is 18 launches on 50 ms ticks, kept exactly as heard:
 
@@ -109,7 +110,6 @@ version that was chosen, so they stay unless a corrected one is heard and prefer
 
 ## Next
 
-1. Human listening on the four clips without a verdict, with attention to wrong notes.
-2. Offer the composition as an extra preview beside the existing six when the gate fires, chosen by the author.
+1. Offer the composition as an extra preview beside the existing six when the gate fires, chosen by the author.
    Include an arpeggio variant.
-3. Before any automatic choice, find a routing rule on development clips and confirm it once on held-out clips.
+2. Before any automatic choice, find a routing rule on development clips and confirm it once on held-out clips.
