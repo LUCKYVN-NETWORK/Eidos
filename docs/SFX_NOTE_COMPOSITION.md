@@ -8,6 +8,9 @@ review covers an offline prototype that transcribes such a sound into notes and 
 better on `revive`, `holy_heal` and `trumpet_fanfare`, and clearly worse on `holy_smite` and `guitar_strum_g`.
 Nothing measured offline separates the two groups yet. The Java engine is unchanged.
 
+**Chosen recipe for `revive`: the ascending arpeggio**, picked by a human listener over the sustained version
+that the blind listener preferred. See [Human listening](#human-listening).
+
 ## How it works
 
 1. **Gate.** Checks for several stable, independent pitches. On the 68 development clips it fires on 9, all
@@ -40,6 +43,39 @@ differs slightly there and was not heard on those clips. The first three rows ar
 The routing rule written down before the first seven-clip comparison was not met: composition had to beat Gen 7
 on two of `holy_heal`, `holy_smite` and `guitar_strum_g` without losing on any of them.
 
+## Human listening
+
+`revive`: the arpeggio wins and is kept as the recipe. The blind listener had ranked it below every other
+note-based version (19 to 29, against 63 to 85 for the sustained one), because it was asked for closeness to the
+reference. Closeness is therefore not enough to pick a default: an author may prefer a clear musical gesture.
+The other clips have no human verdict yet.
+
+The recipe is 18 launches on 50 ms ticks, kept exactly as heard:
+
+| Tick | Event | Note | Pitch | Gain |
+|---:|---|---|---:|---:|
+| 0 | `block.note_block.guitar` | A3 | 1.1892 | 0.5860 |
+| 3 | `block.note_block.pling` | E4 | 0.8909 | 0.6028 |
+| 6 | `block.note_block.pling` | A4 | 1.1892 | 0.6621 |
+| 9 | `block.note_block.pling` | C#5 | 1.4983 | 0.7355 |
+| 12 | `block.note_block.flute` | A4 | 0.5946 | 0.5407 |
+| 12 | `block.note_block.pling` | E5 | 1.7818 | 0.8109 |
+| 14 | `block.note_block.flute` | E5 | 0.8909 | 0.5675 |
+| 16 | `block.note_block.flute` | A5 | 1.1892 | 0.5929 |
+| 17 | `block.note_block.bell` | A5 | 0.5946 | 0.4932 |
+| 17 | `block.note_block.bell` | C#6 | 0.7492 | 0.5406 |
+| 18 | `block.note_block.bell` | E6 | 0.8909 | 0.6500 |
+| 18 | `block.note_block.bell` | G#6 | 1.1225 | 0.3949 |
+| 18 | `block.note_block.flute` | C#5 | 0.7492 | 0.6134 |
+| 19 | `block.note_block.bell` | B6 | 1.3348 | 0.3964 |
+| 20 | `block.note_block.chime` | A#7 | 0.9439 | 0.4142 |
+| 20 | `block.note_block.flute` | E5 | 0.8909 | 0.6314 |
+| 21 | `block.note_block.bell` | A6 | 1.1892 | 0.6140 |
+| 23 | `block.note_block.bell` | D#7 | 1.6818 | 0.4166 |
+
+G#6, B6, A#7 and D#7 are not in the reference. They come from an early transcription error and are part of the
+version that was chosen, so they stay unless a corrected one is heard and preferred.
+
 ## How far to trust the scores
 
 - **The listener cannot judge harmony.** Given an A-major reference it scored the exact chord 99 and the minor
@@ -60,8 +96,6 @@ on two of `holy_heal`, `holy_smite` and `guitar_strum_g` without losing on any o
 - **Playing decaying notes once.** Expected to remove audible echoes, but it scored worse: `holy_heal` 83 to 47,
   `holy_smite` 43 to 32, `guitar_strum_g` 34 to 14. A note-block sample lasts about half a second and the notes
   ring for about 1.5 s, so the repeats also carry the sustain. The rule is kept as an option, off by default.
-- **An ascending arpeggio.** Scored 19 to 29 for fidelity. It remains a candidate for a stylised authoring mode,
-  since a human listener liked it.
 - **The current acceptance check as a router.** It rejects `trumpet_fanfare` and accepts `guitar_strum_g`, the
   opposite of what was heard.
 
@@ -75,6 +109,7 @@ on two of `holy_heal`, `holy_smite` and `guitar_strum_g` without losing on any o
 
 ## Next
 
-1. Human listening on the five clips above, with attention to wrong notes.
+1. Human listening on the four clips without a verdict, with attention to wrong notes.
 2. Offer the composition as an extra preview beside the existing six when the gate fires, chosen by the author.
+   Include an arpeggio variant.
 3. Before any automatic choice, find a routing rule on development clips and confirm it once on held-out clips.
