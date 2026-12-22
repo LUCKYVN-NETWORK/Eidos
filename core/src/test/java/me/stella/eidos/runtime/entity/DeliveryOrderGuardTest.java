@@ -241,8 +241,8 @@ class DeliveryOrderGuardTest {
         snapshot.put(other, new PlayerSnapshot(other, world, 0, 64, 0, bridge.createHandle(other)));
         spatialIndex.setSnapshot(new HashMap<>(snapshot));
         entity.addViewer(other);
-        await("second viewer rendered", () -> entity.isRenderedFor(other));
-        assertEquals(2, entity.deliveryStateCount());
+        // The rendered mark is set before the spawn build creates the delivery record.
+        await("second viewer recorded", () -> entity.isRenderedFor(other) && entity.deliveryStateCount() == 2);
         entity.destroy();
         assertFalse(entity.isRenderedFor(viewer));
         assertEquals(0, entity.deliveryStateCount());

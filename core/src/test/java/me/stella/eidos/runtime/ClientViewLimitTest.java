@@ -53,7 +53,6 @@ class ClientViewLimitTest {
         spatialIndex = new PlayerSpatialIndex(bridge, engine, log);
         frameCoordinator = new PacketFrameCoordinator(bridge, engine, spatialIndex, log);
         viewer = UUID.randomUUID();
-        spatialIndex.setSnapshot(Map.of(viewer, new PlayerSnapshot(viewer, world, 0, 64, 0, bridge.createHandle(viewer))));
     }
 
     @AfterEach
@@ -65,6 +64,10 @@ class ClientViewLimitTest {
         sync.close();
     }
 
+    /**
+     * The viewer is indexed only after every entity is registered. Otherwise a drain running during the setup can
+     * rank a partial set, and the distance margin of already shown entities then keeps one just beyond the cap.
+     */
     private void start(int limit) {
         manager = new VirtualEntityManager(bridge, engine, spatialIndex, frameCoordinator, new ClientProtocolGate(),
                 limit, ExecutionMode.VIRTUAL);
@@ -74,6 +77,8 @@ class ClientViewLimitTest {
             stand.addViewer(viewer);
             stands.add(stand);
         }
+        spatialIndex.setSnapshot(Map.of(viewer, new PlayerSnapshot(viewer, world, 0, 64, 0, bridge.createHandle(viewer))));
+        manager.markBudgetDirty(viewer);
     }
 
     private int rendered() {

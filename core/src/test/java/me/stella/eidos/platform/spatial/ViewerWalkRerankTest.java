@@ -94,15 +94,18 @@ class ViewerWalkRerankTest {
     @Test
     void walkingPastStillEntitiesRendersTheNearestSet() {
         UUID viewer = UUID.randomUUID();
-        captured = List.of(new PlayerSnapshot(viewer, world, 0, 64, 0, bridge.createHandle(viewer)));
-        index.start();
-        await("viewer indexed", () -> index.point(viewer) != null);
         for (int i = 0; i < ENTITIES; i++) {
             VirtualArmorStandEntity stand = manager.createArmorStand(ScopeId.RUNTIME, 
                     EntityPosition.of(world, i * 2.0, 64, 0), ArmorStandState.DEFAULT);
             stand.addViewer(viewer);
             stands.add(stand);
         }
+        // Indexed only now, so the first ranking sees every entity: an entity shown by a ranking of a partial set
+        // would keep its distance margin and could stay just beyond the nearest 50.
+        captured = List.of(new PlayerSnapshot(viewer, world, 0, 64, 0, bridge.createHandle(viewer)));
+        index.start();
+        await("viewer indexed", () -> index.point(viewer) != null);
+        manager.markBudgetDirty(viewer);
         await("nearest 50 rendered at the start", () -> renders(viewer, 0, LIMIT));
 
         captured = List.of(new PlayerSnapshot(viewer, world, 398, 64, 0, bridge.createHandle(viewer)));

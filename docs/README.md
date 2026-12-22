@@ -33,7 +33,6 @@ Internal design notes for people and agents working on Eidos. Usage guides for p
 
 | Item | Details |
 |---|---|
-| Some `core` tests fail now and then on CI but pass locally; cause unknown | `DeliveryOrderGuardTest.destroyRemovesEveryViewerRecord`, `ClientViewLimitTest.aPositiveCapKeepsOnlyTheNearest`, `ViewerWalkRerankTest` |
 | CI and release jars carry no vanilla sound dictionary, so SFX always use the note-block fallback there | [ARCHITECTURE.md 7.7](ARCHITECTURE.md#77-known-gaps) |
 | Compiled SFX are not refreshed after vanilla audio fetching is turned on | [ARCHITECTURE.md 7.7](ARCHITECTURE.md#77-known-gaps) |
 | Pinned recipes, then porting the better SFX candidate builder | [SFX_RESEARCH.md 8](SFX_RESEARCH.md#8-next-work-in-order) |
