@@ -38,6 +38,7 @@ public final class PlatformBridgeLoader {
     }
 
     private static final List<AdapterDescriptor> DEFAULT_ADAPTERS = List.of(
+            new AdapterDescriptor(26, 3, 300, Integer.MAX_VALUE, "me.stella.eidos.nms.v26_3.PaperBridge263"),
             // Newest bridge stays open so a later 1.21.x hotfix still binds, guarded by verifyCompatibility().
             new AdapterDescriptor(1, 21, 2111, Integer.MAX_VALUE, "me.stella.eidos.nms.v1_21_11.PaperBridge2111"),
             // 1.21.5+ changed packet and metadata signatures that only fail when first used, not at enable.

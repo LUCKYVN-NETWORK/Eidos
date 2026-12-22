@@ -97,4 +97,12 @@ class PlatformVersionAndLoaderTest {
         assertNotNull(bridge.createChunkRenderDistancePacket(10));
         assertNotNull(bridge.createSimulationDistancePacket(8));
     }
+
+    @org.junit.jupiter.api.Test
+    void calendarVersionWithBuildLabelBindsThe263Bridge() {
+        PlatformVersion version = PlatformVersion.parse("26.3.build.277-stable");
+        org.junit.jupiter.api.Assertions.assertEquals(300, version.key());
+        org.junit.jupiter.api.Assertions.assertEquals("me.stella.eidos.nms.v26_3.PaperBridge263",
+                PlatformBridgeLoader.resolveCandidates(version, PlatformBridgeLoader.defaultAdapters()).get(0).className());
+    }
 }

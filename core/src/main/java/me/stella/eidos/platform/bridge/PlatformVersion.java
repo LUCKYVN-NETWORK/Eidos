@@ -33,7 +33,8 @@ public record PlatformVersion(int major, int minor, int patch, int key) {
         try {
             int major = Integer.parseInt(parts[0]);
             int minor = Integer.parseInt(parts[1]);
-            int patch = parts.length >= 3 ? Integer.parseInt(parts[2]) : 0;
+            // Calendar versions read "26.3.build.277": the third part is a label, not a patch number.
+            int patch = parts.length >= 3 && !"build".equals(parts[2]) ? Integer.parseInt(parts[2]) : 0;
             int key = minor * 100 + patch;
             return new PlatformVersion(major, minor, patch, key);
         } catch (NumberFormatException ex) {
