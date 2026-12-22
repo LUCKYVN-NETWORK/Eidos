@@ -51,7 +51,7 @@ reference. Closeness is therefore not enough to pick a default: an author may pr
 `holy_heal`, `trumpet_fanfare`, `holy_smite` and `guitar_strum_g` were all judged acceptable, the last two
 in the final harp and flute recipe. Gen 7 still scored higher in the blind sessions on those two.
 
-The recipe is 18 launches on 50 ms ticks, kept exactly as heard:
+The recipe is 18 launches on 50 ms ticks:
 
 | Tick | Event | Note | Pitch | Gain |
 |---:|---|---|---:|---:|
@@ -66,16 +66,17 @@ The recipe is 18 launches on 50 ms ticks, kept exactly as heard:
 | 17 | `block.note_block.bell` | A5 | 0.5946 | 0.4932 |
 | 17 | `block.note_block.bell` | C#6 | 0.7492 | 0.5406 |
 | 18 | `block.note_block.bell` | E6 | 0.8909 | 0.6500 |
-| 18 | `block.note_block.bell` | G#6 | 1.1225 | 0.3949 |
+| 18 | `block.note_block.bell` | A6 | 1.1892 | 0.3949 |
 | 18 | `block.note_block.flute` | C#5 | 0.7492 | 0.6134 |
-| 19 | `block.note_block.bell` | B6 | 1.3348 | 0.3964 |
-| 20 | `block.note_block.chime` | A#7 | 0.9439 | 0.4142 |
+| 19 | `block.note_block.bell` | C#7 | 1.4983 | 0.3964 |
+| 20 | `block.note_block.chime` | A7 | 0.8909 | 0.4142 |
 | 20 | `block.note_block.flute` | E5 | 0.8909 | 0.6314 |
 | 21 | `block.note_block.bell` | A6 | 1.1892 | 0.6140 |
-| 23 | `block.note_block.bell` | D#7 | 1.6818 | 0.4166 |
+| 23 | `block.note_block.bell` | E7 | 1.7818 | 0.4166 |
 
-G#6, B6, A#7 and D#7 are not in the reference. They come from an early transcription error and are part of the
-version that was chosen, so they stay unless a corrected one is heard and preferred.
+The first arpeggio had four sparkle notes outside the chord (G#6, B6, A#7, D#7), left over from a transcription
+error. They now sit on the nearest suitable chord notes (A6, C#7, A7, E7) with the same timing and gain. The human
+listener compared both versions and chose this one.
 
 ## How far to trust the scores
 
