@@ -84,17 +84,13 @@ class initialization, so one renamed accessor no longer turns the whole accessor
   slot converter was compiled against 1.21.4, so a `SADDLE` entry threw at runtime on newer servers.
   Each version now maps slots against its own API; 1.21.11 maps it.
 - `ClientboundUpdateAttributesPacket(int, List)` is public in the Leaf 1.21.11 jar but private in Paper's.
-  `EntityPackets2111` calls it directly, so it compiles against Leaf only (see Remaining work).
+  CI compiles against Paper, so both versions reach it through a `static final` method handle.
 - `ItemDisplayContext.ON_SHELF` exists on 1.21.11; `putDisplayContext` lets each version clamp ids with
   its own table.
 - `Connection` extends a Netty type, so a module without Netty transport on the classpath cannot name it
   in source; `Connections2111` chains the public field getters through one method handle.
 
 ## Remaining work
-
-Build `ClientboundUpdateAttributesPacket` in `EntityPackets2111` without the direct constructor call, which
-does not compile against Paper 1.21.11 and stops the CI build. A jar built against Leaf is expected to fail
-with `IllegalAccessError` on Paper when it sends that packet; this has not been tried on a server.
 
 Add a facet-overhead regression benchmark under `core/src/test/java/me/stella/eidos/performance`.
 

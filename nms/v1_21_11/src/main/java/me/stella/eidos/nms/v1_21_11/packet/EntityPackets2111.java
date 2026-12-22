@@ -28,6 +28,9 @@ import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
@@ -36,12 +39,15 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 1.21.11 entity packet constructors.
+ * 1.21.11 entity packet constructors. The attribute snapshot constructor of
+ * {@code ClientboundUpdateAttributesPacket} is public on Leaf but private on Paper, so it is bound once
+ * through a constant method handle.
  */
 public final class EntityPackets2111 implements EntityPackets {
 
     private static final @Nullable AtomicInteger NMS_ENTITY_COUNTER = resolveEntityCounter();
     private static final AtomicInteger FALLBACK_ENTITY_COUNTER = new AtomicInteger(Integer.MAX_VALUE - 16_000_000);
+    private static final @Nullable MethodHandle ATTRIBUTES_PACKET = resolveAttributesConstructor();
 
     @Nullable
     private static AtomicInteger resolveEntityCounter() {
@@ -54,11 +60,31 @@ public final class EntityPackets2111 implements EntityPackets {
         }
     }
 
+    @Nullable
+    private static MethodHandle resolveAttributesConstructor() {
+        try {
+            MethodHandles.Lookup lookup = MethodHandles.privateLookupIn(
+                    ClientboundUpdateAttributesPacket.class, MethodHandles.lookup());
+            return lookup.findConstructor(ClientboundUpdateAttributesPacket.class,
+                            MethodType.methodType(void.class, int.class, List.class))
+                    .asType(MethodType.methodType(Object.class, int.class, List.class));
+        } catch (ReflectiveOperationException | RuntimeException ex) {
+            return null;
+        }
+    }
+
     /**
      * Reports bindings this facet needs on the running server.
      */
     public static List<String> missing() {
-        return NMS_ENTITY_COUNTER == null ? List.of("Entity#ENTITY_COUNTER") : List.of();
+        List<String> missing = new ArrayList<>(2);
+        if (NMS_ENTITY_COUNTER == null) {
+            missing.add("Entity#ENTITY_COUNTER");
+        }
+        if (ATTRIBUTES_PACKET == null) {
+            missing.add("ClientboundUpdateAttributesPacket(int, List)");
+        }
+        return missing;
     }
 
     @Override
@@ -141,8 +167,13 @@ public final class EntityPackets2111 implements EntityPackets {
 
     @Override
     public Object scaleAttribute(int entityId, double scale) {
-        return new ClientboundUpdateAttributesPacket(entityId, List.of(
-                new ClientboundUpdateAttributesPacket.AttributeSnapshot(Attributes.SCALE, scale, List.of())));
+        List<ClientboundUpdateAttributesPacket.AttributeSnapshot> snapshots = List.of(
+                new ClientboundUpdateAttributesPacket.AttributeSnapshot(Attributes.SCALE, scale, List.of()));
+        try {
+            return (Object) ATTRIBUTES_PACKET.invokeExact(entityId, (List<?>) snapshots);
+        } catch (Throwable ex) {
+            throw new IllegalStateException("Failed to construct ClientboundUpdateAttributesPacket", ex);
+        }
     }
 
     @Override
