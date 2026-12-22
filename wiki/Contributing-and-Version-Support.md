@@ -8,11 +8,12 @@ Eidos keeps plugin code independent of Minecraft's internal server changes by sp
 
 | Module | Purpose |
 |---|---|
-| `core/` | Public API (`me.stella.eidos.api`), task lanes, spatial index, packet frames, virtual entity logic, sound/particle dispatchers. Zero server-internal dependencies. |
+| `core/` | Public API (`me.stella.eidos.api`), task lanes, spatial index, packet frames, virtual entity logic, sound/particle dispatchers, and the experimental [synthesized SFX](Synthesized-SFX) compiler and player. Zero server-internal dependencies. |
 | `nms/common/` | Shared packet sequencing and adapter contracts (`ComposedPlatformBridge`). Compiles without any server jar. |
 | `nms/v1_21_4/` | Thin adapter for Mojang-mapped Paper/Leaf `1.21.4`. |
 | `nms/v1_21_11/` | Thin adapter for Mojang-mapped Paper/Leaf `1.21.11+`. |
 | `cook-nms/` | Helper tool that extracts Mojang-mapped server jars and test runtime libraries from Paperclip/Leaper bundles. |
+| `cook-sfx/` | Build-time tool that turns Mojang's sound assets into the compact vanilla sound dictionary (`.esdx`) used by synthesized SFX. Not included in the plugin jar. |
 | `global/` | Packages the final shaded plugin at `global/target/Eidos.jar`. |
 
 ---
@@ -37,7 +38,7 @@ mvn -B -Dcook.skip=true clean test package
 
 ## Test Coverage & Multi-Version Verification
 
-* **Offline reactor suite (`445` tests):** `core` (`372`), `nms/common` (`21`), `nms/v1_21_4` (`26` real-packet and ordering tests), and `nms/v1_21_11` (`26` real-packet and ordering tests), plus repeatability stress/race passes (`ScopeRaceStressTest`, `RenderRaceTest`, `RenderBudgetStressTest`, `FrameFlushDispatchBenchmarkTest`).
+* **Offline reactor suite (`533` tests):** `core` (`450`), `cook-sfx` (`5`), `nms/common` (`22`), `nms/v1_21_4` (`28` real-packet and ordering tests), and `nms/v1_21_11` (`28` real-packet and ordering tests), plus repeatability stress/race passes (`ScopeRaceStressTest`, `RenderRaceTest`, `RenderBudgetStressTest`, `FrameFlushDispatchBenchmarkTest`).
 * **Live server & bot verification:** Verified on both **Paper `1.21.4`** and **Leaf `1.21.11`** with automated headless bots — covering version adapter startup, PlugMan reload & reload-guard protection, live consumer contract & wire packets (all 5 virtual entity types, `PacketFrame` + particles + sounds, `LaneFlow`, `PlayerLocator`), 20-bot / 200-entity orbit/teleport/metadata load, and zero-leak disconnect checks.
 
 ---

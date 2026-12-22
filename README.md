@@ -79,11 +79,11 @@ You need JDK 21+, Maven 3.9+, and the Mojang-mapped Paper/Leaf server jars for 1
 mvn -B -Dcook.skip=true clean test package
 ```
 
-This runs the 447-test offline suite across `core`, `nms/common`, `nms/v1_21_4`, and `nms/v1_21_11`, and produces the plugin at **`global/target/Eidos.jar`**. Drop `-Dcook.skip=true` to extract the server jars first (or add `-Dcook.testlibs=true` to unpack per-version server test libraries from `libs/dist-server/`), and pass `-Deidos.nms.1_21_4=...` or `-Deidos.nms.1_21_11=...` to use jars stored elsewhere.
+This runs the 533-test offline suite across `core`, `cook-sfx`, `nms/common`, `nms/v1_21_4`, and `nms/v1_21_11`, and produces the plugin at **`global/target/Eidos.jar`**. Drop `-Dcook.skip=true` to extract the server jars first (or add `-Dcook.testlibs=true` to unpack per-version server test libraries from `libs/dist-server/`), and pass `-Deidos.nms.1_21_4=...` or `-Deidos.nms.1_21_11=...` to use jars stored elsewhere.
 
 ### Verified Compatibility
 
-Both **Paper `1.21.4`** and **Leaf `1.21.11`** are verified by the automated test suite (`447` tests across core, common, and both version adapters) and live multi-bot server runs (all 5 virtual entity types, `PacketFrame` + particles + sounds, PlugMan reload & guard, and 20-bot / 200-entity movement, teleport, and metadata churn — with zero kicks, zero errors, and zero leaked viewer state on disconnect).
+Both **Paper `1.21.4`** and **Leaf `1.21.11`** are verified by the automated test suite (`533` tests across core, the sound dictionary tool, common, and both version adapters) and live multi-bot server runs (all 5 virtual entity types, `PacketFrame` + particles + sounds, PlugMan reload & guard, and 20-bot / 200-entity movement, teleport, and metadata churn — with zero kicks, zero errors, and zero leaked viewer state on disconnect).
 
 ---
 
