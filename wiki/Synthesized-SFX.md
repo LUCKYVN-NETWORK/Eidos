@@ -56,7 +56,8 @@ CompletableFuture<SfxId> one = scope.sfx().loadFile(sfxDir.resolve("hit.wav"), "
 
 Compiling audio takes CPU time, so Eidos stores every compiled sequence once in a compact, compressed disk cache under `plugins/Eidos/sfx/cache/compiled/` using the `.esfx` format:
 
-* **Content-addressed key:** hashes the format version, analyzer version, source file SHA-256, compilation options hash, dictionary SHA-256, and bank completeness. `SfxId` is **excluded**, so identical audio bytes are compiled once even across renames or different plugin scopes.
+* **Content-addressed key:** hashes the format version, analyzer version, source file SHA-256, compilation options hash, dictionary SHA-256, and which vanilla recordings are available. `SfxId` is **excluded**, so identical audio bytes are compiled once even across renames or different plugin scopes.
+* **Follows `fetch-vanilla-audio`:** turning it on compiles your files again with the real recordings. If some recordings cannot be downloaded, the sound still plays at reduced quality, a warning is logged, and it is compiled again on the next load.
 * **Compact & checked:** zlib-compressed binary payload with a deduplicated sound-key table, delta-encoded tick offsets, zigzag varints, a `16 MiB` uncompressed safety cap, and CRC-32 verification.
 * **Safe writes:** written to a temp file and moved into place atomically (never memory-mapped). Corrupt or outdated entries are deleted and recompiled automatically.
 * **Bounded size:** oldest-modified entries are pruned when count or bytes exceed `cache.max-entries` / `cache.max-mb`.

@@ -81,19 +81,23 @@ public final class CompiledSfxCache {
 
     /**
      * Computes a deterministic content-addressed cache key independent of {@link SfxId}.
+     *
+     * @param audioState which vanilla recordings the compiler can use, from {@code WaveBankStore.audioState()};
+     *                   empty without a dictionary
      */
     public static String computeKey(String sourceSha256,
                                     long optionsHash,
                                     @Nullable String dictionarySha256,
-                                    boolean bankComplete) {
+                                    String audioState) {
         Objects.requireNonNull(sourceSha256, "sourceSha256 cannot be null");
+        Objects.requireNonNull(audioState, "audioState cannot be null");
         String dictPart = dictionarySha256 == null ? "" : dictionarySha256;
         String material = FORMAT_VERSION
                 + "|" + CompiledSfx.ANALYZER_VERSION
                 + "|" + sourceSha256
                 + "|" + optionsHash
                 + "|" + dictPart
-                + "|" + bankComplete;
+                + "|" + audioState;
         return AudioFileDecoder.sha256Hex(material.getBytes(StandardCharsets.UTF_8)).substring(0, 32);
     }
 

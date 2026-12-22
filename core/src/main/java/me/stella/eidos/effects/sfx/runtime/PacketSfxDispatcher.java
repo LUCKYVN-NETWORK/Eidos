@@ -931,9 +931,9 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
         boolean useDict = dictionary != null && config.dictionaryEnabled() && dictionary.ensureInitialized();
         EsdxIndex dictIndex = useDict ? dictionary.index() : null;
         String dictSha = dictIndex != null ? dictIndex.sha256() : "";
-        boolean bankComplete = useDict && dictionary.isBankComplete();
+        String audioState = useDict ? dictionary.audioState() : "";
         String cacheKey = CompiledSfxCache.computeKey(
-                sha256, config.compilationOptionsHash(), dictSha, bankComplete);
+                sha256, config.compilationOptionsHash(), dictSha, audioState);
 
         // Cache hit bypasses decoding, FFT/OMP compilation, and the CPU compilation gate.
         if (compiledCache != null && compiledCache.isEnabled()) {
@@ -969,10 +969,15 @@ public final class PacketSfxDispatcher implements SfxDispatcher {
                     cancelled,
                     logger
             );
+            long missedBefore = useDict ? dictionary.missedFetches() : 0L;
             CompiledSfx compiled = useDict
                     ? DictionarySfxCompiler.compile(id, pcm, sha256, config, dictionary, cancelled)
                     : FourierSfxCompiler.compile(id, pcm, sha256, config, SfxInstrumentPalette.vanillaHybrid(), cancelled);
-            if (compiledCache != null && compiledCache.isEnabled() && !cancelled.getAsBoolean()) {
+            if (useDict && dictionary.missedFetches() != missedBefore) {
+                // Another compilation's miss counts too; the only cost is that this one is compiled again next time.
+                logger.warning("[Eidos] Some vanilla recordings could not be downloaded for SFX '" + id
+                        + "'; it plays at reduced quality and is compiled again on the next load.");
+            } else if (compiledCache != null && compiledCache.isEnabled() && !cancelled.getAsBoolean()) {
                 compiledCache.put(cacheKey, compiled);
             }
             return compiled;

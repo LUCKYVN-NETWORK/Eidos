@@ -222,6 +222,7 @@ Never used: stereo sounds, and gameplay cues matched by `GameplaySignalFilter` (
 - **Building it:** `mvn -pl cook-sfx -am process-classes "-Dcook.sfx.skip=false"` (add `"-Dcook.sfx.version=1.21.11"` for one version), then a normal full build. It uses assets from a local launcher or, with `-Dcook.sfx.fetch=true`, Mojang's servers. Asset indexes are pinned by SHA-1 in `cook-sfx/versions.properties`, sounds over 6 s, streamed sounds and music are left out, and repeated builds are byte-identical.
 - **Loading it:** `VanillaSoundDictionary` opens on the first compilation, never in `onEnable`. A missing, unreadable or wrong-version index falls back to the note-block compiler.
 - **Two quality levels:** without the wave bank (the default) pass 3 works from the stored descriptors; with it, from the decoded sounds. Measured on the 144-clip corpus: about 55 ms of compile time per second of audio without the bank and 750 ms with it, on a busy machine.
+- **Compiled cache key:** source hash, compile options, dictionary hash and which recordings the compiler can use (`WaveBankStore.audioState()`), so turning on `fetch-vanilla-audio` compiles again. A sequence built while a download failed is played but not cached.
 - **Memory:** decoded sounds (32 MB) and pitched analysis results (16 MB) are LRU caches cleared after 60 s idle. The bank is read through a `FileChannel`, never memory-mapped, so Windows can replace the file.
 
 ### 7.6 Playback
@@ -237,7 +238,6 @@ Never used: stereo sounds, and gameplay cues matched by `GameplaySignalFilter` (
 ### 7.7 Known gaps
 
 - **CI and release builds contain no dictionary.** Both run with `cook.skip=true` and `cook-sfx/out/` is not in git, so their jars always use the note-block compiler. A local build includes whichever versions were cooked on that machine.
-- **The cache does not notice a partly filled wave bank.** Its key holds the source hash, compile options, dictionary hash and whether the bank is *complete*. Turning on `fetch-vanilla-audio` therefore keeps serving sequences compiled without audio until every sound is present or `cache/compiled/` is deleted.
 - **Held notes and glides** (violin, trumpet, charge-up) flutter or step. This is a limit of the client more than of the compiler.
 - **Quality on the full catalog is moderate.** The compiler often layers several distant sounds where one close one exists. The better offline prototypes have not been ported.
 

@@ -284,6 +284,7 @@ class EsdxAndWaveBankTest {
             )) {
                 assertFalse(store.isWaveAvailable(0));
                 assertFalse(store.isWaveAvailable(1));
+                assertEquals("audio", store.audioState(), "Every wave can still be fetched");
 
                 // Fetch ONLY wave 0 lazily
                 ClientDecodedWave decoded0 = store.getOrDecodeWave(0, () -> false);
@@ -293,6 +294,7 @@ class EsdxAndWaveBankTest {
                 assertFalse(store.isWaveAvailable(2));
                 assertFalse(store.isWaveAvailable(3));
                 assertEquals(List.of("/" + sha0.substring(0, 2) + "/" + sha0), requestedPaths);
+                assertEquals(0L, store.missedFetches());
 
                 // Corrupt SHA-1 for wave 1 must be rejected and NOT set availability bit
                 assertNull(store.getOrDecodeWave(1, () -> false));
@@ -303,6 +305,7 @@ class EsdxAndWaveBankTest {
                 assertFalse(store.isWaveAvailable(2));
                 assertNull(store.getOrDecodeWave(3, () -> false));
                 assertFalse(store.isWaveAvailable(3));
+                assertEquals(3L, store.missedFetches());
             }
 
             // Reopen from same cacheDir: persisted .eswb.bits must mark wave 0 available with ZERO new HTTP hits

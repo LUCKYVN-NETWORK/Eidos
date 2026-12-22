@@ -187,6 +187,18 @@ public final class VanillaSoundDictionary implements AutoCloseable {
         return bankStore;
     }
 
+    /** {@link WaveBankStore#audioState()} of the loaded bank, or an empty string without one. */
+    public String audioState() {
+        WaveBankStore store = bankStore;
+        return store != null ? store.audioState() : "";
+    }
+
+    /** {@link WaveBankStore#missedFetches()} of the loaded bank, or {@code 0} without one. */
+    public long missedFetches() {
+        WaveBankStore store = bankStore;
+        return store != null ? store.missedFetches() : 0L;
+    }
+
     public boolean isBankComplete() {
         WaveBankStore store = bankStore;
         return store != null && store.isBankComplete();

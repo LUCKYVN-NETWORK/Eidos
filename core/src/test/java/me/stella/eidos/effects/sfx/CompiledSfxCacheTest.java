@@ -100,7 +100,7 @@ class CompiledSfxCacheTest {
         CompiledSfxCache cache = new CompiledSfxCache(tempDir.resolve("c"), true, 64, 1024 * 1024, logger);
         CompiledSfx original = sampleDictionaryCompiled(SfxId.shared("laser"), 16, 4, true);
         String key = CompiledSfxCache.computeKey(original.sourceSha256(), original.optionsHash(),
-                original.dictionarySha256(), original.bankComplete());
+                original.dictionarySha256(), "audio");
 
         assertNull(cache.get(key, SfxId.of("otherplugin", "beam"), palette));
         assertEquals(1, cache.misses());
@@ -148,7 +148,7 @@ class CompiledSfxCacheTest {
         CompiledSfxCache cache = new CompiledSfxCache(dir, true, 64, 1024 * 1024, logger);
 
         CompiledSfx empty = CompiledSfx.empty(SfxId.shared("silence"), 250, "emptysha", 7L, palette);
-        String emptyKey = CompiledSfxCache.computeKey("emptysha", 7L, "", false);
+        String emptyKey = CompiledSfxCache.computeKey("emptysha", 7L, "", "");
         cache.put(emptyKey, empty);
         CompiledSfx emptyBack = cache.get(emptyKey, SfxId.shared("silence_copy"), palette);
         assertNotNull(emptyBack);
@@ -157,7 +157,7 @@ class CompiledSfxCacheTest {
 
         CompiledSfx large = sampleDictionaryCompiled(SfxId.shared("big"), 80, 6, false);
         String largeKey = CompiledSfxCache.computeKey(large.sourceSha256(), large.optionsHash(),
-                large.dictionarySha256(), large.bankComplete());
+                large.dictionarySha256(), "descriptors");
         cache.put(largeKey, large);
         long onDiskBytes = Files.size(dir.resolve(largeKey + CompiledSfxCache.FILE_EXTENSION));
         // Naive uncompressed per-voice arrays + keys exceed ~60 bytes/voice (~28.8 KB for 480 voices)
@@ -168,11 +168,11 @@ class CompiledSfxCacheTest {
 
     @Test
     void keyChangesWhenAnyCompilationInputChanges() {
-        String base = CompiledSfxCache.computeKey("shaA", 1L, "dictA", true);
-        assertNotEquals(base, CompiledSfxCache.computeKey("shaB", 1L, "dictA", true));
-        assertNotEquals(base, CompiledSfxCache.computeKey("shaA", 2L, "dictA", true));
-        assertNotEquals(base, CompiledSfxCache.computeKey("shaA", 1L, "dictB", true));
-        assertNotEquals(base, CompiledSfxCache.computeKey("shaA", 1L, "dictA", false));
+        String base = CompiledSfxCache.computeKey("shaA", 1L, "dictA", "audio");
+        assertNotEquals(base, CompiledSfxCache.computeKey("shaB", 1L, "dictA", "audio"));
+        assertNotEquals(base, CompiledSfxCache.computeKey("shaA", 2L, "dictA", "audio"));
+        assertNotEquals(base, CompiledSfxCache.computeKey("shaA", 1L, "dictB", "audio"));
+        assertNotEquals(base, CompiledSfxCache.computeKey("shaA", 1L, "dictA", "descriptors"));
     }
 
     @Test
@@ -181,7 +181,7 @@ class CompiledSfxCacheTest {
         CompiledSfxCache cache = new CompiledSfxCache(dir, true, 16, 1024 * 1024, logger);
         CompiledSfx original = sampleDictionaryCompiled(SfxId.shared("hit"), 4, 2, true);
         String key = CompiledSfxCache.computeKey(original.sourceSha256(), original.optionsHash(),
-                original.dictionarySha256(), original.bankComplete());
+                original.dictionarySha256(), "audio");
         cache.put(key, original);
 
         Path file = dir.resolve(key + CompiledSfxCache.FILE_EXTENSION);
@@ -201,13 +201,13 @@ class CompiledSfxCacheTest {
         Path dir = tempDir.resolve("prune");
         CompiledSfxCache cache = new CompiledSfxCache(dir, true, 2, 1024 * 1024, logger);
         for (int i = 0; i < 4; i++) {
-            String key = CompiledSfxCache.computeKey("sha" + i, 1L, "", false);
+            String key = CompiledSfxCache.computeKey("sha" + i, 1L, "", "");
             cache.put(key, CompiledSfx.empty(SfxId.shared("s" + i), 100, "sha" + i, 1L, palette));
             Files.setLastModifiedTime(dir.resolve(key + CompiledSfxCache.FILE_EXTENSION),
                     FileTime.fromMillis(1_700_000_000_000L + i * 10_000L));
         }
         // Trigger one more write so pruning runs against the controlled timestamps
-        String finalKey = CompiledSfxCache.computeKey("sha_final", 1L, "", false);
+        String finalKey = CompiledSfxCache.computeKey("sha_final", 1L, "", "");
         cache.put(finalKey, CompiledSfx.empty(SfxId.shared("final"), 100, "sha_final", 1L, palette));
 
         try (Stream<Path> list = Files.list(dir)) {

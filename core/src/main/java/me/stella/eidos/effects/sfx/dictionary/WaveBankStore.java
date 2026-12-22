@@ -24,6 +24,7 @@ import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -37,6 +38,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLongArray;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 import java.util.logging.Level;
@@ -113,6 +115,7 @@ public final class WaveBankStore implements AutoCloseable {
     private final ConcurrentHashMap<Integer, CompletableFuture<ClientDecodedWave>> inFlightDecodes = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, CompletableFuture<Boolean>> inFlightFetches = new ConcurrentHashMap<>();
     private final Semaphore fetchGate = new Semaphore(DEFAULT_MAX_FETCH_CONCURRENCY);
+    private final LongAdder missedFetches = new LongAdder();
     private final Object bitsWriteLock = new Object();
     private final Object channelWriteLock = new Object();
 
@@ -263,6 +266,41 @@ public final class WaveBankStore implements AutoCloseable {
     }
 
     /**
+     * Names the recordings a compilation can use, as part of the compiled cache key: {@code "audio"} when every
+     * recording is present or can be fetched, {@code "descriptors"} when none is, and otherwise a hash of the
+     * ones present in a bank that no longer grows.
+     */
+    public String audioState() {
+        if (closed.get() || bankChannel == null) {
+            return "descriptors";
+        }
+        if (isBankComplete() || canFetch()) {
+            return "audio";
+        }
+        int words = availabilityBits.length();
+        ByteBuffer bits = ByteBuffer.allocate(words * Long.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        boolean any = false;
+        for (int i = 0; i < words; i++) {
+            long word = availabilityBits.get(i);
+            any |= word != 0L;
+            bits.putLong(word);
+        }
+        return any ? "partial:" + HexFormat.of().formatHex(sha1(bits.array())) : "descriptors";
+    }
+
+    private boolean canFetch() {
+        return fetchVanillaAudio && !bankReadOnly && bankChannel != null;
+    }
+
+    /**
+     * How many wave requests so far found the recording absent although fetching is enabled. A compilation during
+     * which this rose used descriptors where it should have used audio, so its result must not be cached.
+     */
+    public long missedFetches() {
+        return missedFetches.sum();
+    }
+
+    /**
      * Zero-timer idle eviction hook called periodically from {@code PacketSfxDispatcher}'s central tick.
      */
     public void evictIfIdle(long nowMillis) {
@@ -287,6 +325,15 @@ public final class WaveBankStore implements AutoCloseable {
      * concurrent requests for the same {@code waveId}. Returns {@code null} when unavailable or on soft failure.
      */
     public @Nullable ClientDecodedWave getOrDecodeWave(int waveId, BooleanSupplier cancelled) {
+        ClientDecodedWave wave = getOrDecode(waveId, cancelled);
+        if (wave == null && canFetch() && waveId >= 0 && waveId < index.waveCount()
+                && !isWaveAvailable(waveId)) {
+            missedFetches.increment();
+        }
+        return wave;
+    }
+
+    private @Nullable ClientDecodedWave getOrDecode(int waveId, BooleanSupplier cancelled) {
         if (closed.get() || waveId < 0 || waveId >= index.waveCount()) {
             return null;
         }

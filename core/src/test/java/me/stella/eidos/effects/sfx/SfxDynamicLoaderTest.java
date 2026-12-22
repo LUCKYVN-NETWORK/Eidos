@@ -1,6 +1,10 @@
 package me.stella.eidos.effects.sfx;
 
+import com.sun.net.httpserver.HttpServer;
 import me.stella.eidos.data.registry.ComponentRegistry;
+import me.stella.eidos.effects.sfx.dictionary.SyntheticDictionaryFixtures;
+import me.stella.eidos.effects.sfx.dictionary.VanillaSoundDictionary;
+import me.stella.eidos.effects.sfx.dictionary.WaveBankStore;
 import me.stella.eidos.effects.sfx.runtime.CompiledSfxCache;
 import me.stella.eidos.effects.sfx.runtime.PacketSfxDispatcher;
 import me.stella.eidos.effects.sfx.runtime.SfxRegistry;
@@ -23,12 +27,16 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -207,6 +215,61 @@ class SfxDynamicLoaderTest {
             Thread.sleep(25);
         }
         assertTrue(dispatcher.has("eidos:recover"), "Updated file should retry and register cleanly");
+    }
+
+    @Test
+    void compiledEntriesFollowTheAudioTheyWereBuiltFrom() throws Exception {
+        copyFixture("tone_440.wav", sharedDir.resolve("tone.wav"));
+        SyntheticDictionaryFixtures.DictionaryBundle bundle =
+                SyntheticDictionaryFixtures.buildRichSyntheticDictionary("1.21.11");
+        Map<String, byte[]> waves = SyntheticDictionaryFixtures.sha1ToBytesMap(bundle.waves());
+        AtomicBoolean online = new AtomicBoolean();
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            byte[] body = online.get() ? waves.get(path.substring(path.lastIndexOf('/') + 1)) : null;
+            exchange.sendResponseHeaders(body != null ? 200 : 503, body != null ? body.length : -1);
+            if (body != null) {
+                exchange.getResponseBody().write(body);
+            }
+            exchange.close();
+        });
+        server.start();
+        String cdn = "http://127.0.0.1:" + server.getAddress().getPort();
+        try {
+            assertCacheUse(bundle, false, cdn, 0, 1);
+            assertCacheUse(bundle, false, cdn, 1, 0);
+            // Enabling downloads must not reuse the entry above, and a failed download must not be remembered.
+            assertCacheUse(bundle, true, cdn, 0, 0);
+            online.set(true);
+            assertCacheUse(bundle, true, cdn, 0, 1);
+            assertCacheUse(bundle, true, cdn, 1, 0);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    /** Loads the shared directory as a fresh server start would and checks the compiled cache's hits and writes. */
+    private void assertCacheUse(SyntheticDictionaryFixtures.DictionaryBundle bundle, boolean fetch, String cdn,
+                                long hits, long writes) throws Exception {
+        SfxConfig cfg = SfxConfig.builder().dynamicLoadEnabled(false).cacheEnabled(true)
+                .fetchVanillaAudio(fetch).dictionaryCdnBaseUrl(cdn).build();
+        WaveBankStore store = new WaveBankStore(bundle.index(), tempDir.resolve("bank"), null, fetch,
+                WaveBankStore.FetchMode.LAZY, cdn, Duration.ofSeconds(5), WaveBankStore.DEFAULT_L1_BYTES,
+                WaveBankStore.DEFAULT_L2_BYTES, 60_000L, null, System::currentTimeMillis, logger);
+        VanillaSoundDictionary dictionary =
+                new VanillaSoundDictionary(bundle.index(), store, cfg, System::currentTimeMillis, logger);
+        PacketSfxDispatcher d = new PacketSfxDispatcher(bridge, spatialIndex, engine,
+                new ConnectionTrafficShaper(bridge, TrafficShaperConfig.defaults()), logger, new SfxRegistry(), cfg,
+                sharedDir, dictionary, System::currentTimeMillis, false);
+        try {
+            assertEquals(1, d.reload().get(20, TimeUnit.SECONDS).loaded());
+            assertEquals(hits, d.compiledCache().hits(), "cache hits");
+            assertEquals(writes, d.compiledCache().writes(), "cache writes");
+        } finally {
+            d.shutdown();
+            dictionary.close();
+        }
     }
 
     @Test
