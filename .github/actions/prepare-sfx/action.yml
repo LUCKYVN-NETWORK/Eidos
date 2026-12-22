@@ -1,0 +1,35 @@
+name: Prepare Vanilla Sound Dictionaries
+description: Build the vanilla.esdx dictionary of every supported version into cook-sfx/out
+
+runs:
+  using: composite
+  steps:
+    - name: Cache sound dictionaries
+      id: dictionaries
+      uses: actions/cache@v4
+      with:
+        path: cook-sfx/out
+        key: eidos-sfx-dictionaries-${{ hashFiles('cook-sfx/pom.xml', 'cook-sfx/versions.properties', 'cook-sfx/src/main/**', 'core/src/main/java/me/stella/eidos/effects/sfx/codec/**', 'core/src/main/java/me/stella/eidos/effects/sfx/dictionary/**') }}
+
+    # Kept separately so that a change to the dictionary code does not download every sound again.
+    - name: Cache downloaded sounds
+      if: steps.dictionaries.outputs.cache-hit != 'true'
+      uses: actions/cache@v4
+      with:
+        path: cook-sfx/.cache
+        key: eidos-sfx-sounds-${{ hashFiles('cook-sfx/versions.properties') }}
+        restore-keys: eidos-sfx-sounds-
+
+    - name: Build sound dictionaries
+      if: steps.dictionaries.outputs.cache-hit != 'true'
+      shell: bash
+      run: mvn -B -pl cook-sfx -am -Dcook.skip=true -Dcook.sfx.skip=false -Dcook.sfx.fetch=true process-classes
+
+    - name: Verify sound dictionaries
+      shell: bash
+      run: |
+        set -euo pipefail
+        for v in 1.21.4 1.21.11; do
+          test -s "cook-sfx/out/${v}/vanilla.esdx"
+        done
+        ls -lh cook-sfx/out/*/vanilla.esdx

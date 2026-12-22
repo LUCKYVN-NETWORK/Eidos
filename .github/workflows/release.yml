@@ -26,6 +26,9 @@ jobs:
       - name: Prepare NMS server JARs
         uses: ./.github/actions/prepare-nms
 
+      - name: Prepare vanilla sound dictionaries
+        uses: ./.github/actions/prepare-sfx
+
       - name: Build and test reactor
         run: mvn -B -Dcook.skip=true clean test package
 

@@ -25,7 +25,7 @@ runs:
         trap 'rm -f "${ENTRIES_FILE}"' EXIT
         jar tf "${JAR_PATH}" > "${ENTRIES_FILE}"
 
-        REQUIRED_CLASSES=(
+        REQUIRED_ENTRIES=(
           "me/stella/Eidos.class"
           "me/stella/eidos/platform/bridge/SoundAssetSource.class"
           "me/stella/eidos/effects/sfx/dictionary/ClientSoundMirror.class"
@@ -35,10 +35,12 @@ runs:
           "me/stella/eidos/nms/common/contract/VersionBindings.class"
           "me/stella/eidos/nms/v1_21_4/PaperBridge2104.class"
           "me/stella/eidos/nms/v1_21_11/PaperBridge2111.class"
+          "me/stella/eidos/nms/v1_21_4/sfx/vanilla.esdx"
+          "me/stella/eidos/nms/v1_21_11/sfx/vanilla.esdx"
         )
-        for cls in "${REQUIRED_CLASSES[@]}"; do
-          if ! grep -qxF "${cls}" "${ENTRIES_FILE}"; then
-            echo "Error: missing required JAR entry: ${cls}" >&2
+        for entry in "${REQUIRED_ENTRIES[@]}"; do
+          if ! grep -qxF "${entry}" "${ENTRIES_FILE}"; then
+            echo "Error: missing required JAR entry: ${entry}" >&2
             exit 1
           fi
         done
@@ -57,13 +59,9 @@ runs:
           fi
         fi
 
-        ESDX_LIST="$(unzip -l "${JAR_PATH}" | grep -E '\.esdx$' || true)"
-        if [ -n "${ESDX_LIST}" ]; then
-          echo "Bundled ESDX dictionaries:"
-          echo "${ESDX_LIST}"
-        else
-          echo "Bundled ESDX dictionaries: none"
-        fi
+        ESDX_LIST="$(unzip -l "${JAR_PATH}" | grep -E '\.esdx$')"
+        echo "Bundled ESDX dictionaries:"
+        echo "${ESDX_LIST}"
 
         JAR_SIZE="$(du -h "${JAR_PATH}" | cut -f1)"
         ENTRY_COUNT="$(wc -l < "${ENTRIES_FILE}" | tr -d ' ')"
@@ -78,7 +76,7 @@ runs:
           echo "- **Leaked External Classes:** 0"
           echo "- **Bundled ESDX:**"
           echo '```text'
-          echo "${ESDX_LIST:-none}"
+          echo "${ESDX_LIST}"
           echo '```'
           echo ""
           echo "### Surefire Results"
