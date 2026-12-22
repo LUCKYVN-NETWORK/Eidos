@@ -92,11 +92,7 @@ class initialization, so one renamed accessor no longer turns the whole accessor
 
 ## Remaining work
 
-1. ~~Port or drop `v1_21_8`~~: dropped. 1.21.5–1.21.10 servers have no bridge.
-2. ~~Delete the legacy NMS-bound classes from `nms/common`~~: done; `common` compiles without a server
-   jar, so `javac` enforces the rule.
-3. ~~Update `AGENTS.md` §3/§4~~: done; `PackageStructureRuleTest` already covers `nms/common`.
-4. Add a facet-overhead regression benchmark under `core/src/test/java/me/stella/eidos/performance`.
+Add a facet-overhead regression benchmark under `core/src/test/java/me/stella/eidos/performance`.
 
 ## Open questions
 
