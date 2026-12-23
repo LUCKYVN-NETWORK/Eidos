@@ -8,6 +8,9 @@ import java.util.Objects;
 
 /**
  * Resolved CLI and system-property configuration for {@link CookNmsMain}.
+ *
+ * @param javaVersion feature version of {@code javaExecutable}; {@link Integer#MAX_VALUE} when {@code cook.java}
+ *                    names the executable, because its version is then unknown and not checked
  */
 public record CookNmsOptions(
         Path cookDir,
@@ -16,6 +19,7 @@ public record CookNmsOptions(
         boolean force,
         boolean testLibs,
         String javaExecutable,
+        int javaVersion,
         List<Path> inputs
 ) {
 
@@ -42,6 +46,7 @@ public record CookNmsOptions(
                 isWindows() ? "java.exe" : "java"
         ).toString();
         String javaExecutable = System.getProperty("cook.java", defaultJava);
+        int javaVersion = System.getProperty("cook.java") == null ? Runtime.version().feature() : Integer.MAX_VALUE;
 
         List<Path> inputs = new ArrayList<>(args.length);
         for (String arg : args) {
@@ -49,7 +54,7 @@ public record CookNmsOptions(
                 inputs.add(Path.of(arg));
             }
         }
-        return new CookNmsOptions(cookDir, outDir, instancesDir, force, testLibs, javaExecutable, inputs);
+        return new CookNmsOptions(cookDir, outDir, instancesDir, force, testLibs, javaExecutable, javaVersion, inputs);
     }
 
     private static boolean isWindows() {

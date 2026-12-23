@@ -1,5 +1,6 @@
 package me.stella.eidos.cook.nms.cli;
 
+import me.stella.eidos.cook.nms.bundle.BundleJavaVersion;
 import me.stella.eidos.cook.nms.bundle.BundleScanner;
 import me.stella.eidos.cook.nms.bundle.PaperclipPatcher;
 import me.stella.eidos.cook.nms.bundle.VersionListEntry;
@@ -60,6 +61,12 @@ public final class CookNmsMain {
                 continue;
             }
             if (!jarUpToDate || !Files.isDirectory(instance.resolve("libraries"))) {
+                int requiredJava = BundleJavaVersion.required(jar);
+                if (requiredJava > options.javaVersion()) {
+                    System.out.println("[cook-nms] " + jar.getFileName() + ": skipped, needs Java " + requiredJava
+                            + " (running on " + options.javaVersion() + ")");
+                    continue;
+                }
                 PaperclipPatcher.cook(options.javaExecutable(), jar, entry, instance, target);
                 cooked++;
             }
