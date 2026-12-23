@@ -67,13 +67,15 @@ public final class PlatformBridgeLoader {
         if (candidates.isEmpty()) {
             throw new IllegalStateException("Unsupported Minecraft version " + version.versionString()
                     + " (key=" + version.key() + "); no compatible Eidos NMS bridge found."
-                    + " Supported version keys: " + describeRanges(adapters) + ".");
+                    + " Supported versions: " + describeRanges(adapters) + ".");
         }
 
         Throwable lastError = null;
+        boolean bridgeIncluded = false;
         for (AdapterDescriptor candidate : candidates) {
             try {
                 Class<?> clazz = Class.forName(candidate.className(), true, classLoader);
+                bridgeIncluded = true;
                 PlatformBridge bridge = (PlatformBridge) clazz.getConstructor().newInstance();
                 bridge.verifyCompatibility();
                 if (candidate.key() != version.key()) {
@@ -85,12 +87,19 @@ public final class PlatformBridgeLoader {
             } catch (ClassNotFoundException ex) {
                 lastError = ex;
             } catch (Throwable ex) {
+                bridgeIncluded = true;
                 lastError = ex;
                 logger.warning("[Eidos] Bridge candidate " + candidate.className()
                         + " failed compatibility probe: " + ex.getMessage());
             }
         }
 
+        if (!bridgeIncluded) {
+            String jar = version.isCalendarVersion() ? "Eidos-26.jar" : "Eidos.jar";
+            throw new IllegalStateException("This Eidos build does not include the NMS bridge for Minecraft "
+                    + version.versionString() + ". Install " + jar + " instead"
+                    + " (Eidos.jar is for 1.21.x servers, Eidos-26.jar for 26.x servers).", lastError);
+        }
         throw new IllegalStateException(
                 "Failed to bind any compatible Eidos NMS bridge for Minecraft " + version.versionString(),
                 lastError
@@ -117,14 +126,23 @@ public final class PlatformBridgeLoader {
             if (!out.isEmpty()) {
                 out.append(", ");
             }
-            out.append(adapter.key());
-            if (adapter.maxKey() == Integer.MAX_VALUE) {
-                out.append('+');
-            } else if (adapter.maxKey() != adapter.key()) {
-                out.append('-').append(adapter.maxKey());
-            }
+            out.append(describeRange(adapter));
         }
         return out.toString();
+    }
+
+    /** A bridge never leaves its major.minor line, so an open range is worded within that line. */
+    private static String describeRange(AdapterDescriptor adapter) {
+        String line = adapter.major() + "." + adapter.minor();
+        int lowest = adapter.key() - adapter.minor() * 100;
+        String from = lowest == 0 ? line : line + "." + lowest;
+        if (adapter.maxKey() == adapter.key()) {
+            return from;
+        }
+        if (adapter.maxKey() == Integer.MAX_VALUE) {
+            return lowest == 0 ? line + ".x" : from + " and later " + line + ".x";
+        }
+        return from + " to " + line + "." + (adapter.maxKey() - adapter.minor() * 100);
     }
 
     public static List<AdapterDescriptor> defaultAdapters() {

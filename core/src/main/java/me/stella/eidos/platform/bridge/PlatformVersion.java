@@ -43,11 +43,18 @@ public record PlatformVersion(int major, int minor, int patch, int key) {
     }
 
     /**
-     * The version as {@code major.minor.patch}.
+     * The version as Minecraft names it: {@code major.minor.patch}, except that a calendar version
+     * (major 26 or higher) without a patch release has no third part.
      *
-     * @return for example {@code 1.21.4}
+     * @return for example {@code 1.21.4}, {@code 26.3} or {@code 26.3.1}
      */
     public String versionString() {
-        return major + "." + minor + "." + patch;
+        String line = major + "." + minor;
+        return isCalendarVersion() && patch == 0 ? line : line + "." + patch;
+    }
+
+    /** Whether this is a year-based version such as {@code 26.3} rather than a {@code 1.x} one. */
+    boolean isCalendarVersion() {
+        return major >= 26;
     }
 }
