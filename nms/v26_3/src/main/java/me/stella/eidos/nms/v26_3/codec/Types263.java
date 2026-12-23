@@ -68,6 +68,7 @@ public final class Types263 {
             case PLAYERS -> SoundSource.PLAYERS;
             case AMBIENT -> SoundSource.AMBIENT;
             case VOICE -> SoundSource.VOICE;
+            case UI -> SoundSource.UI;
             default -> SoundSource.MASTER;
         };
     }
