@@ -7,48 +7,81 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  build:
+    name: build (${{ matrix.mc }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mc: '1.21'
+            java: '21'
+            jar: global/target/Eidos.jar
+          - mc: '26'
+            java: '25'
+            jar: global/target-26/Eidos-26.jar
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Java 21
+      - name: Set up Java ${{ matrix.java }}
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: ${{ matrix.java }}
           cache: maven
 
       - name: Prepare NMS server JARs
         uses: ./.github/actions/prepare-nms
+        with:
+          line: ${{ matrix.mc }}
 
       - name: Prepare vanilla sound dictionaries
         uses: ./.github/actions/prepare-sfx
+        with:
+          line: ${{ matrix.mc }}
 
       - name: Build and test reactor
-        run: mvn -B -Dcook.skip=true clean test package
+        run: mvn -B "-Dmc=${{ matrix.mc }}" -Dcook.skip=true clean test package
 
       - name: Verify shaded JAR and summarize tests
         uses: ./.github/actions/verify-jar
+        with:
+          line: ${{ matrix.mc }}
 
       - name: Generate SHA-256 checksum
-        run: (cd global/target && sha256sum Eidos.jar > Eidos.jar.sha256)
+        run: (cd "$(dirname "${{ matrix.jar }}")" && sha256sum "$(basename "${{ matrix.jar }}")" > "$(basename "${{ matrix.jar }}").sha256")
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Eidos-release
+          name: Eidos-release-${{ matrix.mc }}
           path: |
-            global/target/Eidos.jar
-            global/target/Eidos.jar.sha256
+            ${{ matrix.jar }}
+            ${{ matrix.jar }}.sha256
           retention-days: 30
 
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the JARs of both build lines
+        uses: actions/download-artifact@v4
+        with:
+          pattern: Eidos-release-*
+          path: release
+          merge-multiple: true
+
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "${GITHUB_REF_NAME}" global/target/Eidos.jar global/target/Eidos.jar.sha256 --generate-notes
+        run: >-
+          gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --generate-notes
+          release/Eidos.jar release/Eidos.jar.sha256
+          release/Eidos-26.jar release/Eidos-26.jar.sha256

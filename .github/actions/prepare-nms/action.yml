@@ -1,5 +1,10 @@
 name: Prepare NMS Server JARs
-description: Fetch and cook Mojang-mapped Paper server JARs into libs/nms
+description: Fetch and cook the Mojang-mapped Paper server JARs of one build line into libs/nms
+
+inputs:
+  line:
+    description: Build line, "1.21" (needs Java 21) or "26" (needs Java 25)
+    required: true
 
 runs:
   using: composite
@@ -11,16 +16,22 @@ runs:
         path: |
           libs/nms/*.jar
           libs/nms/test-libs-*
-        key: eidos-nms-paper-1.21.4-1.21.11-v4
+        key: eidos-nms-paper-${{ inputs.line == '26' && '26.3-v1' || '1.21.4-1.21.11-v4' }}
 
     - name: Fetch and cook Paper bundles
       if: steps.nms-cache.outputs.cache-hit != 'true'
       shell: bash
+      env:
+        MC_LINE: ${{ inputs.line }}
       run: |
         set -euo pipefail
         USER_AGENT="Eidos-CI/1.0 (https://github.com/LUCKYVN-NETWORK/Eidos)"
         mkdir -p libs/dist-server libs/nms cook-nms/nms
-        mvn -B -pl cook-nms -Dcook.skip=true compile
+        mvn -B -pl cook-nms "-Dmc=${MC_LINE}" -Dcook.skip=true compile
+        COOK_CLASSES=cook-nms/target/classes
+        if [ "${MC_LINE}" = "26" ]; then
+          COOK_CLASSES=cook-nms/target-26/classes
+        fi
 
         fetch_and_cook() {
           local project="$1"
@@ -34,7 +45,7 @@ runs:
 
           rm -rf cook-nms/nms
           mkdir -p cook-nms/nms
-          java -cp cook-nms/target/classes -Dcook.dir=cook-nms -Dcook.testlibs=true me.stella.eidos.cook.nms.cli.CookNmsMain "libs/dist-server/${project}-${mc_version}.jar"
+          java -cp "${COOK_CLASSES}" -Dcook.dir=cook-nms -Dcook.testlibs=true me.stella.eidos.cook.nms.cli.CookNmsMain "libs/dist-server/${project}-${mc_version}.jar"
 
           local cooked_jar
           cooked_jar="$(find cook-nms/nms -maxdepth 1 -type f -name '*.jar' | head -n 1)"
@@ -45,16 +56,35 @@ runs:
           test -s "libs/nms/test-libs-${mc_version}/_classpath.jar"
         }
 
-        fetch_and_cook paper 1.21.4 leaf-1.21.4.jar
-        fetch_and_cook paper 1.21.11 leaf-1.21.11.jar
+        case "${MC_LINE}" in
+          1.21)
+            fetch_and_cook paper 1.21.4 leaf-1.21.4.jar
+            fetch_and_cook paper 1.21.11 leaf-1.21.11.jar
+            ;;
+          26)
+            fetch_and_cook paper 26.3 leaf-26.3.jar
+            ;;
+          *)
+            echo "Error: unknown build line: ${MC_LINE}" >&2
+            exit 1
+            ;;
+        esac
 
         rm -rf libs/dist-server cook-nms/instances cook-nms/nms
 
     - name: Verify prepared NMS JARs
       shell: bash
+      env:
+        MC_LINE: ${{ inputs.line }}
       run: |
         set -euo pipefail
-        for f in leaf-1.21.4.jar leaf-1.21.11.jar test-libs-1.21.4/_classpath.jar test-libs-1.21.11/_classpath.jar; do
-          test -s "libs/nms/${f}"
+        case "${MC_LINE}" in
+          1.21) versions=(1.21.4 1.21.11) ;;
+          26) versions=(26.3) ;;
+          *) echo "Error: unknown build line: ${MC_LINE}" >&2; exit 1 ;;
+        esac
+        for v in "${versions[@]}"; do
+          test -s "libs/nms/leaf-${v}.jar"
+          test -s "libs/nms/test-libs-${v}/_classpath.jar"
         done
         ls -lh libs/nms/*.jar

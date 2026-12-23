@@ -1,5 +1,10 @@
 name: Prepare Vanilla Sound Dictionaries
-description: Build the vanilla.esdx dictionary of every supported version into cook-sfx/out
+description: Build the vanilla.esdx dictionaries of one build line into cook-sfx/out
+
+inputs:
+  line:
+    description: Build line, "1.21" (needs Java 21) or "26" (needs Java 25)
+    required: true
 
 runs:
   using: composite
@@ -9,7 +14,7 @@ runs:
       uses: actions/cache@v4
       with:
         path: cook-sfx/out
-        key: eidos-sfx-dictionaries-${{ hashFiles('cook-sfx/pom.xml', 'cook-sfx/versions.properties', 'cook-sfx/src/main/**', 'core/src/main/java/me/stella/eidos/effects/sfx/codec/**', 'core/src/main/java/me/stella/eidos/effects/sfx/dictionary/**') }}
+        key: eidos-sfx-dictionaries-${{ inputs.line }}-${{ hashFiles('cook-sfx/pom.xml', 'cook-sfx/versions.properties', 'cook-sfx/src/main/**', 'core/src/main/java/me/stella/eidos/effects/sfx/codec/**', 'core/src/main/java/me/stella/eidos/effects/sfx/dictionary/**') }}
 
     # Kept separately so that a change to the dictionary code does not download every sound again.
     - name: Cache downloaded sounds
@@ -17,19 +22,30 @@ runs:
       uses: actions/cache@v4
       with:
         path: cook-sfx/.cache
-        key: eidos-sfx-sounds-${{ hashFiles('cook-sfx/versions.properties') }}
-        restore-keys: eidos-sfx-sounds-
+        key: eidos-sfx-sounds-${{ inputs.line }}-${{ hashFiles('cook-sfx/versions.properties') }}
+        restore-keys: |
+          eidos-sfx-sounds-${{ inputs.line }}-
+          eidos-sfx-sounds-
 
     - name: Build sound dictionaries
       if: steps.dictionaries.outputs.cache-hit != 'true'
       shell: bash
-      run: mvn -B -pl cook-sfx -am -Dcook.skip=true -Dcook.sfx.skip=false -Dcook.sfx.fetch=true process-classes
+      env:
+        MC_LINE: ${{ inputs.line }}
+      run: mvn -B -pl cook-sfx -am "-Dmc=${MC_LINE}" -Dcook.skip=true -Dcook.sfx.skip=false -Dcook.sfx.fetch=true process-classes
 
     - name: Verify sound dictionaries
       shell: bash
+      env:
+        MC_LINE: ${{ inputs.line }}
       run: |
         set -euo pipefail
-        for v in 1.21.4 1.21.11; do
+        case "${MC_LINE}" in
+          1.21) versions=(1.21.4 1.21.11) ;;
+          26) versions=(26.3) ;;
+          *) echo "Error: unknown build line: ${MC_LINE}" >&2; exit 1 ;;
+        esac
+        for v in "${versions[@]}"; do
           test -s "cook-sfx/out/${v}/vanilla.esdx"
         done
         ls -lh cook-sfx/out/*/vanilla.esdx

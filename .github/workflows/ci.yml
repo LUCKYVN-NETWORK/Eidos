@@ -20,41 +20,58 @@ permissions:
 
 jobs:
   build-and-test:
+    name: build-and-test (${{ matrix.mc }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mc: '1.21'
+            java: '21'
+            jar: global/target/Eidos.jar
+          - mc: '26'
+            java: '25'
+            jar: global/target-26/Eidos-26.jar
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Java 21
+      - name: Set up Java ${{ matrix.java }}
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: ${{ matrix.java }}
           cache: maven
 
       - name: Prepare NMS server JARs
         uses: ./.github/actions/prepare-nms
+        with:
+          line: ${{ matrix.mc }}
 
       - name: Prepare vanilla sound dictionaries
         uses: ./.github/actions/prepare-sfx
+        with:
+          line: ${{ matrix.mc }}
 
       - name: Build and test reactor
-        run: mvn -B -Dcook.skip=true clean test package
+        run: mvn -B "-Dmc=${{ matrix.mc }}" -Dcook.skip=true clean test package
 
       - name: Verify shaded JAR and summarize tests
         uses: ./.github/actions/verify-jar
+        with:
+          line: ${{ matrix.mc }}
 
-      - name: Upload Eidos.jar artifact
+      - name: Upload shaded JAR artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Eidos-jar
-          path: global/target/Eidos.jar
+          name: Eidos-jar-${{ matrix.mc }}
+          path: ${{ matrix.jar }}
           retention-days: 14
 
       - name: Upload Surefire reports on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: surefire-reports
-          path: core/target/surefire-reports/
+          name: surefire-reports-${{ matrix.mc }}
+          path: "**/target*/surefire-reports/"
           retention-days: 7

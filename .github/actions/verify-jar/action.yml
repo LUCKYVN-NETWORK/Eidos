@@ -1,14 +1,50 @@
 name: Verify Shaded JAR and Summarize Tests
-description: Validate shaded Eidos.jar manifest, bridge classes, absence of leaked dependencies, and write test summary
+description: Validate the shaded JAR of one build line (manifest, plugin.yml, bridge classes, no leaked dependencies) and write the test summary
+
+inputs:
+  line:
+    description: Build line, "1.21" or "26"
+    required: true
 
 runs:
   using: composite
   steps:
-    - name: Verify Eidos.jar and summarize test results
+    - name: Verify shaded JAR and summarize test results
       shell: bash
+      env:
+        MC_LINE: ${{ inputs.line }}
       run: |
         set -euo pipefail
-        JAR_PATH="global/target/Eidos.jar"
+        case "${MC_LINE}" in
+          1.21)
+            BUILD_DIR="target"
+            JAR_PATH="global/target/Eidos.jar"
+            API_VERSION="1.21"
+            BRIDGE_ENTRIES=(
+              "me/stella/eidos/nms/v1_21_4/PaperBridge2104.class"
+              "me/stella/eidos/nms/v1_21_11/PaperBridge2111.class"
+              "me/stella/eidos/nms/v1_21_4/sfx/vanilla.esdx"
+              "me/stella/eidos/nms/v1_21_11/sfx/vanilla.esdx"
+            )
+            FOREIGN_BRIDGES='^me/stella/eidos/nms/v26_[^/]*/.*\.class$'
+            MODULES=(core nms/common nms/v1_21_4 nms/v1_21_11)
+            ;;
+          26)
+            BUILD_DIR="target-26"
+            JAR_PATH="global/target-26/Eidos-26.jar"
+            API_VERSION="26.3"
+            BRIDGE_ENTRIES=(
+              "me/stella/eidos/nms/v26_3/PaperBridge263.class"
+              "me/stella/eidos/nms/v26_3/sfx/vanilla.esdx"
+            )
+            FOREIGN_BRIDGES='^me/stella/eidos/nms/v1_[^/]*/.*\.class$'
+            MODULES=(core nms/common nms/v26_3)
+            ;;
+          *)
+            echo "Error: unknown build line: ${MC_LINE}" >&2
+            exit 1
+            ;;
+        esac
         test -s "${JAR_PATH}"
 
         MANIFEST="$(unzip -p "${JAR_PATH}" META-INF/MANIFEST.MF)"
@@ -18,6 +54,10 @@ runs:
         PLUGIN_YML="$(unzip -p "${JAR_PATH}" plugin.yml)"
         if echo "${PLUGIN_YML}" | grep -qF '${project.version}'; then
           echo "Error: plugin.yml contains unfiltered \${project.version}" >&2
+          exit 1
+        fi
+        if ! echo "${PLUGIN_YML}" | tr -d '\r' | grep -qxF "api-version: '${API_VERSION}'"; then
+          echo "Error: plugin.yml does not declare api-version '${API_VERSION}'" >&2
           exit 1
         fi
 
@@ -33,10 +73,7 @@ runs:
           "me/stella/eidos/nms/common/compose/EntityPacketComposer.class"
           "me/stella/eidos/nms/common/compose/BundleComposer.class"
           "me/stella/eidos/nms/common/contract/VersionBindings.class"
-          "me/stella/eidos/nms/v1_21_4/PaperBridge2104.class"
-          "me/stella/eidos/nms/v1_21_11/PaperBridge2111.class"
-          "me/stella/eidos/nms/v1_21_4/sfx/vanilla.esdx"
-          "me/stella/eidos/nms/v1_21_11/sfx/vanilla.esdx"
+          "${BRIDGE_ENTRIES[@]}"
         )
         for entry in "${REQUIRED_ENTRIES[@]}"; do
           if ! grep -qxF "${entry}" "${ENTRIES_FILE}"; then
@@ -44,6 +81,12 @@ runs:
             exit 1
           fi
         done
+
+        if grep -E "${FOREIGN_BRIDGES}" "${ENTRIES_FILE}" > /dev/null; then
+          echo "Error: ${JAR_PATH} contains bridge classes of the other build line" >&2
+          grep -E "${FOREIGN_BRIDGES}" "${ENTRIES_FILE}" | head -n 20 >&2
+          exit 1
+        fi
 
         if grep -E '^(net/minecraft|org/bukkit|io/netty|com/comphenix|com/mojang)/' "${ENTRIES_FILE}" > /dev/null; then
           echo "Error: leaked external dependencies found in ${JAR_PATH}" >&2
@@ -69,7 +112,7 @@ runs:
         echo "Verified ${JAR_PATH} (${JAR_SIZE}, ${ENTRY_COUNT} entries, 0 leaked classes)"
 
         {
-          echo "## Eidos Build & Test Summary"
+          echo "## Eidos Build & Test Summary (line ${MC_LINE})"
           echo ""
           echo "- **Shaded JAR:** \`${JAR_PATH}\` (${JAR_SIZE}, ${ENTRY_COUNT} entries)"
           echo "- **Manifest:** \`Main-Class: me.stella.Eidos\`, \`paperweight-mappings-namespace: mojang\`"
@@ -81,6 +124,8 @@ runs:
           echo ""
           echo "### Surefire Results"
           echo '```text'
-          grep -h "Tests run:" core/target/surefire-reports/*.txt nms/common/target/surefire-reports/*.txt nms/v1_21_4/target/surefire-reports/*.txt nms/v1_21_11/target/surefire-reports/*.txt 2>/dev/null || true
+          for module in "${MODULES[@]}"; do
+            grep -h "Tests run:" "${module}/${BUILD_DIR}"/surefire-reports/*.txt 2>/dev/null || true
+          done
           echo '```'
         } >> "${GITHUB_STEP_SUMMARY}"
