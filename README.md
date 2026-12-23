@@ -5,7 +5,7 @@
   <p><strong>The shared toolkit behind <a href="https://github.com/LUCKYVN-NETWORK">LuckyVN</a>'s Paper and Leaf plugins</strong></p>
 
   <p>
-    <a href="https://www.minecraft.net/"><img src="https://img.shields.io/badge/Minecraft-1.21.4%20%7C%201.21.11%2B-0284c7?style=for-the-badge&logo=minecraft&logoColor=white" alt="Minecraft 1.21.4 | 1.21.11+" /></a>
+    <a href="https://www.minecraft.net/"><img src="https://img.shields.io/badge/Minecraft-1.21.4%20%7C%201.21.11%2B%20%7C%2026.3-0284c7?style=for-the-badge&logo=minecraft&logoColor=white" alt="Minecraft 1.21.4 | 1.21.11+ | 26.3" /></a>
     <a href="https://adoptium.net/"><img src="https://img.shields.io/badge/Java-21%2B-6366f1?style=for-the-badge&logo=openjdk&logoColor=white" alt="Java 21+" /></a>
     <a href="https://maven.apache.org/"><img src="https://img.shields.io/badge/Maven-3.9%2B-c71a36?style=for-the-badge&logo=maven&logoColor=white" alt="Maven 3.9+" /></a>
     <a href="https://papermc.io/"><img src="https://img.shields.io/badge/Platform-Paper%20%7C%20Leaf-16a34a?style=for-the-badge" alt="Platform Paper | Leaf" /></a>
@@ -30,7 +30,14 @@
 **Eidos** is the common foundation for the plugins on the LuckyVN Minecraft network. Instead of every plugin building its own threading helpers, fake entities, sound throttling and version-specific code, they all share one well-tested library. Eidos runs as a standalone plugin that others depend on, or it can be bundled into a single plugin.
 
 > [!IMPORTANT]
-> **Requirements:** Java 21 or newer, and a Paper or Leaf server on Minecraft 1.21.4, 1.21.11+ or 26.3+ (26.3 needs Java 25). ProtocolLib is optional: when it is installed, Eidos only uses it to check that a client is new enough (1.19.4+) to see display entities.
+> **Requirements:** a Paper or Leaf server, with the download that matches it:
+>
+> | Your server | Use | Java |
+> |---|---|---|
+> | Minecraft 1.21.4, or 1.21.11 and later 1.21 releases | `Eidos.jar` | 21 or newer |
+> | Minecraft 26.3 | `Eidos-26.jar` | 25 or newer |
+>
+> ProtocolLib is optional: when it is installed, Eidos only uses it to check that a client is new enough (1.19.4+) to see display entities.
 
 ---
 
@@ -73,17 +80,20 @@
 
 ## Building
 
-You need JDK 21+, Maven 3.9+, JDK 25+ for the 26.3 module, and the Mojang-mapped Paper/Leaf server jars for 1.21.4, 1.21.11 and 26.3 in `libs/nms/` (see [libs/nms/README.md](libs/nms/README.md); `cook-nms` can extract them from Paperclip/Leaper bundles placed in `libs/dist-server/`).
+You need Maven 3.9+ and the Mojang-mapped Paper/Leaf server jars in `libs/nms/` (see [libs/nms/README.md](libs/nms/README.md); `cook-nms` can extract them from Paperclip/Leaper bundles placed in `libs/dist-server/`). There are two separate builds; you only need the tools for the one you run.
 
-```bash
-mvn -B -Dcook.skip=true clean test package
-```
+| Build | JDK | Server jars | Command | Result |
+|---|---|---|---|---|
+| Minecraft 1.21 (default) | 21+ | 1.21.4 and 1.21.11 | `mvn -B -Dcook.skip=true clean test package` | `global/target/Eidos.jar` |
+| Minecraft 26.3 | 25+ | 26.3 | `mvn -B "-Dmc=26" -Dcook.skip=true clean test package` | `global/target-26/Eidos-26.jar` |
 
-This runs the 534-test offline suite across `core`, `cook-sfx`, `nms/common`, `nms/v1_21_4`, and `nms/v1_21_11`, and produces the plugin at **`global/target/Eidos.jar`**. Drop `-Dcook.skip=true` to extract the server jars first (or add `-Dcook.testlibs=true` to unpack per-version server test libraries from `libs/dist-server/`), and pass `-Deidos.nms.1_21_4=...` or `-Deidos.nms.1_21_11=...` to use jars stored elsewhere.
+Both commands also run the offline tests. The two builds write to different folders, so building one never removes the other. Drop `-Dcook.skip=true` to extract the server jars first (or add `-Dcook.testlibs=true` to unpack per-version server test libraries from `libs/dist-server/`), and pass `-Deidos.nms.1_21_4=...`, `-Deidos.nms.1_21_11=...` or `-Deidos.nms.26_3=...` to use jars stored elsewhere.
 
 ### Verified Compatibility
 
-Both **Paper `1.21.4`** and **Leaf `1.21.11`** are verified by the automated test suite (`534` tests across core, the sound dictionary tool, common, and both version adapters) and live multi-bot server runs (all 5 virtual entity types, `PacketFrame` + particles + sounds, PlugMan reload & guard, and 20-bot / 200-entity movement, teleport, and metadata churn — with zero kicks, zero errors, and zero leaked viewer state on disconnect).
+Both **Paper `1.21.4`** and **Leaf `1.21.11`** are verified by the automated test suite and live multi-bot server runs (all 5 virtual entity types, `PacketFrame` + particles + sounds, PlugMan reload & guard, and 20-bot / 200-entity movement, teleport, and metadata churn — with zero kicks, zero errors, and zero leaked viewer state on disconnect).
+
+**Minecraft `26.3`** support is new. It passes the same test suite against both Paper and Leaf, and Eidos has been started on a server of each, but it has not been tried with players connected yet.
 
 ---
 
@@ -94,7 +104,7 @@ Both **Paper `1.21.4`** and **Leaf `1.21.11`** are verified by the automated tes
 
 ### As a shared plugin (recommended)
 
-1. Install `Eidos.jar` on the server and add `depend: [Eidos]` to your `plugin.yml`.
+1. Install `Eidos.jar` (or `Eidos-26.jar` on 26.3) on the server and add `depend: [Eidos]` to your `plugin.yml`.
 2. Eidos is not yet published to a remote Maven repository. Place `Eidos.jar` in a local `libs/` folder in your plugin project and add it with `<scope>system</scope>`:
 
 ```xml
@@ -130,7 +140,7 @@ scope.onClose(() -> myCache.clear());                      // your own cleanup r
 
 ### Embedded in a single plugin
 
-Shade `eidos-core` and the `eidos-nms-*` modules into your plugin and run your own runtime:
+Shade `eidos-core`, `eidos-nms-common` and the `eidos-nms-*` version modules of your build into your plugin and run your own runtime:
 
 ```java
 EidosRuntime runtime = EidosRuntime.builder(this)

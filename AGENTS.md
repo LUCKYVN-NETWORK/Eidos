@@ -34,7 +34,7 @@ Every change must use atomic Conventional Commits: one logical change per commit
   - `build` — Maven POMs, `cook-nms`, shading, enforcer rules
   - `chore` / `ci` — maintenance or CI configuration
 - **Allowed `<scope>`:**
-  `execution`, `platform`, `runtime`, `effects`, `data`, `api`, `nms`, `nms-common`, `nms-2104`, `nms-2111`, `cook-nms`, `cook-sfx`, `global`, `bench`, `deps`.
+  `execution`, `platform`, `runtime`, `effects`, `data`, `api`, `nms`, `nms-common`, `nms-2104`, `nms-2111`, `nms-263`, `cook-nms`, `cook-sfx`, `global`, `bench`, `deps`.
 - **Body (when non-trivial):** Explain *why* the change is needed and include before/after metrics for `perf` commits. Never include internal phase/tier labels or AI attribution.
 
 ### Examples
@@ -77,8 +77,8 @@ Do **not** place `.java` files directly inside flat parent packages (`me.stella.
    - The plugin that hosts the runtime (the standalone Eidos plugin, or a plugin that shades one) calls `EidosRuntime.close()` (or `shutdown()`: it closes every plugin scope, marks the executor shutting down, then closes the engine) in `onDisable`: Bukkit cancels a plugin's tasks at disable, so queued main-thread hops and pending `SYNC` statuses settle with `RejectedExecutionException` only through it. A status failed that way means the task never ran.
 2. **Strict `core` ↔ `nms` Boundary:**
    - `core` (`eidos-core`) must have zero compile-time NMS or ProtocolLib dependencies; all NMS packets and connection handles remain opaque `Object`s behind `PlatformBridge`.
-   - `nms/common` names no `net.minecraft`, `com.mojang`, CraftBukkit or Netty types and compiles without a server jar. Packet order and diffing live in its `compose` layer; each version module (`v1_21_4`, `v1_21_11`) implements the `contract` facets against its own server jar and extends `ComposedPlatformBridge`.
-   - Never shade `net.minecraft.*`, `org.bukkit.*`, `io.netty.*`, or `com.comphenix.*` into `global/target/Eidos.jar`. Keep `paperweight-mappings-namespace: mojang` in `MANIFEST.MF`.
+   - `nms/common` names no `net.minecraft`, `com.mojang`, CraftBukkit or Netty types and compiles without a server jar. Packet order and diffing live in its `compose` layer; each version module (`v1_21_4`, `v1_21_11`, `v26_3`) implements the `contract` facets against its own server jar and extends `ComposedPlatformBridge`.
+   - Never shade `net.minecraft.*`, `org.bukkit.*`, `io.netty.*`, or `com.comphenix.*` into `global/target/Eidos.jar` or `global/target-26/Eidos-26.jar`. Keep `paperweight-mappings-namespace: mojang` in `MANIFEST.MF`.
 3. **Resource & Lifecycle Hygiene:**
    - Track viewers strictly by `UUID` (never store `Player` references in long-lived sets/maps).
    - Every viewer-indexed state (`VirtualEntityManager`, `PacketSoundDispatcher`, `PacketFrameCoordinator`, `ClientProtocolGate`, `PlayerSpatialIndex`) must clean up on `PlayerQuitEvent` via `BukkitLifecycleBridge`.
@@ -169,7 +169,11 @@ Every PR touching hot paths, concurrency, packets, or lifecycle must include:
 
 ### Standard Build & Verification Commands
 ```powershell
-# Run full reactor build, all unit/integration/performance tests, and shaded JAR packaging
+# Minecraft 1.21 line (default), JDK 21: full reactor build, all tests, global/target/Eidos.jar
 mvn -B -o "-Dcook.skip=true" clean test package
+
+# Minecraft 26 line, JDK 25: same, global/target-26/Eidos-26.jar
+# (leave out -o the first time so Maven can download the 26.3 API)
+mvn -B -o "-Dmc=26" "-Dcook.skip=true" clean test package
 ```
-Pass `-Deidos.nms.1_21_4=...`, `-Deidos.nms.1_21_11=...` if NMS server JARs are located outside `libs/nms/`.
+A change to `core`, `nms/common`, `global` or a POM must pass both lines. Pass `-Deidos.nms.1_21_4=...`, `-Deidos.nms.1_21_11=...`, `-Deidos.nms.26_3=...` if NMS server JARs are located outside `libs/nms/`.

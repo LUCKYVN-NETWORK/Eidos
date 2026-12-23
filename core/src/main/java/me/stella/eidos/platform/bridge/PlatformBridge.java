@@ -23,7 +23,7 @@ import java.util.UUID;
  * Version-isolated NMS and packet boundary. All NMS packet types and connection handles are kept
  * opaque ({@code Object}) so {@code eidos-core} has zero NMS compile dependencies.
  * <p>
- * This is engine territory: Eidos selects the implementation for the running server version (1.21.4 or 1.21.11)
+ * This is engine territory: Eidos selects the implementation for the running server version (1.21.4, 1.21.11 or 26.3)
  * at startup, and its methods build and inspect packets on behalf of the entity, sound, particle and frame
  * systems. Plugins can reach it through {@code EidosService#bridge()} but should prefer the scope, dispatcher and
  * frame APIs; almost nothing here is meant for direct use.

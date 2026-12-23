@@ -25,13 +25,33 @@ nms/common  (version-neutral)
               EntityPacketComposer, BundleComposer, PacketBudget, HudComposer
   bridge/     ComposedPlatformBridge implements PlatformBridge from VersionBindings
 
-nms/v1_21_4, nms/v1_21_11  (each compiled against its own server jar)
+nms/v1_21_4, nms/v1_21_11, nms/v26_3  (each compiled against its own server jar)
   PaperBridge21XX          extends ComposedPlatformBridge, builds VersionBindings
   packet/                  EntityPackets21XX, BundleCodec21XX, HudPackets21XX, WorldPackets21XX, EffectPackets21XX
   metadata/                MetadataBindings21XX (MetaField -> EntityDataAccessor), MetadataWriter21XX
   network/                 Connections21XX
   codec/                   Types21XX, ItemNbt21XX
+                           (the 26.3 module uses the suffix 263 in place of 21XX)
 ```
+
+## Build lines
+
+One code base, two independent builds, selected by the Maven property `mc`:
+
+| | default, or `-Dmc=1.21` | `-Dmc=26` |
+|---|---|---|
+| JDK and Java release | 21 | 25 |
+| Paper API | 1.21.4 | 26.3 |
+| Version modules | `nms/v1_21_4`, `nms/v1_21_11` | `nms/v26_3` |
+| Output folder | `target/` | `target-26/` |
+| Plugin JAR | `global/target/Eidos.jar` | `global/target-26/Eidos-26.jar` |
+
+`core`, `nms/common`, the `cook-*` tools and `global` belong to both lines and are compiled against the line's
+Paper API, so an API that a line lacks fails its build. The settings live in the `mc-1.21` and `mc-26` profiles of
+the root POM; `nms/pom.xml` and `global/pom.xml` add the version modules under the same activations. Each JAR
+contains only its own bridges, and `PlatformBridgeLoader` names the other JAR when it is installed on the wrong
+server. Both lines use the same Maven coordinates, so `mvn install` of one overwrites the other in the local
+repository.
 
 What goes where:
 
@@ -90,6 +110,18 @@ class initialization, so one renamed accessor no longer turns the whole accessor
 - `Connection` extends a Netty type, so a module without Netty transport on the classpath cannot name it
   in source; `Connections2111` chains the public field getters through one method handle.
 
+## Divergences found while porting 26.3
+
+- Entity type constants moved from `EntityType` to `EntityTypes`.
+- Move packets carry a `VecDelta` and position syncs a `PositionPath`; both can describe several steps. Eidos
+  sends single linear ones, which encode and decode at 1/4096 exactly as before.
+- `ENTITY_COUNTER` moved from `Entity` to `ServerLevel`, whose `getNextEntityId()` never returns 0;
+  `EntityPackets263.nextEntityId()` skips 0 too.
+- `ClientboundUpdateAttributesPacket(int, List)` is still public on Leaf and private on Paper.
+- Living entities, so armor stands too, queue a 3-tick interpolation step per position packet instead of
+  restarting one. A stand moved every tick trails slightly more than on 1.21.11; a real one does the same.
+- `SoundCategory.UI` fell through to `MASTER`. 1.21.11 had the same gap; both versions now map it.
+
 ## Remaining work
 
 Add a facet-overhead regression benchmark under `core/src/test/java/me/stella/eidos/performance`.
@@ -105,12 +137,12 @@ Add a facet-overhead regression benchmark under `core/src/test/java/me/stella/ei
   non-`Entity` constructors are private. Worth measuring; a `static final` method handle to the private
   buffer constructor would not avoid the buffer either.
 
-## Real-packet tests (`nms/v1_21_4` and `nms/v1_21_11`)
+## Real-packet tests (version modules)
 
-The tests in `me.stella.eidos.nms.v1_21_4.{ordering,packet}` and `me.stella.eidos.nms.v1_21_11.{ordering,packet}`
+The tests in the `ordering` and `packet` packages of `me.stella.eidos.nms.{v1_21_4,v1_21_11,v26_3}`
 build packets with the real server constructors and apply them to a transcription of the client's handlers
 (`RealClient`). Booting the server registries needs each version's server runtime libraries, which are not part
-of the build. They are read from `libs/nms/test-libs-1.21.4/` and `libs/nms/test-libs-1.21.11/` (git-ignored;
+of the build. They are read from `libs/nms/test-libs-<version>/` (1.21.4, 1.21.11, 26.3; git-ignored;
 `libs/nms/test-libs/` is also recognized as a legacy fallback for 1.21.4) and the tests are **skipped**, not
 failed, when `_classpath.jar` is absent, so the normal offline build passes on any machine.
 
@@ -126,8 +158,12 @@ To assemble `test-libs-<version>`:
    directory to `libs/nms/test-libs-<version>/`. Surefire appends `_classpath.jar` to the test classpath, and
    each version POM excludes overlapping compile/API dependencies so the version's runtime libraries take
    precedence.
-2. Run `mvn -B -o "-Dcook.skip=true" -pl nms/v1_21_4,nms/v1_21_11 -am test`; the reports show the tests as
-   run instead of skipped.
+
+   For 26.3 the directory is `libs/nms/test-libs-26.3/`: use JDK 25, compile `cook-nms` with `"-Dmc=26"`, run it
+   from `cook-nms/target-26/classes` against the 26.3 bundle.
+2. Run `mvn -B -o "-Dcook.skip=true" -pl nms/v1_21_4,nms/v1_21_11 -am test`, or
+   `mvn -B -o "-Dmc=26" "-Dcook.skip=true" -pl nms/v26_3 -am test` on JDK 25; the reports show the tests as run
+   instead of skipped.
 
 `target/ordering-results.txt`, `ordering-random.txt` and `ordering-stall.txt` list, for each scenario, the
 packets the client received in delivery order and the final position and metadata error.

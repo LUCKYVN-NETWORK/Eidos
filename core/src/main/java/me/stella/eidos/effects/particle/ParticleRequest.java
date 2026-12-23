@@ -13,8 +13,8 @@ import java.util.Objects;
  * {@code false}, so the particle is only sent to players within the normal particle distance and respects
  * each client's particle setting. Use {@link #forced()} and {@link #alwaysShown()} to opt out.
  *
- * <p>Both supported server versions (1.21.4 and 1.21.11) hand the two flags unchanged to
- * {@code ClientboundLevelParticlesPacket}, so they behave identically on both.
+ * <p>Every supported server version (1.21.4, 1.21.11 and 26.3) hands the two flags unchanged to
+ * {@code ClientboundLevelParticlesPacket}, so they behave identically on all of them.
  *
  * @param particle        the particle type, never null
  * @param data            particle data required by {@link Particle#getDataType()}, otherwise null

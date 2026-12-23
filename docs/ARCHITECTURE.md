@@ -1,6 +1,6 @@
 # Eidos Architecture & Integration Guide
 
-**Eidos** is the shared Java 21 infrastructure library and Paper/Leaf plugin for the LuckyVN Minecraft network (`1.21.4` – `1.21.11+`).
+**Eidos** is the shared Java infrastructure library and Paper/Leaf plugin for the LuckyVN Minecraft network (`1.21.4` and `1.21.11+` on Java 21, `26.3` on Java 25, built as [two lines](NMS_LAYERING.md#build-lines)).
 
 New here? [README.md](README.md) in this folder says which document answers what, and what is still open.
 
@@ -24,7 +24,7 @@ New here? [README.md](README.md) in this folder says which document answers what
 Eidos replaces systems that were duplicated across five sibling projects: **Folle** and **Creer**/**Sulfur** (Leaf, single module: three-lane scheduler, virtual armor stands and displays, sound and particle dispatchers, component storage), **Capybara** (multi-version `nms/v*` modules, `cook-nms`) and **EntityDisplay** (`core` without NMS, opaque packets, tick-scoped bundles). When a design here looks unusual, those are the implementations it was measured against.
 
 1. **Version-neutral `nms/common` (`ComposedPlatformBridge`)**: packet sequencing, diffing and budgets are shared; packet construction lives in per-version facets compiled against each server jar (see [NMS_LAYERING.md](NMS_LAYERING.md)).
-2. **Range-bounded binding (`PlatformBridgeLoader`)**: each bridge declares the server version keys it accepts (`1.21.4` exactly; `1.21.11` and later hotfixes); candidates are tried newest first after `verifyCompatibility()`, and servers outside every range fail at enable with the supported keys listed.
+2. **Range-bounded binding (`PlatformBridgeLoader`)**: each bridge declares the server version keys it accepts (`1.21.4` exactly; `1.21.11` and later 1.21 releases; `26.3` and its patch releases); candidates are tried newest first after `verifyCompatibility()`, and servers outside every range fail at enable with the supported versions listed. A JAR that lacks the matching bridge says which JAR to install.
 3. **Chunk-bucketed `PlayerSpatialIndex`**: 16x16 chunk-grid buckets (`O(local)`) replace full-player scans, and snapshot updates are synchronized so `seedPlayer`/`removePlayer` never race with periodic `SYNC` refreshes.
 4. **Collision-free entity ids**: `VirtualEntityIdAllocator` delegates to NMS `Entity.ENTITY_COUNTER` via `PlatformBridge.nextEntityId()`.
 5. **UUID viewer tracking**: viewer sets store `UUID`s, never `Player` references, and `BukkitLifecycleBridge` cleans up entities, sound and SFX state, protocol gates and pipelines on quit, world change and respawn. Quit removes the player from the spatial index first, and `PacketFrameCoordinator.pipelineFor` only creates pipelines for viewers the index knows, so work still in flight at quit cannot recreate a departed viewer's pipeline.
@@ -51,7 +51,8 @@ Eidos/
 ├── nms/
 │   ├── common/                # contract + compose + ComposedPlatformBridge (version-neutral; see NMS_LAYERING.md)
 │   ├── v1_21_4/               # PaperBridge2104 (composed facets: packet, metadata, network, codec)
-│   └── v1_21_11/              # PaperBridge2111 (composed facets: packet, metadata, network, codec)
+│   ├── v1_21_11/              # PaperBridge2111 (composed facets: packet, metadata, network, codec)
+│   └── v26_3/                 # PaperBridge263 (same facets; built only by the -Dmc=26 line)
 └── global/                    # Shaded plugin jar (me.stella.Eidos + plugin.yml + config.yml)
 ```
 
@@ -219,7 +220,7 @@ Never used: stereo sounds, and gameplay cues matched by `GameplaySignalFilter` (
 | `*.eswb` + `.eswb.bits` | The original Ogg files (52 MB) and a bitmap of which are present | Server disk only, when `dictionary.fetch-vanilla-audio` is on. Never in the jar; the CI jar check fails on `.ogg` or `.eswb` |
 | `*.esfx` | One compiled sequence, zlib-compressed with a CRC-32 | `plugins/Eidos/sfx/cache/compiled/` |
 
-- **Building it:** `mvn -pl cook-sfx -am process-classes "-Dcook.sfx.skip=false"` (add `"-Dcook.sfx.version=1.21.11"` for one version), then a normal full build. It uses assets from a local launcher or, with `-Dcook.sfx.fetch=true`, Mojang's servers. Asset indexes are pinned by SHA-1 in `cook-sfx/versions.properties`, sounds over 6 s, streamed sounds and music are left out, and repeated builds are byte-identical. A local jar includes only the versions built on that machine; CI and releases build both through `.github/actions/prepare-sfx`, and the jar check fails if one is missing.
+- **Building it:** `mvn -pl cook-sfx -am process-classes "-Dcook.sfx.skip=false"` (it builds the versions of the selected build line; add `"-Dcook.sfx.version=1.21.11"` for one version), then a normal full build. It uses assets from a local launcher or, with `-Dcook.sfx.fetch=true`, Mojang's servers. Asset indexes are pinned by SHA-1 in `cook-sfx/versions.properties`, sounds over 6 s, streamed sounds and music are left out, and repeated builds are byte-identical. A local jar includes only the versions built on that machine; CI and releases build the versions of each line through `.github/actions/prepare-sfx`, and the jar check fails if one is missing.
 - **Loading it:** `VanillaSoundDictionary` opens on the first compilation, never in `onEnable`. A missing, unreadable or wrong-version index falls back to the note-block compiler.
 - **Two quality levels:** without the wave bank (the default) pass 3 works from the stored descriptors; with it, from the decoded sounds. Measured on the 144-clip corpus: about 55 ms of compile time per second of audio without the bank and 750 ms with it, on a busy machine.
 - **Compiled cache key:** source hash, compile options, dictionary hash and which recordings the compiler can use (`WaveBankStore.audioState()`), so turning on `fetch-vanilla-audio` compiles again. A sequence built while a download failed is played but not cached.
@@ -282,8 +283,8 @@ Sounds do not join a frame; see section 5.
 
 ## 9. Known Limitations & Compatibility Constraints
 
-- **Java 21+** is required (virtual threads, records, pattern matching).
-- **Mojang-mapped Paper/Leaf 1.21.4 and 1.21.11 (with later hotfixes)** have bridges; 1.21.5 – 1.21.10 do not, and Eidos refuses to enable there (`paperweight-mappings-namespace: mojang` is set in `MANIFEST.MF`). Spigot-reobfuscated servers are not supported.
+- **Java 21+** is required (virtual threads, records, pattern matching); the 26.3 build requires Java 25+.
+- **Mojang-mapped Paper/Leaf 1.21.4, 1.21.11 (with later hotfixes) and 26.3 (with patch releases)** have bridges; 1.21.5 – 1.21.10, 26.2 and 26.4 do not, and Eidos refuses to enable there (`paperweight-mappings-namespace: mojang` is set in `MANIFEST.MF`). Spigot-reobfuscated servers are not supported.
 - **Folia**: not supported. `plugin.yml` does not declare `folia-supported`, and Eidos no longer detects the platform; `BukkitSyncDispatcher` and `PlayerSpatialIndex` use `Bukkit.getScheduler()` and `Bukkit.getOnlinePlayers()`, which regionized servers do not allow.
 - **Client Protocol Gate**: Display entities require client protocol `>= 762` (1.19.4+), checked optionally via `ProtocolLib` when installed.
 
