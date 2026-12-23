@@ -17,9 +17,8 @@ import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPassengersPacket;
 import net.minecraft.network.protocol.game.ClientboundUpdateAttributesPacket;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.network.protocol.game.VecDelta;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.PositionPath;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.phys.Vec3;
@@ -39,7 +38,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 1.21.11 entity packet constructors. The attribute snapshot constructor of
+ * 26.3 entity packet constructors. The attribute snapshot constructor of
  * {@code ClientboundUpdateAttributesPacket} is public on Leaf but private on Paper, so it is bound once
  * through a constant method handle.
  */
@@ -115,7 +114,8 @@ public final class EntityPackets263 implements EntityPackets {
     public Object relativeMove(int entityId, short dx, short dy, short dz,
                                byte yawByte, byte pitchByte, boolean hasPos, boolean hasRot) {
         if (hasPos && hasRot) {
-            return new ClientboundMoveEntityPacket.PosRot(entityId, new VecDelta.Linear(dx, dy, dz), yawByte, pitchByte, false);
+            return new ClientboundMoveEntityPacket.PosRot(
+                    entityId, new VecDelta.Linear(dx, dy, dz), yawByte, pitchByte, false);
         }
         if (hasPos) {
             return new ClientboundMoveEntityPacket.Pos(entityId, new VecDelta.Linear(dx, dy, dz), false);

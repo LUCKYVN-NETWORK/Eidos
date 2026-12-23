@@ -16,7 +16,7 @@ import org.jetbrains.annotations.Nullable;
 import java.nio.file.Path;
 
 /**
- * 1.21.11 block, view-distance, and dimension storage access.
+ * 26.3 block, view-distance, and dimension storage access.
  */
 public final class WorldPackets263 implements WorldPackets {
 

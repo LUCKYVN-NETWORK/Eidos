@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Binds every {@link MetaField} to its 1.21.11 {@code EntityDataAccessor} once, into an array indexed by
+ * Binds every {@link MetaField} to its 26.3 {@code EntityDataAccessor} once, into an array indexed by
  * ordinal. A field that cannot be bound is recorded in {@link #missing()} instead of failing class
  * initialization, so one renamed accessor is reported at enable time alongside any others.
  */

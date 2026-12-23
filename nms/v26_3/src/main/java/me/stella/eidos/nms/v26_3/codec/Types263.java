@@ -19,7 +19,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Bukkit and Eidos types to 1.21.11 NMS types, with bounded block-state caches.
+ * Bukkit and Eidos types to 26.3 NMS types, with bounded block-state caches.
  */
 public final class Types263 {
 

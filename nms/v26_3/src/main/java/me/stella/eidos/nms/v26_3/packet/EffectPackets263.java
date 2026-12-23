@@ -16,7 +16,7 @@ import org.bukkit.craftbukkit.CraftSound;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * 1.21.11 sound and particle packets. Resource keys are {@code Identifier} on this version.
+ * 26.3 sound and particle packets. Resource keys are {@code Identifier} on this version.
  */
 public final class EffectPackets263 implements EffectPackets {
 

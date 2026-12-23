@@ -28,7 +28,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 
 /**
- * 1.21.11 bundle packets and packet classification.
+ * 26.3 bundle packets and packet classification.
  */
 public final class BundleCodec263 implements BundleCodec {
 

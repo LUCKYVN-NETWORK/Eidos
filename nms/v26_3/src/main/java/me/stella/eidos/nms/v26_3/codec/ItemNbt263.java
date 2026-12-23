@@ -21,7 +21,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 
 /**
- * 1.21.11 item NBT codec. Items are stored through {@code ValueInput}/{@code ValueOutput} with
+ * 26.3 item NBT codec. Items are stored through {@code ValueInput}/{@code ValueOutput} with
  * {@code ItemStack.MAP_CODEC} on this version.
  */
 public final class ItemNbt263 implements ItemNbtBridge {

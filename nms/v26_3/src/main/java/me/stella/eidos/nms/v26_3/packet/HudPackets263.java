@@ -22,7 +22,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.UUID;
 
 /**
- * 1.21.11 HUD and world-border packets.
+ * 26.3 HUD and world-border packets.
  */
 public final class HudPackets263 implements HudPackets {
 

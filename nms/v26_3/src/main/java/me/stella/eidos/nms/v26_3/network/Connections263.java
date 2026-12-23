@@ -14,7 +14,7 @@ import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
 
 /**
- * 1.21.11 viewer connections. The public {@code connection} and {@code channel} fields are read through one
+ * 26.3 viewer connections. The public {@code connection} and {@code channel} fields are read through one
  * chained method handle, and the Netty calls through handles resolved once into constant fields, so this
  * module needs no Netty transport dependency. Backpressure probing degrades to "writable" / {@code -1L}
  * when the handles cannot be resolved.

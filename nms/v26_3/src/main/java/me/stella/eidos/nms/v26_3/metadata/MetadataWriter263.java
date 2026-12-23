@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 1.21.11 metadata packet builder. Display vectors and rotations are {@code Vector3fc} and
+ * 26.3 metadata packet builder. Display vectors and rotations are {@code Vector3fc} and
  * {@code Quaternionfc} accessors on this version.
  */
 public final class MetadataWriter263 implements MetadataWriter {
