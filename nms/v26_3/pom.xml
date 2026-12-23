@@ -13,6 +13,11 @@
     <artifactId>eidos-nms-26.3</artifactId>
     <name>Eidos :: nms :: 26.3</name>
 
+    <properties>
+        <!-- Server runtime libraries for the real-packet tests; override to run against another server build. -->
+        <eidos.nms.26_3.testlibs>${eidos.nms.dir}/test-libs-26.3</eidos.nms.26_3.testlibs>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>me.stella</groupId>
@@ -34,7 +39,7 @@
         <dependency>
             <groupId>com.mojang</groupId>
             <artifactId>datafixerupper</artifactId>
-            <version>9.0.19</version>
+            <version>10.0.21</version>
             <scope>provided</scope>
         </dependency>
         <dependency>
@@ -63,7 +68,7 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <argLine>-Dterminal.jline=false -Dterminal.ansi=false -Dorg.jline.terminal.dumb=true -Dlog4j2.disable.jmx=true</argLine>
-                    <!-- Server runtime libraries (Bootstrap needs them); jars live in the git-ignored libs/nms/test-libs-1.21.11. -->
+                    <!-- Server runtime libraries (Bootstrap needs them); jars live in the git-ignored libs/nms/test-libs-26.3 by default. -->
                     <classpathDependencyExcludes>
                         <classpathDependencyExclude>io.netty:netty-buffer</classpathDependencyExclude>
                         <classpathDependencyExclude>io.netty:netty-common</classpathDependencyExclude>
@@ -72,6 +77,8 @@
                         <classpathDependencyExclude>com.mojang:datafixerupper</classpathDependencyExclude>
                         <classpathDependencyExclude>com.google.code.gson:gson</classpathDependencyExclude>
                         <classpathDependencyExclude>com.google.guava:guava</classpathDependencyExclude>
+                        <classpathDependencyExclude>com.google.guava:failureaccess</classpathDependencyExclude>
+                        <classpathDependencyExclude>commons-codec:commons-codec</classpathDependencyExclude>
                         <classpathDependencyExclude>it.unimi.dsi:fastutil</classpathDependencyExclude>
                         <classpathDependencyExclude>org.slf4j:slf4j-api</classpathDependencyExclude>
                         <classpathDependencyExclude>org.joml:joml</classpathDependencyExclude>
@@ -79,10 +86,10 @@
                         <classpathDependencyExclude>org.apache.commons:commons-lang3</classpathDependencyExclude>
                     </classpathDependencyExcludes>
                     <systemPropertyVariables>
-                        <eidos.nms.testlibs>${eidos.nms.dir}/test-libs-1.21.11/_classpath.jar</eidos.nms.testlibs>
+                        <eidos.nms.testlibs>${eidos.nms.26_3.testlibs}/_classpath.jar</eidos.nms.testlibs>
                     </systemPropertyVariables>
                     <additionalClasspathElements>
-                        <additionalClasspathElement>${eidos.nms.dir}/test-libs-1.21.11/_classpath.jar</additionalClasspathElement>
+                        <additionalClasspathElement>${eidos.nms.26_3.testlibs}/_classpath.jar</additionalClasspathElement>
                     </additionalClasspathElements>
                 </configuration>
             </plugin>
