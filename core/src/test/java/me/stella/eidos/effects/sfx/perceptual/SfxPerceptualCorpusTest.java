@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Full perceptual corpus test generating aligned log-frequency spectrogram PNGs, proxy WAVs,
- * {@code metrics.json}, and {@code events.json} in {@code core/target/sfx-perceptual/}, while
+ * {@code metrics.json}, and {@code events.json} in {@code sfx-perceptual/} in the build directory, while
  * enforcing deterministic acoustic CI regression gates.
  */
 class SfxPerceptualCorpusTest {

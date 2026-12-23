@@ -1,7 +1,7 @@
 name: Eidos
 version: ${project.version}
 main: me.stella.Eidos
-api-version: '1.21'
+api-version: '${eidos.api.version}'
 description: LuckyVN shared infrastructure library (execution, virtual entities, SFX, data foundation)
 authors:
   - StellarSeal_

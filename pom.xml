@@ -28,13 +28,14 @@
     </modules>
 
     <properties>
-        <java.version>21</java.version>
+        <!-- Build line: 1.21 (Java 21) or 26 (Java 25). It selects one of the mc-* profiles below, which set
+             java.version, paper.api.version, cook.sfx.version and the eidos.* line settings. -->
+        <mc>1.21</mc>
         <maven.compiler.release>${java.version}</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <cook.skip>false</cook.skip>
         <cook.sfx.skip>${cook.skip}</cook.sfx.skip>
 
-        <paper.api.version>1.21.4-R0.1-SNAPSHOT</paper.api.version>
         <annotations.version>26.0.2</annotations.version>
         <junit.version>5.11.4</junit.version>
         <netty.buffer.version>4.1.118.Final</netty.buffer.version>
@@ -137,6 +138,8 @@
 
     <build>
         <defaultGoal>clean package</defaultGoal>
+        <!-- One output directory per build line, so that the lines never overwrite or clean each other. -->
+        <directory>${project.basedir}/${eidos.build.dirname}</directory>
         <pluginManagement>
             <plugins>
                 <plugin>
@@ -168,6 +171,11 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
                     <version>3.5.2</version>
+                    <configuration>
+                        <systemPropertyVariables>
+                            <eidos.build.dir>${project.build.directory}</eidos.build.dir>
+                        </systemPropertyVariables>
+                    </configuration>
                 </plugin>
                 <plugin>
                     <groupId>org.codehaus.mojo</groupId>
@@ -189,8 +197,14 @@
                         </goals>
                         <configuration>
                             <rules>
+                                <requireProperty>
+                                    <property>mc</property>
+                                    <regex>1\.21|26</regex>
+                                    <regexMessage>Unknown build line "${mc}": use -Dmc=1.21 (default) or -Dmc=26.</regexMessage>
+                                </requireProperty>
                                 <requireJavaVersion>
-                                    <version>[21,)</version>
+                                    <version>[${java.version},)</version>
+                                    <message>This build line needs JDK ${java.version} or newer. Point JAVA_HOME at one (the default line needs 21, -Dmc=26 needs 25).</message>
                                 </requireJavaVersion>
                                 <requireMavenVersion>
                                     <version>[3.6.3,)</version>
@@ -202,4 +216,45 @@
             </plugin>
         </plugins>
     </build>
+
+    <!--
+      Two independent build lines, selected by the "mc" property. Exactly one profile is active:
+      "!26" also matches when the property is not set. The module poms repeat these activations.
+    -->
+    <profiles>
+        <profile>
+            <id>mc-1.21</id>
+            <activation>
+                <property>
+                    <name>mc</name>
+                    <value>!26</value>
+                </property>
+            </activation>
+            <properties>
+                <java.version>21</java.version>
+                <paper.api.version>1.21.4-R0.1-SNAPSHOT</paper.api.version>
+                <eidos.build.dirname>target</eidos.build.dirname>
+                <eidos.jar.name>Eidos</eidos.jar.name>
+                <eidos.api.version>1.21</eidos.api.version>
+                <cook.sfx.version>1.21.4,1.21.11</cook.sfx.version>
+            </properties>
+        </profile>
+        <profile>
+            <id>mc-26</id>
+            <activation>
+                <property>
+                    <name>mc</name>
+                    <value>26</value>
+                </property>
+            </activation>
+            <properties>
+                <java.version>25</java.version>
+                <paper.api.version>26.3.build.277-stable</paper.api.version>
+                <eidos.build.dirname>target-26</eidos.build.dirname>
+                <eidos.jar.name>Eidos-26</eidos.jar.name>
+                <eidos.api.version>26.3</eidos.api.version>
+                <cook.sfx.version>26.3</cook.sfx.version>
+            </properties>
+        </profile>
+    </profiles>
 </project>

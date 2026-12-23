@@ -57,7 +57,8 @@ public final class DictionaryPerceptualArtifactWriter {
     }
 
     /**
-     * Output folder for one corpus run: {@code core/target/sfx-dictionary/<run>} by default, or
+     * Output folder for one corpus run: {@code sfx-dictionary/<run>} in the build directory of {@code core}
+     * by default, or
      * {@code sfx_lab/iterations/<name>-<run>} when {@value #ITERATION_PROPERTY} names an iteration to keep.
      *
      * @throws IllegalStateException if that iteration has already been graded
@@ -66,7 +67,9 @@ public final class DictionaryPerceptualArtifactWriter {
         Path repo = Files.isDirectory(Path.of("core/src/test")) ? Path.of("") : Path.of("..");
         String iteration = System.getProperty(ITERATION_PROPERTY, "").trim();
         if (iteration.isEmpty()) {
-            return repo.resolve("core/target/sfx-dictionary").resolve(run);
+            String buildDir = System.getProperty("eidos.build.dir");
+            Path base = buildDir != null ? Path.of(buildDir) : repo.resolve("core/target");
+            return base.resolve("sfx-dictionary").resolve(run);
         }
         Path root = repo.resolve("sfx_lab/iterations").resolve(iteration + "-" + run);
         if (Files.isDirectory(root)) {

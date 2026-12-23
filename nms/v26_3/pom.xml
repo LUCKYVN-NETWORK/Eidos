@@ -13,11 +13,6 @@
     <artifactId>eidos-nms-26.3</artifactId>
     <name>Eidos :: nms :: 26.3</name>
 
-    <properties>
-        <maven.compiler.release>25</maven.compiler.release>
-        <paper.api.version>26.3.build.277-stable</paper.api.version>
-    </properties>
-
     <dependencies>
         <dependency>
             <groupId>me.stella</groupId>

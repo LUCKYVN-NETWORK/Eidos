@@ -24,18 +24,6 @@
             <artifactId>eidos-nms-common</artifactId>
         </dependency>
         <dependency>
-            <groupId>me.stella</groupId>
-            <artifactId>eidos-nms-1.21.4</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>me.stella</groupId>
-            <artifactId>eidos-nms-1.21.11</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>me.stella</groupId>
-            <artifactId>eidos-nms-26.3</artifactId>
-        </dependency>
-        <dependency>
             <groupId>io.papermc.paper</groupId>
             <artifactId>paper-api</artifactId>
             <scope>provided</scope>
@@ -48,7 +36,7 @@
     </dependencies>
 
     <build>
-        <finalName>Eidos</finalName>
+        <finalName>${eidos.jar.name}</finalName>
         <resources>
             <resource>
                 <directory>src/main/resources</directory>
@@ -125,4 +113,42 @@
             </plugin>
         </plugins>
     </build>
+
+    <!-- The version bridges shaded into each build line's JAR; see the profiles in the root pom. -->
+    <profiles>
+        <profile>
+            <id>mc-1.21</id>
+            <activation>
+                <property>
+                    <name>mc</name>
+                    <value>!26</value>
+                </property>
+            </activation>
+            <dependencies>
+                <dependency>
+                    <groupId>me.stella</groupId>
+                    <artifactId>eidos-nms-1.21.4</artifactId>
+                </dependency>
+                <dependency>
+                    <groupId>me.stella</groupId>
+                    <artifactId>eidos-nms-1.21.11</artifactId>
+                </dependency>
+            </dependencies>
+        </profile>
+        <profile>
+            <id>mc-26</id>
+            <activation>
+                <property>
+                    <name>mc</name>
+                    <value>26</value>
+                </property>
+            </activation>
+            <dependencies>
+                <dependency>
+                    <groupId>me.stella</groupId>
+                    <artifactId>eidos-nms-26.3</artifactId>
+                </dependency>
+            </dependencies>
+        </profile>
+    </profiles>
 </project>

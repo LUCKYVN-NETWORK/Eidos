@@ -24,7 +24,7 @@ import java.util.Map;
 /**
  * Generates aligned log-frequency spectrogram comparisons (original, proxy synthesis, signed difference,
  * and compiled voice piano roll) plus {@code metrics.json} and {@code events.json} in
- * {@code core/target/sfx-perceptual/<fixture>/}.
+ * {@code sfx-perceptual/<fixture>/} in the build directory of {@code core}.
  */
 public final class SpectrogramAndMetricsWriter {
 
@@ -51,11 +51,7 @@ public final class SpectrogramAndMetricsWriter {
     }
 
     public static Path resolvePerceptualOutputRoot() {
-        Path repoCore = Path.of("core/src/test");
-        if (Files.isDirectory(repoCore)) {
-            return Path.of("core/target/sfx-perceptual");
-        }
-        return Path.of("target/sfx-perceptual");
+        return Path.of(System.getProperty("eidos.build.dir", "target"), "sfx-perceptual");
     }
 
     public static Metrics writeArtifacts(String fixtureName,

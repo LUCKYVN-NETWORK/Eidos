@@ -16,9 +16,6 @@
 
     <modules>
         <module>common</module>
-        <module>v1_21_4</module>
-        <module>v1_21_11</module>
-        <module>v26_3</module>
     </modules>
 
     <dependencies>
@@ -43,4 +40,33 @@
             <scope>provided</scope>
         </dependency>
     </dependencies>
+
+    <!-- The version bridges of each build line; see the profiles in the root pom. -->
+    <profiles>
+        <profile>
+            <id>mc-1.21</id>
+            <activation>
+                <property>
+                    <name>mc</name>
+                    <value>!26</value>
+                </property>
+            </activation>
+            <modules>
+                <module>v1_21_4</module>
+                <module>v1_21_11</module>
+            </modules>
+        </profile>
+        <profile>
+            <id>mc-26</id>
+            <activation>
+                <property>
+                    <name>mc</name>
+                    <value>26</value>
+                </property>
+            </activation>
+            <modules>
+                <module>v26_3</module>
+            </modules>
+        </profile>
+    </profiles>
 </project>

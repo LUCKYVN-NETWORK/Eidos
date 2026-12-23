@@ -13,10 +13,6 @@
     <artifactId>eidos-nms-common</artifactId>
     <name>Eidos :: nms :: common</name>
 
-    <properties>
-        <paper.api.version>1.21.4-R0.1-SNAPSHOT</paper.api.version>
-    </properties>
-
     <dependencies>
         <dependency>
             <groupId>org.junit.jupiter</groupId>

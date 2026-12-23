@@ -20,7 +20,6 @@
         <cook.sfx.fetch>false</cook.sfx.fetch>
         <cook.sfx.bundle-audio>false</cook.sfx.bundle-audio>
         <cook.sfx.max-seconds>6.0</cook.sfx.max-seconds>
-        <cook.sfx.version></cook.sfx.version>
     </properties>
 
     <dependencies>
