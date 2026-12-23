@@ -92,7 +92,12 @@ public final class EntityPackets263 implements EntityPackets {
     @Override
     public int nextEntityId() {
         AtomicInteger counter = NMS_ENTITY_COUNTER;
-        return counter != null ? counter.incrementAndGet() : FALLBACK_ENTITY_COUNTER.getAndDecrement();
+        if (counter == null) {
+            return FALLBACK_ENTITY_COUNTER.getAndDecrement();
+        }
+        // ServerLevel#getNextEntityId never hands out 0, including after the counter wraps.
+        int id = counter.incrementAndGet();
+        return id != 0 ? id : counter.incrementAndGet();
     }
 
     @Override
