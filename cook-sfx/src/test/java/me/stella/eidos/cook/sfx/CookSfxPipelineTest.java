@@ -73,6 +73,20 @@ class CookSfxPipelineTest {
     }
 
     @Test
+    void versionFilterSelectsOneOrSeveralConfiguredVersions() {
+        List<VersionSpec> specs = List.of("1.21.4", "1.21.11", "26.3").stream()
+                .map(v -> new VersionSpec(v, v, "sha", ClientSoundMirror.GainModel.CLAMP_PRODUCT))
+                .toList();
+
+        assertEquals(specs, VersionSpec.select(specs, ""));
+        assertEquals(List.of(specs.get(2)), VersionSpec.select(specs, "26.3"));
+        assertEquals(specs.subList(0, 2), VersionSpec.select(specs, " 1.21.11, 1.21.4,,1.21.4 "));
+        assertThrows(IllegalArgumentException.class, () -> VersionSpec.select(specs, "1.21"));
+        assertThrows(IllegalArgumentException.class, () -> VersionSpec.select(specs, "1.21.4,1.20.1"));
+        assertThrows(IllegalArgumentException.class, () -> VersionSpec.select(specs, " , "));
+    }
+
+    @Test
     void soundsManifestParserResolvesEntriesDefaultsSubtitlesAndNestedEvents() {
         String manifest = """
                 {

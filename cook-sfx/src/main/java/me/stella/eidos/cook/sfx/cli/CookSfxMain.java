@@ -30,15 +30,7 @@ public final class CookSfxMain {
         Objects.requireNonNull(options, "options cannot be null");
         Path propsFile = options.cookDir().resolve("versions.properties");
         List<VersionSpec> specs = VersionSpec.loadAll(propsFile);
-        if (!options.versionFilter().isEmpty()) {
-            specs = specs.stream()
-                    .filter(s -> s.mcVersion().equals(options.versionFilter()))
-                    .toList();
-            if (specs.isEmpty()) {
-                throw new IllegalArgumentException(
-                        "No configured version matched --version=" + options.versionFilter() + " in " + propsFile);
-            }
-        }
+        specs = VersionSpec.select(specs, options.versionFilter());
         if (specs.isEmpty()) {
             System.out.println("[cook-sfx] no versions configured; exiting");
             return;
