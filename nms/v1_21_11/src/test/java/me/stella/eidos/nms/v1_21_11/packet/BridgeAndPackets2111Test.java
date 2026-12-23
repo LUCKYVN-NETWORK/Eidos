@@ -280,7 +280,7 @@ class BridgeAndPackets2111Test {
         }
         assertEquals(net.minecraft.world.entity.EquipmentSlot.SADDLE, Types2111.slot(EquipmentSlot.SADDLE));
         for (SoundCategory category : SoundCategory.values()) {
-            assertNotNull(Types2111.soundSource(category));
+            assertEquals(category.name(), Types2111.soundSource(category).name());
         }
         assertEquals(SoundSource.MASTER, Types2111.soundSource(null));
         assertEquals(EntityType.ARMOR_STAND, Types2111.entityType(VirtualEntityType.ARMOR_STAND));
