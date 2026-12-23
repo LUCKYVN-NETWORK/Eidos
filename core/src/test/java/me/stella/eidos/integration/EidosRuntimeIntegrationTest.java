@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 
@@ -44,7 +45,9 @@ class EidosRuntimeIntegrationTest {
             EidosConfig config = EidosConfig.builder()
                     .asyncThreads(4)
                     .clientViewLimit(20)
-                    .spatialSnapshotPeriodMillis(500L)
+                    // Long period: without a server every refresh captures no players and would replace the
+                    // viewer seeded below.
+                    .spatialSnapshotPeriodMillis(60_000L)
                     .defaultEntityExecutionMode(ExecutionMode.VIRTUAL)
                     .defaultEffectExecutionMode(ExecutionMode.VIRTUAL)
                     .build();
@@ -52,8 +55,16 @@ class EidosRuntimeIntegrationTest {
             EidosRuntime runtime = EidosRuntime.builder(Logger.getLogger("IntegrationTest"), sync, bridge)
                     .config(config)
                     .build();
+            PlayerSpatialIndex index = (PlayerSpatialIndex) runtime.players();
+            CountDownLatch firstRefresh = new CountDownLatch(1);
+            index.setSnapshotListener(snapshot -> {
+                runtime.entityManager().onSnapshotPublished(snapshot);
+                firstRefresh.countDown();
+            });
             runtime.start();
             assertTrue(runtime.isRunning());
+            // The refresh start() fires would drop the seeded viewer if it captured after the seed.
+            assertTrue(firstRefresh.await(5, TimeUnit.SECONDS), "the first spatial refresh publishes");
 
             EidosService service = runtime;
 
@@ -82,7 +93,7 @@ class EidosRuntimeIntegrationTest {
             // Seed a viewer
             UUID world = UUID.randomUUID();
             UUID player = UUID.randomUUID();
-            ((PlayerSpatialIndex) service.players()).setSnapshot(Map.of(
+            index.setSnapshot(Map.of(
                     player, new PlayerSnapshot(player, world, 0, 64, 0, bridge.createHandle(player))
             ));
 
