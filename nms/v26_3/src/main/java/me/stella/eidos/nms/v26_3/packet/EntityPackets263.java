@@ -8,7 +8,6 @@ import me.stella.eidos.nms.v26_3.codec.Types263;
 import me.stella.eidos.nms.v26_3.metadata.MetadataWriter263;
 import me.stella.eidos.runtime.entity.VirtualEntityType;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundEntityPositionSyncPacket;
 import net.minecraft.network.protocol.game.ClientboundMoveEntityPacket;
@@ -18,7 +17,6 @@ import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPassengersPacket;
 import net.minecraft.network.protocol.game.ClientboundUpdateAttributesPacket;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.network.protocol.game.VecDelta;
@@ -149,8 +147,8 @@ public final class EntityPackets263 implements EntityPackets {
 
     @Override
     public Object passengers(int entityId, int[] passengerIds) {
-        RegistryFriendlyByteBuf buf = new RegistryFriendlyByteBuf(
-                Unpooled.buffer(), MinecraftServer.getServer().registryAccess());
+        // Two VarInts of at most 5 bytes each (vehicle, count), then at most 5 bytes per passenger.
+        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer(10 + 5 * passengerIds.length));
         try {
             buf.writeVarInt(entityId);
             buf.writeVarIntArray(passengerIds);
