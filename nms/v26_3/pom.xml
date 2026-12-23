@@ -50,8 +50,8 @@
                 <directory>src/main/resources</directory>
             </resource>
             <resource>
-                <directory>${maven.multiModuleProjectDirectory}/cook-sfx/out/1.21.11</directory>
-                <targetPath>me/stella/eidos/nms/v1_21_11/sfx</targetPath>
+                <directory>${maven.multiModuleProjectDirectory}/cook-sfx/out/26.3</directory>
+                <targetPath>me/stella/eidos/nms/v26_3/sfx</targetPath>
                 <includes>
                     <include>vanilla.esdx</include>
                 </includes>
